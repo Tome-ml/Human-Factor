@@ -1,0 +1,631 @@
+local Access = require("swat/access")
+local Crew = require("swat/crew")
+local Tasks = require("swat/tasks")
+
+local Assistance = {}
+Assistance.__index = Assistance
+
+function Assistance.new(api)
+    return setmetatable({ api = api, tasks = Tasks.new(api.emit), map = Access.new() }, Assistance)
+end
+
+function Assistance:start(job)
+    self.job, job.map, job.unsupported = job, self.map, {}
+    job.completed, job.nextSearch, job.phase, job.orders = 0, 0, "searching", 0
+    self.api.emit(
+        "adminStart",
+        ",\"team\":" .. job.team .. ",\"persistent\":" .. tostring(job.persistent)
+    )
+    return job
+end
+
+local function finish(self, job, reason)
+    local t = job.task
+    if t then
+        self.tasks:state(t, "cancelled", reason)
+        t.previous, t.lastOwner, t.order, t.owner, t.sample = t.order, t.owner, nil, nil, nil
+    end
+    self.api.emit(
+        "adminEnd",
+        ",\"reason\":\""
+            .. reason
+            .. "\",\"kind\":\""
+            .. (t and t.kind or "search")
+            .. "\",\"orderSeq\":"
+            .. (t and t.previous or "null")
+            .. ",\"remaining\":"
+            .. self.tasks.remaining
+    )
+end
+
+function Assistance:stop(reason)
+    if not self.job then return end
+    if self.job.wing then finish(self, self.job.wing, reason) end
+    finish(self, self.job, reason)
+    self.job = nil
+end
+
+function Assistance:interrupt(side)
+    local job = self.job
+    if not job then return end
+    if side == 5 then return self:stop("player command") end
+    local function assigned(j)
+        return j.task and j.task.side
+            or j.team ~= 5 and j.team
+            or j.free and j.free[side] and side
+            or 3 - side
+    end
+    if job.wing and assigned(job.wing) == side then
+        finish(self, job.wing, "player command")
+        job.wing = nil
+    end
+    if assigned(job) == side then
+        finish(self, job, "player command")
+        self.job = job.wing
+    end
+    if self.job then
+        self.job.team, self.job.free, self.job.menu = 3 - side, { [3 - side] = true }, nil
+    end
+end
+
+local function phase(api, job, name)
+    if job.phase == name then return end
+    job.phase = name
+    api.emit("adminPhase", ",\"state\":\"" .. name .. "\"")
+end
+
+local function release(job, now)
+    job.phase = job.task.state
+    job.recovery = job.task.state ~= "completed" and job.task.reason or nil
+    job.task, job.actor, job.released, job.distance = nil, nil, nil, nil
+    job.nextSearch = now + 1
+end
+
+function Assistance:defer(job, reason, now, retry)
+    self.tasks:interrupt(job.task, reason, now, retry)
+    release(job, now)
+end
+
+local function distanceTo(pawn, actor)
+    return pawn:GetDistanceTo(actor)
+end
+
+function Assistance:observeOwner(job, t, officer, now)
+    local api = self.api
+    local id, role = officer.id, officer.duty
+    if not officer.selected or officer.side ~= t.side then t.external = true end
+    if t.owner ~= id then
+        if t.owner then t.handoff = true end
+        if t.lastOwner and t.lastOwner ~= id or t.owner then
+            api.emit(
+                "adminReassigned",
+                t.fields .. ",\"orderSeq\":" .. t.order .. ",\"officer\":" .. id
+            )
+        end
+        t.owner, t.sample, t.since = id, nil, now
+        role.load = role.load + 1
+        api.emit(
+            "adminOwner",
+            t.fields
+                .. ",\"orderSeq\":"
+                .. t.order
+                .. ",\"officer\":"
+                .. id
+                .. ",\"selectedTeam\":"
+                .. tostring(not t.external)
+        )
+    end
+    if officer.disabled then
+        role.interrupted = role.interrupted + 1
+        return self:defer(job, "officer unavailable", now, not t.external)
+    end
+    job.released = nil
+    local range = api.attempt(distanceTo, officer.pawn, job.actor)
+    job.distance = range
+    if
+        t.sample
+        and (
+            not api.same(t.sample.activity, officer.activity)
+            or not api.same(t.sample.controller, officer.controller)
+            or not api.same(t.sample.pawn, officer.pawn)
+        )
+    then
+        t.sample, t.handoff = nil, true
+    end
+    local status = api.attempt(Access.progress, t, officer, now, range) or "unobserved"
+    if
+        status == "advancing"
+        or status == "waiting"
+        or status == "engaged" and job.phase ~= status
+    then
+        t.since = now
+        if t.obstructed and status ~= "waiting" then
+            api.emit(
+                "adminProgressResumed",
+                t.fields .. ",\"orderSeq\":" .. t.order .. ",\"officer\":" .. id
+            )
+            t.obstructed, t.blockedUntil, t.approach = nil, nil, nil
+        end
+    end
+    if status ~= job.phase then
+        api.emit(
+            "adminProgress",
+            t.fields
+                .. ",\"orderSeq\":"
+                .. t.order
+                .. ",\"officer\":"
+                .. id
+                .. ",\"state\":\""
+                .. status
+                .. "\",\"distance\":"
+                .. api.number(range)
+        )
+    end
+    phase(api, job, status)
+    -- Native activities can finish even when movement stalls
+    if status == "obstructed" and not t.obstructed and not t.external then
+        self.map:obstruction(t, officer.point and officer.point.cell, now)
+        t.obstructed, t.blockedUntil = now, now + 20
+        api.emit(
+            "adminObstruction",
+            t.fields
+                .. ",\"orderSeq\":"
+                .. t.order
+                .. ",\"officer\":"
+                .. id
+                .. ",\"stationarySeconds\":"
+                .. api.number(now - t.sample.since)
+                .. ",\"distance\":"
+                .. api.number(range)
+        )
+    end
+    if now - t.since >= 120 then
+        self:defer(job, t.obstructed and "obstructed" or "progress unknown", now, not t.external)
+    else
+        self.tasks:state(t, "active", status)
+    end
+end
+
+function Assistance:observe(job, team, reserved, now, address)
+    local t, actor, api = job.task, job.actor, self.api
+    if not api.attempt(api.inWorld, actor, address) or api.attempt(api.key, actor) ~= t.key then
+        return self:defer(job, "invalid destination", now, false)
+    end
+    local officer = reserved[actor:GetAddress()]
+    local owner = type(officer) == "table" and officer.kind == t.kind and officer or nil
+    local done = api.attempt(Tasks.done, api, t.kind, actor)
+    if done == true then
+        local observed = owner
+            and not owner.disabled
+            and owner.id == t.owner
+            and owner.side == t.side
+            and owner.selected
+            and not t.external
+            and not t.handoff
+            and owner
+        if observed then
+            if observed.point and t.cell then self.map:served(observed.point.cell, t.cell, now) end
+            local duty = observed.duty
+            duty.completed = duty.completed + 1
+            duty.experience[t.kind] = (duty.experience[t.kind] or 0) + 1
+        end
+        self.tasks:complete(t, now, observed and observed.id)
+        job.completed = job.completed + 1
+        release(job, now)
+        api.notify("Local task verified / "..t.kind) --@debug
+    elseif done ~= false then
+        self:defer(job, "outcome unavailable", now, false)
+    elseif owner then
+        self:observeOwner(job, t, owner, now)
+    elseif officer then
+        job.released = nil
+        phase(api, job, "reserved")
+        if now - t.assigned - (t.suspended or 0) > 120 then
+            self:defer(job, "reservation unresolved", now, false)
+        end
+    elseif not t.owner then
+        if now - t.assigned - (t.suspended or 0) >= 9 then
+            self:defer(job, "unacknowledged", now, false)
+        end
+    else
+        if not job.released then
+            job.released = now
+            api.emit(
+                "adminReleased",
+                t.fields .. ",\"orderSeq\":" .. t.order .. ",\"officer\":" .. t.owner
+            )
+        end
+        phase(api, job, "checking outcome")
+        if now - job.released < 3 then return end
+        local old = team[t.owner]
+        if old then old.duty.interrupted = old.duty.interrupted + 1 end
+        local reason = old
+                and not old.disabled
+                and (t.obstructed and "obstructed" or "activity released")
+            or "officer unavailable"
+        self:defer(job, reason, now, not t.external)
+    end
+end
+
+function Assistance:options(job, team, reserved, people, address, player, now)
+    local api, tasks, choices, observed = self.api, self.tasks, {}, {}
+    local surveyed, playerPoint = false, Access.position(player)
+    for _, o in pairs(team) do
+        if not o.disabled and (o.state == "available" or o.activity) then
+            local visible = api.attempt(api.sight, o.controller, o.npc)
+            if visible then surveyed = true end
+            for _, actor in ipairs(visible or {}) do
+                if
+                    not api.attempt(api.inWorld, actor, address)
+                    or actor:HasAnyFlags(api.templates)
+                    or api.same(actor, player)
+                then
+                    goto continue
+                end
+                local range = api.attempt(distanceTo, o.pawn, actor)
+                if not (range and range > 0 and range <= 650) then goto continue end
+                if
+                    job.automatic
+                    and not job.autonomous
+                    and not (player:GetDistanceTo(actor) <= 650)
+                then
+                    goto continue
+                end
+
+                local addr = actor:GetAddress()
+                local record = observed[addr]
+                    or tasks:observe(api, actor, people[addr], reserved[addr], now)
+                observed[addr] = record
+                local t = record.task
+                if
+                    not t
+                    or t.closed
+                    or job.unsupported[t.kind]
+                    or t.reserved
+                    or t.order
+                    or o.state ~= "available"
+                    or o.kind
+                    or t.partial and (t.partial[o.id] or 0) > now
+                then
+                    goto continue
+                end
+
+                local cost = range + (o.npc.condition and o.npc.condition.injured and 180 or 0)
+                --@reference
+                local cell = o.point and o.point.cell
+                local route = self.map:estimate(cell, t.cell, now)
+                if cell and t.approach == cell and t.failures > 0 then route = route - 125 end
+                choices[#choices + 1] = {
+                    task = t,
+                    officer = o,
+                    actor = actor,
+                    subject = people[addr],
+                    range = range,
+                    cost = Crew.cost(o, t, cost, team)
+                        - route
+                        + Access.crossing(o.point, record.point, playerPoint),
+                }
+                --@end
+                --[[@native
+                choices[#choices+1] = {task=t, officer=o, actor=actor, subject=people[addr],
+                    cost=cost, range=range, point=record.point, team=team, player=playerPoint}
+                --]]
+                ::continue::
+            end
+        end
+    end
+    return choices, surveyed
+end
+
+local methods = {
+    collect = "GiveCollectEvidenceCommand",
+    report = "GiveReportTargetCommand",
+    restrain = "GiveRestrainCommand",
+}
+
+function Assistance:choice(job, seen, address, player, now, target, kind)
+    local team, reserved, hold, people = Crew.scan(self.api, job, seen, address, now)
+    if not team or hold then return end
+    local options = self:options(job, team, reserved, people, address, player, now)
+    local chosen, other
+    for _, pair in ipairs(options) do
+        local t = pair.task
+        if now >= t.ready and t.state ~= "unavailable" and job.manager[methods[t.kind]] then
+            if t.kind == kind and self.api.same(pair.actor, target) then chosen = pair end
+            if (kind == "collect") ~= (t.kind == "collect") then other = pair end
+        end
+    end
+    if not chosen or not other then return end
+    for _, pair in ipairs({ chosen, other }) do
+        local length = Access.route(pair.officer, pair.actor, pair.task.cell, now)
+        if type(length) ~= "number" or length > 650 then return end
+    end
+    return kind == "collect" and "evidence" or "people"
+end
+
+function Assistance:dispatch(job, pair, now, address, learned, frame)
+    local api, actor, t = self.api, pair.actor, pair.task
+    if
+        not api.inWorld(actor, address)
+        or api.key(actor) ~= t.key
+        or api.attempt(Tasks.available, api, actor) ~= t.kind
+        or api.attempt(Tasks.done, api, t.kind, actor) ~= false
+    then
+        return
+    end
+    local visible = api.attempt(api.sight, pair.officer.controller, pair.officer.npc)
+    local seen = false
+    for _, candidate in ipairs(visible or {}) do
+        if api.same(candidate, actor) then
+            seen = true
+            break
+        end
+    end
+    if
+        not seen
+        or pair.officer.disabled
+        or pair.officer.kind
+        or t.reserved
+        or t.closed
+        or t.order
+    then
+        return
+    end
+    local side = pair.officer.side
+    if
+        (side ~= 1 and side ~= 2)
+        or (side ~= job.team and job.team ~= 5)
+        or pair.officer.controller:GetTeam() ~= side
+        or job.manager:CanGiveActivityToSWAT(pair.officer.pawn, side) ~= true
+    then
+        return
+    end
+    local ready, reason = api.ready(job, address, side)
+    if not ready then return reason or "player command" end
+    local method = methods[t.kind]
+    if not api.attempt(function() return job.manager[method] end) then
+        job.unsupported[t.kind] = true
+        api.emit("adminCapabilityUnavailable", t.fields)
+        self.tasks:state(t, "deferred", "command unavailable")
+        return
+    end
+    job.recovery = t.previous and "retry" or nil
+    if t.previous then api.emit("adminResumed", t.fields .. ",\"orderSeq\":" .. t.previous) end
+    t.tries, t.assigned, t.since, t.handoff = t.tries + 1, now, now, nil
+    t.suspended, t.dispatchFailed, t.side = nil, nil, side
+    job.actor, job.task = actor, t
+    job.learningChanged, job.preferred = learned, pair.officer.id --@debug
+    self.tasks:state(t, "assigned", "awaiting owner")
+    t.order = api.emit(
+        "adminOrder",
+        t.fields
+            .. ",\"team\":"
+            .. side
+            .. ",\"preferredOfficer\":"
+            .. pair.officer.id
+            .. ",\"destination\":\""
+            .. (t.cell or "")
+            .. "\",\"pathLength\":"
+            .. (pair.pathLength or "null")
+            .. ",\"discoverySeconds\":"
+            .. (now - t.created)
+            .. ",\"automatic\":"
+            .. tostring(job.automatic == true)
+            .. ",\"opportunitySeconds\":"
+            .. (job.opportunity and now - job.opportunity or "null")
+            .. ",\"commandAge\":"
+            .. (job.command and now - job.command or "null")
+            .. ",\"doneBefore\":false,\"retry\":"
+            .. tostring(t.previous ~= nil)
+            .. ",\"previousOrder\":"
+            .. (t.previous or "null")
+            .. ",\"dependency\":"
+            .. (t.dependency or "null")
+            .. ",\"learnedChoice\":"
+            .. tostring(learned == true)
+            .. ",\"predictionSeq\":"
+            .. frame.seq
+    )
+    phase(api, job, "awaiting owner")
+    if
+        not self.job
+        or (self.job ~= job and self.job.wing ~= job)
+        or not api.ready(job, address, side)
+    then
+        return "cancelled"
+    end
+    local order = t.order
+    job.orders = job.orders + 1
+    local ok, result = pcall(function()
+        if t.kind == "collect" then return job.manager:GiveCollectEvidenceCommand(actor, side) end
+        if t.kind == "report" then return job.manager:GiveReportTargetCommand(actor, side) end
+        return job.manager:GiveRestrainCommand(actor, side, actor:K2_GetActorLocation())
+    end)
+    ok = ok and result ~= false
+    if ok and job.automatic and api.dispatched then api.dispatched(side) end
+    if pair.subject and t.kind == "restrain" then api.influence(pair.subject, order, ok) end
+    if not self.job or (self.job ~= job and self.job.wing ~= job) then return end
+    api.emit(
+        ok and "adminDispatched" or "adminDispatchFailed",
+        t.fields .. ",\"orderSeq\":" .. t.order
+    )
+    if not ok then
+        t.dispatchFailed = true
+        job.unsupported[t.kind] = true
+        self:defer(job, "dispatch failed", now, false)
+    end
+end
+
+function Assistance:advance(job, seen, address, now, player, frame)
+    local api = self.api
+    if job.cancel then return "player command" end
+    if not player or not now or not api.active(job, frame) then return "unavailable" end
+    if job.last and now < job.last then return "clock reset" end
+    job.last = now
+    if job.menu then
+        job.suspended = job.suspended or now
+        phase(api, job, "menu")
+        if now - job.menu > 30 then return "menu timeout" end
+        return
+    end
+    local valid, reason = api.ready(job, address, job.task and job.task.side)
+    if not valid then
+        if reason == "waiting" then
+            job.suspended = job.suspended or now
+            phase(api, job, reason)
+            return
+        end
+        return reason or "player command"
+    end
+    if job.suspended then
+        local delay = now - job.suspended
+        if job.started then job.started = job.started + delay end
+        if job.task then
+            job.task.since = job.task.since + delay
+            job.task.sample, job.released = nil, nil
+            job.task.suspended = (job.task.suspended or 0) + delay
+        end
+        job.suspended = nil
+    end
+    job.started = job.started or now
+    if now < job.started or (not job.task and not job.persistent and now - job.started > 45) then
+        return "timeout"
+    end
+    if not job.task and now < job.nextSearch then return end
+    local team, reserved, hold, people = Crew.scan(api, job, seen, address, now)
+    if not team or not next(team) then return "team unavailable" end
+    if job.task then self:observe(job, team, reserved, now, address) end
+    if job.automatic and job.completed > 0 then return "verified" end
+    if not job.persistent and job.completed >= 3 then return "request complete" end
+    if
+        not job.task
+        and (job.orders >= (job.persistent and 12 or 5) or now - job.started >= 600)
+    then
+        return "request limit"
+    end
+    if now < job.nextSearch then return end
+    job.nextSearch = now + 1.5
+    self.map:prune(now)
+    if hold == "occupied" then
+        if not job.task then phase(api, job, "suspended") end
+        return
+    end
+    local options, surveyed = self:options(job, team, reserved, people, address, player, now)
+    if surveyed then self.tasks:expire(now) end
+    if job.task then return end
+    if hold then
+        phase(api, job, hold == "unavailable" and hold or "waiting")
+        return
+    end
+    if not surveyed then
+        phase(api, job, "sight unavailable")
+        return
+    end
+    local name = api.teams[job.team]
+    if job.team == 5 and job.free and not (job.free[1] and job.free[2]) then
+        name = api.teams[job.free[1] and 1 or 2]
+    end
+    job.detour = nil
+    local pair, both, learned = self.tasks:select(job, options, frame.assistance[name], now)
+    if pair then
+        if both and job.priority and not job.automatic and not job.feedback then
+            api.emit(
+                "adminChoice",
+                ",\"explicit\":true,\"bothVisible\":true,\"team\":\""
+                    .. name
+                    .. "\",\"choice\":\""
+                    .. job.priority
+                    .. "\""
+            )
+            job.feedback = true
+        end
+        job.idle = nil
+        return self:dispatch(job, pair, now, address, learned, frame)
+    end
+    if job.automatic and api.approach and api.approach(job, team, player, now) then
+        return "local move"
+    end
+    if self.tasks.remaining == 0 then job.recovery = nil end
+    local available = false
+    for _, t in pairs(self.tasks.entries) do
+        if not t.closed and not job.unsupported[t.kind] and t.state ~= "unavailable" then
+            available = true
+            break
+        end
+    end
+    phase(api, job, available and "waiting for access" or "local work exhausted")
+    job.idle = job.idle or now
+    if not job.persistent and now - job.idle >= 4 then
+        for _, t in pairs(self.tasks.entries) do
+            if t.state == "deferred" and t.previous and t.ready > now then return end
+        end
+        return "nothing eligible in sight"
+    end
+end
+
+function Assistance:step(seen, address, now, player, frame)
+    local job = self.job
+    if not job then return end
+    local wing = job.wing
+    if wing then
+        wing.menu, wing.cancel = job.menu, job.cancel
+        local reason = self:advance(wing, seen, address, now, player, frame)
+        if self.job ~= job then return end
+        if reason then
+            finish(self, wing, reason)
+            job.wing = nil
+        end
+    end
+    local reason = self:advance(job, seen, address, now, player, frame)
+    if self.job ~= job then return end
+    if
+        reason
+        and job.wing
+        and (
+            reason == "verified"
+            or reason == "local move"
+            or reason == "team unavailable"
+            or reason == "nothing eligible in sight"
+        )
+    then
+        finish(self, job, reason)
+        self.job = job.wing
+        return
+    end
+    -- Splitting Gold preserves shared reservations and retry limits
+    if
+        not reason
+        and job.automatic
+        and job.team == 5
+        and job.task
+        and job.task.owner
+        and not job.task.external
+        and not job.split
+    then
+        local side = job.task.side
+        local other = 3 - side
+        if job.free[other] then
+            job.free, job.split = { [side] = true }, true
+            job.wing = {
+                team = 5,
+                manager = job.manager,
+                session = job.session,
+                automatic = true,
+                autonomous = job.autonomous,
+                split = true,
+                free = { [other] = true },
+                opportunity = job.opportunity,
+                command = job.command,
+                map = self.map,
+                unsupported = job.unsupported,
+                orders = 0,
+                completed = 0,
+                nextSearch = now,
+                persistent = false,
+            }
+        end
+    end
+    return reason
+end
+
+return Assistance

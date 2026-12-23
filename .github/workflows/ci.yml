@@ -1,0 +1,118 @@
+# SPDX-License-Identifier: MIT
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  build:
+    runs-on: windows-2022
+    env:
+      CMAKE_GENERATOR: Visual Studio 17 2022
+      HF_SOURCE_ROOT: ${{ github.workspace }}
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      digest: ${{ steps.package.outputs.digest }}
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with: { persist-credentials: false }
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with: { python-version: '3.12' }
+
+      - name: Build and test Windows runtimes
+        run: |
+          python -I tools/human_factor/build/acquire.py "$RUNNER_TEMP/semblance"
+          python -m pip install "$RUNNER_TEMP/semblance" .
+          python -I tests/python/test_parity.py --build "$RUNNER_TEMP/semblance"
+          python -I -m human_factor.build.artifacts artifacts native/production native/development
+
+      - name: Read the installed version
+        id: version
+        run: |
+          version=$(python -c 'from importlib.metadata import version; print(version("tome-ml-human-factor"))')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: github.ref == 'refs/heads/main'
+        with:
+          name: human-factor-${{ steps.version.outputs.version }}-windows-x64-production
+          path: artifacts/production
+          if-no-files-found: error
+          overwrite: true
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: github.ref == 'refs/heads/main'
+        with:
+          name: human-factor-${{ steps.version.outputs.version }}-windows-x64-development
+          path: artifacts/development
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Package player ZIP
+        id: package
+        if: github.ref == 'refs/heads/main'
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          python -I -m human_factor.build.release --build native/production
+          read -r digest _ < "dist/HumanFactor-$VERSION.zip.sha256"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        if: steps.package.outputs.digest != ''
+        with:
+          name: player
+          path: dist/HumanFactor-${{ steps.version.outputs.version }}.zip
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    needs: build
+    if: github.event_name == 'push' && needs.build.outputs.digest != ''
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: write
+    concurrency: human-factor-player
+    steps:
+      - name: Publish the player ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
+          DIGEST: ${{ needs.build.outputs.digest }}
+        run: |
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ && "$DIGEST" =~ ^[a-f0-9]{64}$ ]]
+          repo="repos/$GITHUB_REPOSITORY"
+          tag="v$VERSION"
+          file="HumanFactor-$VERSION.zip"
+
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" --name player
+          echo "$DIGEST  $file" | sha256sum -c -
+
+          releases=$(gh api --paginate "$repo/releases" --jq '.[].tag_name')
+          tags=$(gh api "$repo/git/matching-refs/tags/$tag" --jq '.[].ref')
+          head=$(gh api "$repo/git/ref/heads/main" --jq .object.sha)
+          if [[ "$head" != "$GITHUB_SHA" ]] ||
+             grep -Fxq "$tag" <<< "$releases" ||
+             grep -Fxq "refs/tags/$tag" <<< "$tags"; then
+            echo "::notice::Skipping stale or duplicate release $tag."
+            exit 0
+          fi
+
+          id=$(gh api "$repo/releases" -f tag_name="$tag" -f target_commitish="$GITHUB_SHA" \
+            -f name="Human Factor $VERSION" -f body="SHA-256 ($file) $DIGEST" -F draft=true --jq .id)
+          gh api "https://uploads.github.com/$repo/releases/$id/assets?name=$file" \
+            -H 'Content-Type: application/zip' --input "$file" --silent
+          gh api "$repo/releases/$id" | jq -e --arg name "$file" --arg hash "sha256:$DIGEST" \
+            '.draft and (.assets | length == 1) and .assets[0].name == $name and .assets[0].digest == $hash'
+          gh api -X PATCH "$repo/releases/$id" -F draft=false --silent

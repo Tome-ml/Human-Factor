@@ -1,0 +1,468 @@
+local life = require("core/session")
+local channel = life.channel
+local orders = life.orders
+local UEHelpers = require("UEHelpers")
+local helpers = require("core/helpers")
+local telemetry = require("core/telemetry")
+local notifications = require("ui/notifications") --@debug
+local coordination = require("swat/coordination")
+local navigation = require("swat/navigation")
+local metrics = telemetry.metrics
+
+-- ESwatCommand and EStackUpStyle number the same styles differently
+local styles = { [20] = "split", [21] = "left", [22] = "right" }
+local stackStyles = { split = 1, left = 2, right = 3 }
+local lastChoiceFrame
+
+local function stackNote(reason, detail)
+    if metrics.reported[reason] then return end
+    metrics.reported[reason] = true
+    print("[Human Factor] Stack-up: " .. reason .. (detail and " (" .. detail .. ")" or "") .. "\n") --@debug
+end
+
+local function frameNumber()
+    local frame = UEHelpers.GetKismetSystemLibrary():GetFrameCount()
+    assert(type(frame) == "number", "frame count unavailable")
+    return frame
+end
+
+local function hasSquad(team, address)
+    for _, entry in pairs(life.previous) do
+        local c, pawn = entry.controller, entry.pawn
+        if
+            entry.npc.officerKind == "squad"
+            and entry.stage ~= "inactive"
+            and entry.stage ~= "unknown"
+            and helpers.inWorld(c, address)
+            and helpers.inWorld(pawn, address)
+            and helpers.possesses(c, pawn)
+            and (team == 5 or c:GetTeam() == team)
+        then
+            return true
+        end
+    end
+    return false
+end
+
+local function commandOwner(widget)
+    if not widget or not widget:IsValid() or widget:HasAnyFlags(helpers.templates) then
+        return stackNote("ignored: invalid command widget")
+    end
+    local controller = widget:GetOwningPlayer()
+    if not controller or not controller:IsValid() or controller:HasAnyFlags(helpers.templates) then
+        return stackNote("ignored: invalid widget owner")
+    end
+    if controller:IsLocalPlayerController() ~= true then
+        return stackNote("ignored: widget owner is not local")
+    end
+    local key, address = helpers.worldKey(controller:GetWorld())
+    if not key or key ~= life.current then return stackNote("ignored: owner mission mismatch") end
+    local pawn = controller.Pawn
+    if not helpers.inWorld(pawn, address) or pawn:HasAnyFlags(helpers.templates) then
+        return stackNote("ignored: invalid owner pawn")
+    end
+    if not helpers.same(pawn.Controller, controller) then
+        return stackNote("ignored: pawn controller mismatch")
+    end
+    if not helpers.same(pawn.SwatCommandWidget, widget) then
+        return stackNote("ignored: different command widget")
+    end
+    return controller, address
+end
+
+-- OnInputKey runs before selection without identifying the pressed key
+local function sampleDefault(context)
+    orders.selection = nil
+    local widget = context:get()
+    local controller, address = commandOwner(widget)
+    if not controller then return end
+    local team = widget:GetActiveTeam()
+    if not coordination.teams[team] then return end
+    orders.selection = {
+        widget = widget:GetAddress(),
+        session = life.session,
+        frame = frameNumber(),
+        team = team,
+        controller = controller:GetAddress(),
+    }
+    local activeTeam, _, manager = coordination.commandState(address)
+    if manager and activeTeam == team then
+        orders.selection.native = styles[manager.CurrentDefaultCommand]
+    end
+end
+
+local function stackTarget(widget, address)
+    local actor = widget.LastContextActor
+    if helpers.inWorld(actor, address) then return helpers.pawnKey(actor) end
+end
+
+local function localPress(controller, value)
+    local binding = value.InputKey
+    if not binding or not binding.KeyName or not controller.WasInputKeyJustPressed then
+        return false
+    end
+    local name = binding.KeyName:ToString()
+    return name ~= "" and name ~= "None" and controller:WasInputKeyJustPressed(binding) == true
+end
+
+local function prepareStack(widget, controller, address, team, frame)
+    if
+        not channel.adaptive
+        or lastChoiceFrame == frame
+        or orders.appliedFrame == frame
+        or widget.bHoldingQueueCommandKey ~= false
+    then
+        return
+    end
+    local target = stackTarget(widget, address)
+    if not target then return stackNote("native Auto: no confirmed target") end
+    orders.stackIntent = {
+        session = life.session,
+        frame = frame,
+        team = team,
+        target = target,
+        controller = controller:GetAddress(),
+        widget = widget:GetAddress(),
+        token = channel.connected,
+    }
+end
+
+local tasks =
+    { DoCollectEvidence = "collect", DoArrestTarget = "restrain", DoReportTarget = "report" }
+
+local function commandName(code)
+    local commands = StaticFindObject("/Script/ReadyOrNot.ESwatCommand")
+    if commands and commands:IsValid() then
+        return commands:GetNameByValue(code):ToString():match("SC_(%w.*)$")
+    end
+end
+
+local function interrupt(team, frame, code)
+    local intent = orders.intents[team == 5 and 1 or team]
+    if intent and intent.frame == frame and intent.team == team and intent.command == code then
+        return intent
+    end
+    orders.lastCommand, orders.readyTeam = life.gameSeconds, nil
+    navigation.cancel("player interruption", team)
+    if orders.sweep then
+        orders.coordinator:interrupt(team)
+        orders.sweep = orders.coordinator.job
+        if not orders.sweep then notifications.notify("Local tasks stopped for player command") end --@debug
+    end
+end
+
+local function taskChoice(widget, controller, address, team, frame, code, kind, issued)
+    if not channel.adaptive or team == 5 or widget.bHoldingQueueCommandKey ~= false then return end
+    local target = widget.LastContextActor
+    local prior = orders.choice
+    if not prior or prior.frame ~= frame then
+        prior = {
+            team = team,
+            frame = frame,
+            code = code,
+            target = target,
+            widget = widget,
+            controller = controller,
+            choice = helpers.attempt(
+                coordination.choice,
+                team,
+                address,
+                controller.Pawn,
+                target,
+                kind
+            ),
+        }
+        orders.choice = prior
+    end
+    if not prior.choice then return end
+    if
+        prior.code ~= code
+        or prior.team ~= team
+        or not helpers.same(target, prior.target)
+        or not helpers.same(widget, prior.widget)
+        or not helpers.same(controller, prior.controller)
+    then
+        prior.choice = nil
+        return
+    end
+    if issued then
+        prior.issued = true
+    else
+        prior.dispatched = true
+    end
+    if prior.issued and prior.dispatched then
+        telemetry.emit(
+            "adminChoice",
+            ",\"explicit\":true,\"automatic\":false,\"bothVisible\":true,\"team\":\""
+                .. coordination.teams[team]
+                .. "\",\"choice\":\""
+                .. prior.choice
+                .. "\""
+        )
+        prior.choice = nil
+    end
+end
+
+-- DoCommand can run before the menu reports a selection
+local function dispatch(context, command, queued, activeTeam)
+    orders.stackIntent = nil
+    if not channel.adaptive then return end
+    local value = command:get()
+    if value.bEnabled ~= true then return end
+    local widget, team = context:get(), activeTeam:get()
+    local controller, address = commandOwner(widget)
+    if not controller or not coordination.teams[team] or widget:GetActiveTeam() ~= team then
+        return
+    end
+    local frame = frameNumber()
+    local prior = interrupt(team, frame, value.CommandType)
+    if queued:get() ~= false or value.CommandType == 103 or not localPress(controller, value) then
+        return
+    end
+    if life.gameSeconds and hasSquad(team, address) and not prior then
+        local name = helpers.attempt(commandName, value.CommandType)
+        local _, _, manager = coordination.commandState(address)
+        local intent = {
+            team = team,
+            time = life.gameSeconds,
+            frame = frame,
+            command = value.CommandType,
+            name = name,
+            manager = manager,
+        }
+        for side = 1, 2 do
+            if team == side or team == 5 then orders.intents[side] = intent end
+        end
+        if tasks[name] then
+            taskChoice(
+                widget,
+                controller,
+                address,
+                team,
+                frame,
+                value.CommandType,
+                tasks[name],
+                false
+            )
+        end
+    end
+    if value.CommandType == 19 then prepareStack(widget, controller, address, team, frame) end
+end
+
+local function commandIssued(context, index, command, fromDefault)
+    orders.stackIntent = nil
+    local value, default = command:get(), fromDefault:get()
+    local code = value.CommandType
+    assert(type(code) == "number" and type(default) == "boolean", "unreadable command")
+    local style = styles[code]
+    local widget = context:get()
+    local controller, address = commandOwner(widget)
+    if not controller then return end
+    local team = widget:GetActiveTeam()
+    if not coordination.teams[team] then
+        return stackNote("ignored: unknown team", tostring(team))
+    end
+    if not hasSquad(team, address) then return stackNote("ignored: no verified squad members") end
+    if value.bEnabled ~= true then return stackNote("ignored: disabled command") end
+
+    local frame = frameNumber()
+    interrupt(team, frame, code)
+    if not style and code ~= 19 and code ~= 103 then
+        local kind = tasks[helpers.attempt(commandName, code)]
+        if kind and not default and localPress(controller, value) then
+            taskChoice(widget, controller, address, team, frame, code, kind, true)
+        end
+        return
+    end
+    local action = code == 103 and "cancel" or "generic"
+    if style then action = default and "default" or "explicit" end
+    if not default and not localPress(controller, value) then
+        return stackNote(
+            "ignored: no matching local press for " .. action,
+            "index " .. tostring(index:get())
+        )
+    end
+    local native
+    local selection = orders.selection
+    if
+        selection
+        and selection.session == life.session
+        and selection.frame == frame
+        and selection.widget == widget:GetAddress()
+    then
+        if selection.controller ~= controller:GetAddress() then
+            return stackNote("ignored: widget owner changed during input")
+        end
+        if selection.team ~= team then return stackNote("ignored: team changed during input") end
+        native = selection.native
+    end
+    local correction
+    if action == "explicit" then
+        if lastChoiceFrame == frame or orders.appliedFrame == frame then
+            return stackNote("ignored: duplicate callback")
+        end
+        lastChoiceFrame = frame
+        local previousStack = orders.appliedStacks[team]
+        if
+            previousStack
+            and previousStack.session == life.session
+            and previousStack.style ~= style
+            and previousStack.controller == controller:GetAddress()
+            and previousStack.target == helpers.attempt(stackTarget, widget, address)
+        then
+            correction = previousStack.seq
+        end
+    end
+    if orders.appliedFrame ~= frame then orders.appliedStacks[team] = nil end
+    telemetry.emit(
+        "commandChoice",
+        string.format(
+            ",\"team\":\"%s\",\"source\":\"%s\",\"action\":\"%s\",\"style\":%s,\"nativeDefault\":%s,\"correctionOf\":%s",
+            coordination.teams[team],
+            default and "native" or "player",
+            action,
+            style and helpers.quote(style) or "null",
+            native and helpers.quote(native) or "null",
+            helpers.number(correction)
+        )
+    )
+    if action == "explicit" then
+        orders.lastExplicit[team] = life.sequence
+    elseif action == "generic" and not default then
+        prepareStack(widget, controller, address, team, frame)
+    end
+end
+
+orders.orderHooks = true
+local function menuHook(name, callback)
+    local ok, err = pcall(
+        RegisterHook,
+        "/Script/ReadyOrNot.SwatCommandWidget:" .. name,
+        function(...)
+            if not IsInGameThread() or not helpers.active() then return end
+            if name == "OnOpen" then
+                local team = helpers.attempt(
+                    function(ctx) return ctx:get():GetActiveTeam() end,
+                    ...
+                )
+                orders.menuOpen = coordination.teams[team] and team or 5
+                navigation.cancel("menu", orders.menuOpen)
+            end
+            if name == "OnClose" then orders.menuOpen = false end
+            if not life.enabled or not life.session then return end
+            if
+                orders.sweep
+                and name == "OnOpen"
+                and (orders.sweep.team == 5 or orders.inMenu(orders.sweep.team))
+            then
+                orders.sweep.menu = life.gameSeconds or orders.sweep.started or 0
+            end
+            if orders.sweep and name == "OnClose" then orders.sweep.menu = nil end
+            if callback then
+                local success, reason = pcall(callback, ...)
+                if not success then
+                    telemetry.emit("runtimeError", ",\"operation\":\"" .. name .. "\"")
+                    stackNote(name .. " failed", tostring(reason):sub(1, 240))
+                end
+            end
+        end
+    )
+    if not ok then
+        orders.orderHooks = false
+        stackNote(name .. " unavailable", tostring(err))
+    end
+end
+
+menuHook("OnOpen", function() orders.selection = nil end)
+menuHook("OnInputKey", sampleDefault)
+menuHook("OnClose")
+menuHook("OnCommandIssued", commandIssued)
+menuHook("DoCommand", dispatch)
+
+local function applyStack(context, target, teamParam, _, _, _, style)
+    local intent = orders.stackIntent
+    orders.stackIntent = nil
+    if
+        not intent
+        or not life.enabled
+        or not channel.adaptive
+        or not metrics.ready
+        or not helpers.active()
+        or intent.session ~= life.session
+        or intent.frame ~= frameNumber()
+        or orders.appliedFrame == intent.frame
+        or lastChoiceFrame == intent.frame
+        or style:get() ~= 0
+        or teamParam:get() ~= intent.team
+    then
+        return
+    end
+    local manager, actor = context:get(), target:get()
+    if not manager:IsValid() or manager:HasAnyFlags(helpers.templates) then return end
+    local key, address = helpers.worldKey(manager:GetWorld())
+    if
+        key ~= life.current
+        or manager.ActiveCommandTeam ~= intent.team
+        or not hasSquad(intent.team, address)
+        or not helpers.inWorld(actor, address)
+        or helpers.pawnKey(actor) ~= intent.target
+    then
+        return
+    end
+
+    local frame, now = channel.incoming, os.time()
+    if
+        not frame
+        or not channel.connected
+        or intent.token ~= channel.connected
+        or frame.token ~= channel.connected
+        or frame.session ~= life.session
+        or channel.reportedSession ~= life.session
+        or frame.seq > life.sequence
+        or frame.seq < (orders.lastExplicit[intent.team] or 1)
+        or frame.stamp > now
+        or now - frame.stamp > 1
+    then
+        return
+    end
+    local team = coordination.teams[intent.team]
+    local choice = frame.stacks[team]
+    if not choice then return end
+    local replacement = stackStyles[choice.style]
+    local fields = string.format(
+        ",\"source\":\"mod\",\"team\":\"%s\",\"style\":\"%s\",\"priorCount\":%d,\"probability\":%s,\"predictionSeq\":%d",
+        team,
+        choice.style,
+        choice.count,
+        helpers.number(choice.probability),
+        frame.seq
+    )
+    -- Redispatching the by-value Auto command would send it twice
+    local ok, changed = pcall(function()
+        style:set(replacement)
+        return style:get() == replacement
+    end)
+    if not ok or not changed then
+        pcall(function() style:set(0) end)
+        return stackNote("style argument write unconfirmed")
+    end
+    orders.appliedFrame = intent.frame
+    telemetry.emit("stackPreferenceApplied", fields)
+    intent.seq, intent.style = life.sequence, choice.style
+    orders.appliedStacks[intent.team] = intent
+end
+
+local stackHook, stackError = pcall(
+    RegisterHook,
+    "/Script/ReadyOrNot.SWATManager:GiveStackUpCommand",
+    function(...)
+        if not IsInGameThread() then return end
+        local ok, err = pcall(applyStack, ...)
+        if not ok then stackNote("style override failed", tostring(err):sub(1, 240)) end
+    end
+)
+if not stackHook then stackNote("style override unavailable", tostring(stackError)) end
+
+return {
+    stackStyles = stackStyles,
+}

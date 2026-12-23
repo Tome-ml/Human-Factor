@@ -1,0 +1,59 @@
+* text=auto eol=lf
+
+*.ps1 text eol=crlf
+*.py text diff=python
+*.cpp text diff=cpp
+*.hpp text diff=cpp
+*.cs text diff=csharp
+*.csproj text
+*.md text diff=markdown
+
+mod/Scripts/**/*.lua text
+tests/lua/*.lua text
+tools/human_factor/analysis/*.lua text
+
+*.sha256 -text !eol
+
+data/action_presets.csv -text !eol
+pak/**/*.ini -text !eol
+mod/enabled.txt -text !eol
+LICENSE* -text !eol
+
+*.gif binary
+*.png binary
+
+*.whl binary
+*.nupkg binary
+*.zip binary
+*.gz binary
+*.7z binary
+
+*.dll binary
+*.exe binary
+*.exp binary
+*.ilk binary
+*.iobj binary
+*.ipdb binary
+*.lib binary
+*.obj binary
+*.pch binary
+*.pdb binary
+*.so binary
+*.a binary
+*.o binary
+*.py[cod] binary
+*.luac binary
+
+*.pak binary
+*.ucas binary
+*.utoc binary
+*.uexp binary
+*.uasset binary
+*.umap binary
+*.ubulk binary
+*.uptnl binary
+*.usmap binary
+*.replay binary
+*.cbor binary
+*.dmp binary
+*.mdmp binary

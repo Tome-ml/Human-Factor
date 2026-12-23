@@ -1,0 +1,765 @@
+import contextlib
+import io
+import json
+import os
+import shutil
+import subprocess
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from human_factor.analysis.replay import native_interval, recorded
+from human_factor.analysis.validation import session as validation
+from human_factor.analysis.validation.learning import native_outcome
+from human_factor.reference.behavior import combat_timing, task_performance
+from human_factor.reference.character import Mind
+from human_factor.reference.engine import run
+from human_factor.reference.learning import DIRECTION, PAUSE_TARGETS, WITNESS
+from human_factor.reference.observations import index_tick
+from human_factor.reference.preferences import load_preferences
+from human_factor.resources import MOD
+
+
+def event(name, seq, **fields):
+    return dict(
+        session="1-2-3", seq=seq, utc="2026-01-01T00:00:00Z", event=name, gameSeconds=seq, **fields
+    )
+
+
+class SessionReplay(unittest.TestCase):
+    def test_invalid_headers_cannot_advance_the_session(self):
+        from human_factor.reference.session import Session
+
+        state = Session(["default"])
+        for row in (
+            event("", 1),
+            event("lost", True),
+            event("lost", 2**31),
+            event("lost", 1) | {"session": "1-1-" + "2" * 61},
+        ):
+            self.assertFalse(state.accept(row))
+        self.assertTrue(state.accept(event("character", 1)))
+        self.assertEqual(state.targets(event("character", 1, role="swat", id=2**31)), ((), None))
+
+    def test_tick_membership_is_local_to_the_sample(self):
+        m = Mind("1", "civilian", "default")
+        row = event("shadowTick", 1, eligibleIds=[2, 1, 1], contactIds=[1], travel=[1])
+        m.process(index_tick(row), 1, 1)
+        self.assertEqual(row["eligibleIds"], [2, 1, 1])
+        self.assertEqual((m.eligible, m.contact_until, m.travelling), (True, 4, True))
+        m.process(index_tick(event("shadowTick", 2, eligibleIds=[True, 1.0])), 2, 1)
+        self.assertEqual((m.eligible, m.contact_until, m.travelling), (False, float("-inf"), False))
+        m.process(event("shadowTick", 3), 3, 1)
+        self.assertIsNone(m.eligible)
+
+    def test_polling_and_censoring(self):
+        samples = []
+        for step in (0.25, 1, 3):
+            m = Mind("z", "civilian", "default")
+            m.process(event("character", 1, stage="alert", eligible=True), 0, 1)
+            for i in range(int(60 / step) + 1):
+                m.process(
+                    event("shadowTick", i + 2, stages={"1": "alert"}, eligibleIds=[1]), i * step, 1
+                )
+            samples.append((m.pressure, m.character.emotion_at(60).arousal))
+            self.assertEqual(m.accepted, 0)
+        for series in zip(*samples):
+            self.assertLess(max(series) - min(series), 0.0005)
+
+    def test_restored_sampling(self):
+        actor = Mind("1", "civilian", "default")
+        actor.process(event("character", 1, eligible=True, stage="calm"), 1, 1)
+        actor.process(
+            event(
+                "responseAttempt",
+                2,
+                action="FocusTurnSpeed",
+                proposalSeq=1,
+                callOk=True,
+                confirmed=True,
+            ),
+            2,
+            1,
+        )
+        actor.process(
+            event("responseEnd", 3, field="FocusTurnSpeed", proposalSeq=1, result="restored"), 3, 1
+        )
+        actor.process(event("cleanBaseline", 4, quietSeconds=8), 4, 1)
+        self.assertTrue(actor.influenced)
+        actor.process(event("shadowTick", 10, stages={"1": "calm"}, eligibleIds=[1]), 10, 1)
+        actor.process(event("cleanBaseline", 11, quietSeconds=8), 11, 1)
+        self.assertFalse(actor.influenced)
+        actor.process(event("stressAdjustment", 12, confirmed=True), 12, 1)
+        actor.process(event("cleanBaseline", 21, quietSeconds=8), 21, 1)
+        self.assertTrue(actor.influenced)
+
+    def test_episode_and_social_replay(self):
+        for i in (1, 2):
+            actor = Mind(str(i), "civilian", "default")
+            actor.process(event("character", i), i, i)
+            row = event(
+                "socialSignal",
+                i + 2,
+                sender=3,
+                episode=1,
+                expression="flight",
+                sense="sight",
+                influenced=False,
+            )
+            self.assertTrue(actor.process(row, i + 2, i, "3")[2]["updated"])
+            self.assertFalse(actor.process(row, i + 2, i, "3")[2]["updated"])
+            self.assertEqual(actor.character.expectation(WITNESS, witnessed=True).observations, 1)
+
+
+class Recording(unittest.TestCase):
+    def setUp(self):
+        self.home = Path(self.enterContext(TemporaryDirectory()))
+        self.enterContext(contextlib.redirect_stdout(io.StringIO()))
+
+    def trace(self, *events):
+        validation.begin(
+            self.home, self.home, dict(sha256="fixture", build="fixture", summary={}), False
+        )
+        path = self.home / validation.LOGS[0]
+        path.write_text("".join(json.dumps(item) + "\n" for item in events))
+        (self.home / validation.LOGS[1]).write_text('{"source":"runtimeStart","locked":true}\n')
+        return path
+
+    def report(self, **kwargs):
+        return validation.analyze(self.home, self.home, **kwargs)
+
+    def test_preference_after_actor(self):
+        rows = [
+            event("character", 1, id=1, role="civilian"),
+            event("commandChoice", 2, source="player", action="explicit", team="red", style="left"),
+            event("shadowTick", 3, eligibleIds=[1], stages={"1": "alert"}),
+            None,
+        ]
+        run(self.home / "input", ["default"], "0" * 16, stream=iter(rows))
+        saved = self.home / "semblance-preferences.json"
+        self.assertEqual(load_preferences(saved, None)[0].predict("red", "stackUp").observations, 1)
+        old = json.loads(saved.read_text())
+        saved.write_text(json.dumps(dict(old, version=1)))
+        self.assertEqual(load_preferences(saved, None)[0].predict("red", "stackUp").observations, 0)
+        self.assertIn("1-2-3 3", (self.home / "semblance-shadow.txt").read_text())
+
+    def test_priority_requires_explicit_available_choices(self):
+        rows = [
+            event(
+                "adminChoice", i, team="red", choice="people", explicit=i != 1, bothVisible=i != 2
+            )
+            for i in range(1, 8)
+        ]
+        rows.append(
+            event(
+                "adminChoice",
+                8,
+                team="red",
+                choice="people",
+                explicit=True,
+                bothVisible=True,
+                automatic=True,
+            )
+        )
+        run(self.home / "input", ["default"], "0" * 16, stream=iter([*rows, None]))
+        _, _, history = load_preferences(self.home / "semblance-preferences.json", None)
+        self.assertEqual(history.predict("red", "priority").observations, 5)
+        self.assertEqual(history.predict("blue", "priority").observations, 0)
+        run(self.home / "input", ["default"], "1" * 16, stream=iter([event("shadowTick", 8), None]))
+        self.assertIn("L red people 5 ", (self.home / "semblance-shadow.txt").read_text())
+
+    def test_temporary_edits(self):
+        events = []
+        for kind, action, field in (
+            ("pace", "pace", "MaxWalkSpeed"),
+            ("response", "FocusTurnSpeed", "FocusTurnSpeed"),
+            ("reaction", "cowerDuration", "CivilianCowerActivityDuration"),
+        ):
+            seq = len(events) + 1
+            request = {"pace": "cap", "reaction": "cowerDuration", "response": "requested"}[kind]
+            events.append(event(kind + "Proposal", seq, id=1, original=12, **{request: 10}))
+            events.append(
+                event(
+                    kind + "Attempt",
+                    seq + 1,
+                    proposalSeq=seq,
+                    id=1,
+                    action=action,
+                    callOk=True,
+                    after=10,
+                    confirmed=True,
+                )
+            )
+            if kind != "reaction":
+                events.append(
+                    event(kind + "Held", seq + 2, id=1, field=field, proposalSeq=seq, heldSeconds=1)
+                )
+            events.append(
+                event(
+                    "restoration",
+                    len(events) + 1,
+                    id=1,
+                    field=field,
+                    proposalSeq=seq,
+                    result="restored",
+                )
+            )
+        self.trace(*events)
+        report = self.report(exit_code=0)
+        self.assertFalse(report["issues"])
+        self.assertEqual(report["execution"]["restored"], 3)
+        self.assertEqual(report["execution"]["persisted"], 2)
+        self.assertEqual(report["observations"]["unclosed temporary edits"], 0)
+
+    def test_scaled_morale_requires_a_matching_later_reading(self):
+        proposal = event("reactionProposal", 1, id=1, moraleDelta=-0.0115115, moraleInput=0.01)
+        attempt = event(
+            "reactionAttempt",
+            2,
+            id=1,
+            action="morale",
+            proposalSeq=1,
+            callOk=True,
+            before=0.5,
+            after=0.489628,
+            confirmed=True,
+        )
+        sample = event("change", 3, id=1, moraleProposalSeq=1, morale=0.489628)
+        self.trace(proposal, attempt, sample)
+        report = self.report(exit_code=0)
+        self.assertEqual(report["execution"]["confirmed"], 1)
+        self.assertEqual(report["execution"]["persisted"], 1)
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            native_interval(
+                dict(seq=1, morale=0.5), [sample, event("change", 4, id=1, morale=0.489628)]
+            )
+        self.assertIn("morale: no observed change, 0/1 comparable steps", output.getvalue())
+        self.trace(proposal, attempt | {"after": 0.48}, sample | {"morale": 0.48})
+        self.assertEqual(self.report(exit_code=0)["execution"]["confirmed"], 0)
+
+    def test_interrupt_and_recheck(self):
+        path = self.trace(event("shadowTick", 1, mode="adaptive", eligibleIds=[]))
+        self.report(exit_code=130, intact=False, active=True)
+        report = self.report(finalize=True)
+        self.assertEqual(report["issues"]["runtime exit"], 1)
+        self.assertEqual(report["issues"]["installation drift"], 1)
+        archive = next((self.home / "archive").glob("*.json"))
+        original = archive.read_bytes()
+        path.write_bytes(path.read_bytes() + b"{}\n")
+        self.assertEqual(self.report(recheck=True)["issues"], report["issues"])
+        path.write_bytes(path.read_bytes().replace(b"adaptive", b"xxxxxxxx"))
+        self.assertTrue(self.report(recheck=True)["issues"]["modified archive input"])
+        self.assertEqual(original, archive.read_bytes())
+
+    def test_administration(self):
+        self.trace(
+            event("shadowTick", 1, mode="adaptive"),
+            event("adminOrder", 2, kind="report"),
+            event("adminDispatched", 3, kind="report", orderSeq=2),
+            event("adminUnverified", 4, kind="report", orderSeq=2),
+            event("adminLateVerified", 5, kind="report", orderSeq=2),
+        )
+        report = self.report(exit_code=0)
+        self.assertEqual(report["state"], "verified target state")
+        self.assertEqual(report["administration"]["unresolved orders"], 0)
+
+    @unittest.skipUnless(shutil.which("lua"), "Lua is required for the adapter trace")
+    def test_coordinator_trace(self):
+        trace = subprocess.check_output(
+            ["lua", Path(__file__).resolve().parents[1] / "lua/assistance.lua"],
+            env={**os.environ, "HF_SCRIPTS": str(MOD / "Scripts"), "HF_TRACE": "1"},
+        )
+        rows = [
+            dict(json.loads(line), utc="2026-01-01T00:00:00Z", session="1-2-3")
+            for line in trace.splitlines()
+        ]
+        path = self.trace(*rows)
+        run(path, ["default"], "0" * 16, stream=iter(rows + [None]))
+        report = self.report(exit_code=0)
+        self.assertFalse(report["issues"])
+        admin = report["administration"]
+        self.assertEqual(
+            [
+                admin[k]
+                for k in (
+                    "tasks completed",
+                    "tasks reassigned",
+                    "confirmed recoveries",
+                    "player overrides",
+                    "remaining unfinished work",
+                )
+            ],
+            [3, 1, 1, 1, 1],
+        )
+        self.assertEqual(report["measurements"]["adminCompletionSeconds"]["n"], 3)
+        self.assertIn("J 1 ", (self.home / "semblance-shadow.txt").read_text())
+        steps = [
+            json.loads(line) for line in (self.home / validation.LOGS[1]).read_text().splitlines()
+        ]
+        forecasts = [s for s in steps if s["source"] == "adminForecast"]
+        self.assertGreater(forecasts[-1]["probability"], forecasts[0]["probability"])
+        self.assertEqual(admin["linked officer outcomes"], 4)
+
+    def test_frame_linkage(self):
+        stream = [event("character", i, id=i, role="civilian", eligible=True) for i in (1, 2)]
+        stream.extend(
+            event(
+                "socialSignal",
+                i,
+                id=1,
+                role="civilian",
+                eligible=True,
+                sender=2,
+                episode=i - 2,
+                sense="sight",
+                expression="flight",
+                influenced=False,
+            )
+            for i in (3, 4, 5)
+        )
+        path = self.trace(*stream)
+        run(path, ["default"], "0" * 16, stream=iter(stream + [None]))
+        proposal = event(
+            "reactionProposal", 6, id=1, frameSeq=5, decisionSeq=5, face=4, blend=0.6, duration=1.0
+        )
+        attempt = event(
+            "reactionAttempt",
+            7,
+            id=1,
+            action="face",
+            proposalSeq=6,
+            confirmed=True,
+            callOk=True,
+            before=0,
+            after=4,
+        )
+        with path.open("a") as output:
+            for row in (proposal, attempt):
+                print(json.dumps(row), file=output)
+        report = self.report()
+        self.assertEqual(report["execution"]["confirmed"], 1)
+        self.assertEqual(report["learning"]["accepted"], 3)
+        path.write_text(path.read_text().replace('"callOk": true', '"callOk": false'))
+        bad = self.report()
+        self.assertEqual(bad["execution"]["confirmed"], 0)
+        self.assertEqual(bad["issues"]["unconfirmed readback"], 1)
+
+    def test_update_must_match_native_window_and_prior(self):
+        rows = [
+            event("character", 1, id=1, role="civilian", eligible=True),
+            event("playerNoise", 2, id=1, role="civilian", localPlayer=True, aggressive=True),
+        ]
+        path = self.trace(*rows)
+        run(path, ["default"], "0" * 16, stream=iter([*rows, None]))
+        self.assertEqual(self.report()["learning"]["accepted"], 1)
+        log = self.home / validation.LOGS[1]
+        data = [json.loads(line) for line in log.read_text().splitlines()]
+        update = next(r["learning"]["update"] for r in data if r.get("source") == "playerNoise")
+
+        def check_rejection(reason):
+            # Shorter rewrites would look like log rotation
+            log.write_text("".join(json.dumps(r).ljust(4096) + "\n" for r in data))
+            result = self.report()
+            self.assertFalse(result["learning"].get("accepted"))
+            self.assertTrue(result["issues"][reason])
+
+        for key in ("posterior", "elapsed", "evidence"):
+            original = update[key]
+            update[key] = 42
+            check_rejection(
+                "invalid prediction order" if key == "elapsed" else "unmatched prediction"
+            )
+            update[key] = original
+        first = next(r["learning"]["update"] for r in data if r.get("source") == "character")
+        first["forecasts"][update["target"]]["p"] = 1.0
+        check_rejection("unmatched prediction")
+
+    def test_recording_boundaries(self):
+        path = self.trace(event("character", 1, id=1))
+        with path.open("ab") as stream:
+            stream.write(json.dumps(event("shadowTick", 2)).encode())
+        self.report(incremental=True)
+        delta = self.home / "incremental.json"
+        self.assertEqual(json.loads(delta.read_bytes())["newRecords"][path.name], {"character": 1})
+        with path.open("ab") as stream:
+            stream.write(b"\n")
+        self.report(incremental=True)
+        self.assertEqual(json.loads(delta.read_bytes())["newRecords"][path.name], {"shadowTick": 1})
+        final = self.report(finalize=True)
+        with path.open("ab") as stream:
+            stream.write(b"unrelated next launch\n")
+        self.assertEqual(self.report(recheck=True)["observations"], final["observations"])
+        path.write_bytes(path.read_bytes().replace(b"character", b"alternate"))
+        self.assertEqual(self.report(recheck=True)["issues"]["modified archive input"], 1)
+        path.write_bytes(b"")
+        self.assertEqual(self.report(recheck=True)["issues"]["rotated " + path.name], 1)
+
+    def test_incomplete_run(self):
+        self.trace(
+            event("responseProposal", 1, id=1, field="FocusTurnSpeed", requested=105),
+            event(
+                "responseAttempt",
+                2,
+                id=1,
+                action="FocusTurnSpeed",
+                proposalSeq=1,
+                callOk=True,
+                confirmed=True,
+                after=105,
+            ),
+            event("responseHeld", 3, id=1, field="FocusTurnSpeed", proposalSeq=1, heldSeconds=0),
+            event("restoration", 4, id=1, result="restored"),
+            event("adminOrder", 5, kind="report"),
+            event("adminDispatched", 6, kind="report", orderSeq=5),
+            event("adminVerified", 7, kind="report", orderSeq=5),
+            event("adminOrder", 8, kind="collect"),
+        )
+        report = self.report(exit_code=0)
+        self.assertEqual(report["state"], "issues detected")
+        self.assertEqual(report["verdicts"]["cleanup"], "unresolved edits")
+        self.assertEqual(report["verdicts"]["assistance"], "partially verified")
+        self.assertEqual(report["execution"]["persisted"], 0)
+
+    def test_manual_cleanup_in_shadow(self):
+        self.trace(
+            event(
+                "stressAdjustment",
+                1,
+                id=1,
+                source="manual",
+                confirmed=True,
+                callOk=True,
+                originalStress=0.6,
+                observedStress=0.5,
+            ),
+            event("modeChanged", 2, mode="shadow", manual=True),
+            event(
+                "stressAdjustment",
+                3,
+                id=1,
+                source="restore",
+                confirmed=True,
+                callOk=True,
+                originalStress=0.5,
+                observedStress=0.6,
+                trialSeq=1,
+            ),
+        )
+        self.assertFalse(self.report(exit_code=0)["issues"])
+
+    def test_merged_captures(self):
+        a, b = self.home / "a", self.home / "b"
+        a.write_text("\n" + json.dumps(event("snapshot", 1)))
+        b.write_text(a.read_text() + "\n" + json.dumps(event("character", 2, id=1)))
+        self.assertEqual([r["seq"] for r in recorded([b, a]) if r], [1, 2])
+        a.write_text(json.dumps(event("character", 1, id=1)))
+        with self.assertRaises(ValueError):
+            list(recorded([b, a]))
+
+    def test_duplicate_dispatch_cancels_attribution(self):
+        rows = [
+            event("character", 1, id=1, role="swat"),
+            event("adminOrder", 2, kind="report", targetId=2, doneBefore=False),
+        ]
+        for seq, name in enumerate(
+            ("adminDispatched", "adminDispatched", "adminOwner", "adminVerified"), 3
+        ):
+            rows.append(
+                event(
+                    name,
+                    seq,
+                    kind="report",
+                    targetId=2,
+                    orderSeq=2,
+                    officer=1,
+                    selectedTeam=True,
+                    observedOwner=1,
+                )
+            )
+        run(self.home / "input", ["default"], "0" * 16, stream=iter([*rows, None]))
+        trace = (self.home / validation.LOGS[1]).read_text()
+        self.assertNotIn("adminForecast", trace)
+        self.assertNotIn("adminOutcome", trace)
+
+    def test_undispatched_order(self):
+        self.trace(
+            event("adminOrder", 1, kind="report", targetId=1, doneBefore=False),
+            event("adminVerified", 2, kind="report", targetId=1, orderSeq=1),
+        )
+        report = self.report(exit_code=0)
+        self.assertEqual(report["issues"]["undispatched administrative result"], 1)
+        self.assertEqual(report["administration"]["verified targets"], 0)
+
+
+class CharacterBehavior(unittest.TestCase):
+    def test_combat_sampling_and_recovery(self):
+        results = []
+        for step in (0.25, 1, 3):
+            m = Mind("same", "suspect", "default")
+            m.process(event("character", 1, stage="combat", eligible=True), 0, 1)
+            m.process(event("encounter", 2, stage="combat", eligible=True), 0, 1)
+            initial = task_performance(m, 0, m.character.emotion_at(0))
+            for i in range(1, int(60 / step) + 1):
+                m.process(
+                    event("shadowTick", i + 2, stages={"1": "combat"}, eligibleIds=[1]), i * step, 1
+                )
+            peak = task_performance(m, 60, m.character.emotion_at(60))
+            self.assertLess(peak.motor_stability, initial.motor_stability)
+            self.assertGreater(peak.latency_cost, initial.latency_cost)
+            results.append(tuple(vars(peak).values()))
+            self.assertEqual(m.character.experience_count, 1)
+            self.assertEqual(m.accepted, 0)
+            self.assertIsNone(combat_timing(m, 64, m.character.emotion_at(64)))
+            m.process(event("shadowTick", 300, stages={"1": "calm"}, eligibleIds=[1]), 60, 1)
+            m.process(event("shadowTick", 301, stages={"1": "calm"}, eligibleIds=[1]), 240, 1)
+            recovered = task_performance(m, 240, m.character.emotion_at(240))
+            self.assertLess(peak.motor_stability, recovered.motor_stability)
+            self.assertLess(recovered.motor_stability, 1)
+        for samples in zip(*results):
+            self.assertLess(max(samples) - min(samples), 0.0005)
+
+    def test_suspect_cone(self):
+        def run(
+            key="common", practice=None, identity="same", recall=True, learn=True, override=None
+        ):
+            m = Mind(identity, "suspect", "default")
+            if practice is not None:
+                m.practice = practice
+            m.recall, m.character.learning = recall, learn
+            path = f"/Game/Blueprints/AI/Archetypes/Core/Suspect_{key}.Suspect_{key}"
+            native = dict(
+                source="Archetype",
+                asset=path,
+                bAccuracyOverride=override is not None,
+                Accuracy=override,
+            )
+            m.process(
+                event(
+                    "character", 1, stage="combat", eligible=True, nativeArchetype=native, stress=0
+                ),
+                0,
+                1,
+            )
+            m.process(event("encounter", 2, stage="combat", eligible=True), 0, 1)
+
+            def cone(t):
+                return combat_timing(m, t, m.character.emotion_at(t))["cone"]
+
+            proposals = [cone(0)]
+            for t in range(1, 61):
+                if t % 4 == 0:
+                    m.process(
+                        event("aggressiveStimulus", 2 * t + 1, eligible=True, stress=1 + t / 4),
+                        t,
+                        1,
+                    )
+                m.process(
+                    event(
+                        "shadowTick",
+                        2 * t + 2,
+                        stages={"1": "combat"},
+                        exposed=[1],
+                        eligibleIds=[1],
+                    ),
+                    t,
+                    1,
+                )
+                proposals.append(cone(t))
+            for t in range(61, 241):
+                m.process(
+                    event("shadowTick", 2 * t + 2, stages={"1": "calm"}, eligibleIds=[1]), t, 1
+                )
+            m.process(event("shadowTick", 483, stages={"1": "combat"}, eligibleIds=[1]), 241, 1)
+            return m, proposals, cone(241)
+
+        novice, high, recovered = run(practice=0.1)
+        professional, trained, _ = run("professional", 0.9)
+        self.assertEqual(novice.resilience, professional.resilience)
+        self.assertGreater(high[-1], trained[-1])
+        self.assertGreater(trained[-1], trained[0])
+        self.assertLess(recovered, high[-1])
+        self.assertTrue(all(0 <= v <= 60 for v in high + trained))
+        self.assertEqual(run("terrorist", 0.1)[0].weapon_skill, novice.weapon_skill)
+        self.assertGreater(run("twitchy", 0.1, override=0.5)[0].weapon_skill, novice.weapon_skill)
+        self.assertEqual(set(run("unknown")[1]), {-1})
+        ordinary, full, _ = run()
+        self.assertEqual(run()[1], full)
+        self.assertNotEqual(run(identity="s3")[0].weapon_skill, ordinary.weapon_skill)
+        self.assertNotEqual(run(practice=0.1, identity="s3")[1], high)
+        memory, recalled, _ = run(learn=False)
+        self.assertFalse(memory.accepted)
+        self.assertTrue(ordinary.accepted)
+        self.assertNotEqual(run(recall=False, learn=False)[1], recalled)
+        self.assertNotEqual(recalled, full)
+
+    def test_contact_requires_current_evidence(self):
+        m = Mind("safe", "suspect", "default")
+        for i, (stage, contact, eligible, valid) in enumerate(
+            (
+                ("combat", False, True, True),
+                ("alert", False, True, False),
+                ("alert", True, True, True),
+                ("alert", True, False, False),
+                ("combat", False, False, False),
+                (None, True, True, False),
+                ("surrendered", True, True, False),
+                ("inactive", True, True, False),
+            )
+        ):
+            m.process(
+                event(
+                    "shadowTick",
+                    i + 1,
+                    stages={"1": stage},
+                    engaged=[1],
+                    eligibleIds=[1] if eligible else [],
+                    contactIds=[1] if contact else [],
+                ),
+                i,
+                1,
+            )
+            self.assertEqual(combat_timing(m, i, m.character.emotion_at(i)) is not None, valid)
+        m.process(event("character", 10, stage="combat", eligible=True, protected=True), 10, 1)
+        self.assertIsNone(combat_timing(m, 10, m.character.emotion_at(10)))
+
+    def test_pre_event_expectations_and_intervention_censoring(self):
+        m = Mind("forecast", "suspect", "default")
+        m.process(event("character", 1, stage="combat", eligible=True, stress=3), 0, 1)
+        history = []
+        for j, (before, after) in enumerate(((3, 4), (4, 5), (5, 4), (4, 3))):
+            t = 3 * j + 1
+            m.process(event("shadowTick", t + 1, stages={"1": "combat"}, eligibleIds=[1]), t, 1)
+            prior = m.strain
+            m.process(
+                event(
+                    "change",
+                    t + 2,
+                    stage="combat",
+                    eligible=True,
+                    stressSource="native",
+                    previousStress=before,
+                    stress=after,
+                ),
+                t + 1,
+                1,
+            )
+            self.assertEqual(prior, m.strain)
+            m.process(event("encounter", t + 3, stage="combat", eligible=True), t + 2, 1)
+            history.append(m.strain)
+        self.assertGreater(history[1], history[0])
+        self.assertLess(history[-1], 0)
+        self.assertGreater(m.decision[2].appraisal.familiarity, 0)
+        estimate = m.character.expectation(DIRECTION)
+        self.assertEqual(estimate.observations, 4)
+        m.process(
+            event(
+                "responseAttempt",
+                14,
+                action="FocusTurnSpeed",
+                proposalSeq=12,
+                callOk=True,
+                confirmed=True,
+            ),
+            13,
+            1,
+        )
+        m.process(
+            event(
+                "change",
+                15,
+                stage="combat",
+                eligible=True,
+                stressSource="native",
+                previousStress=3,
+                stress=4,
+            ),
+            14,
+            1,
+        )
+        self.assertEqual(estimate, m.character.expectation(DIRECTION))
+
+    def test_recovery_requires_witness(self):
+        mind = Mind("1", "civilian", "default")
+        mind.process(event("character", 1), 1, 1)
+
+        def cue(seq, expression, prior=None):
+            row = event(
+                "socialSignal",
+                seq,
+                sender=2,
+                episode=seq,
+                expression=expression,
+                priorEpisode=prior,
+                influenced=False,
+                sense="sight",
+            )
+            return mind.process(row, seq, 1, "2")[1]
+
+        self.assertIsNone(cue(2, "settledFace", 1))
+        self.assertIsNotNone(cue(3, "distressFace"))
+        self.assertIsNotNone(cue(4, "settledFace", 3))
+        self.assertIsNone(cue(5, "settledFace", 3))
+
+    def test_unknown_hesitation_does_not_select_onset(self):
+        actor = Mind("1", "civilian", "default")
+        actor.process(event("character", 1, stage="alert"), 1, 1)
+        actor.character.learn(PAUSE_TARGETS["visualContact"][0], True)
+        actor.process(event("visualContact", 2, eligible=True, hesitating=False), 2, 1)
+        self.assertGreater(actor.pause_prior, 0)
+        actor.process(event("visualContact", 3, eligible=True), 3, 1)
+        self.assertEqual(actor.pause_prior, 0)
+        actor.process(event("shadowTick", 4, stages={"1": "unknown"}), 4, 1)
+        actor.process(event("shadowTick", 5), 5, 1)
+        self.assertEqual(actor.stage, "unknown")
+
+    def test_same_scan_cannot_resolve_a_forecast(self):
+        actor = Mind("1", "civilian", "default")
+        actor.process(event("character", 1), 1, 1)
+        row = event(
+            "socialSignal",
+            2,
+            sender=3,
+            episode=1,
+            expression="flight",
+            sense="sight",
+            influenced=False,
+        ) | {"gameSeconds": 1}
+        self.assertFalse(actor.process(row, 1, 1, "3")[2]["updated"])
+        self.assertEqual(actor.character.expectation(WITNESS, witnessed=True).observations, 0)
+
+    def test_witnessed_cue_predicts_independent_response(self):
+        agent = Mind("a", "civilian", "default")
+        agent.process(event("character", 1, eligible=True, stage="alert"), 1, 1)
+        cue = event(
+            "socialSignal",
+            2,
+            sender=2,
+            sense="sight",
+            expression="flight",
+            influenced=False,
+            episode=1,
+            hesitating=False,
+            eligible=True,
+        )
+        _, _, start = agent.process(cue, 2, 1, "b")
+        key = PAUSE_TARGETS["socialSignal"][0]
+        self.assertIn(key, start["forecasts"])
+        sample = event("earlyResponse", 3, cueSeq=2, eligible=True, hesitating=True)
+        _, _, update = agent.process(sample, 3, 1)
+        self.assertEqual(
+            (update["target"], update["forecastSeq"], update["witnessed"]), (key, 2, False)
+        )
+        self.assertTrue(native_outcome(1, sample, key, 2, cue, {}))
+        self.assertIsNone(native_outcome(1, sample, key, 2, dict(cue, sender=1), {}))
+        self.assertGreater(agent.pause_prior, 0)
+        self.assertFalse(agent.process(sample, 3, 1)[2]["updated"])
+        agent.process(dict(cue, seq=4, gameSeconds=4, episode=2), 4, 1, "b")
+        self.assertFalse(
+            agent.process(dict(sample, cueSeq=4, seq=5, gameSeconds=5, eligible=False), 5, 1)[2][
+                "updated"
+            ]
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

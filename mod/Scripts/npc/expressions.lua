@@ -1,0 +1,267 @@
+local life = require("core/session")
+local channel = life.channel
+local UEHelpers = require("UEHelpers")
+local tuning = require("npc/tuning")
+local helpers = require("core/helpers")
+local telemetry = require("core/telemetry")
+local eligibility = require("npc/eligibility")
+local metrics = telemetry.metrics
+
+local function mute(npc, seconds, ...)
+    npc.muted = npc.muted or {}
+    local untilTime = life.gameSeconds + seconds
+    for i = 1, select("#", ...) do
+        local cue = select(i, ...)
+        npc.muted[cue] = math.max(npc.muted[cue] or 0, untilTime)
+    end
+end
+
+local function canTransmit(npc, cue)
+    return not npc.muted or (npc.muted[cue] or 0) <= life.gameSeconds
+end
+
+-- Only the controller's property confirms which component to modify
+local function currentMorale(controller, pawn, expected)
+    local component, source = helpers.moraleComponent(controller, pawn)
+    if component and source == "property" and helpers.same(component, expected) then
+        return component:GetMorale()
+    end
+end
+
+local function express(controller, pawn, npc, component, morale, recent, transition)
+    local state, pending = npc.shadow, npc.response
+    if
+        not pending
+        or not state
+        or not state.decision
+        or state.role ~= npc.role
+        or state.decision < pending.first
+        or state.decision > pending.last
+    then
+        return
+    end
+    local frame, now = channel.incoming, os.time()
+    if pending.started and not life.gameSeconds then return end
+    local age = pending.started and life.gameSeconds - pending.started or now - pending.time
+    if age < 0 then return end
+    if age > 5 and not npc.hesitating and not transition then return end
+    if not metrics.ready or not channel.accepts(npc) or now < pending.time then return end
+    local safe = npc.eligible
+    if safe == nil then
+        safe = telemetry.readField(
+            "reaction eligibility",
+            eligibility.canReact,
+            controller,
+            pawn,
+            npc.role,
+            true
+        )
+    end
+    if not safe then return end
+    local opportunity = not npc.probe and ((age <= 3 and not pending.face) or transition)
+    local face = opportunity
+        and life.gameSeconds >= (npc.nextFace or 0)
+        and telemetry.readField("current emotion", function() return pawn.CurrentEmotion end)
+            == 0
+    local amount = 0
+    local pressure = recent == true
+        and pending.direct
+        and npc.pressure
+        and npc.pressure >= pending.first
+        and npc.pressure <= pending.last
+    local combat = eligibility.combatActivity(controller, pawn)
+    local challenge = pressure
+        and age <= 2
+        and (combat == false or (combat and npc.role == "suspect"))
+        and npc.inSight
+        and pawn.bIsMoving == false
+        and not pending.challenged
+        and not npc.considered
+    if
+        npc.role ~= "swat"
+        and component
+        and helpers.finite(morale)
+        and not npc.probe
+        and not pending.challenged
+        and (challenge or (combat == false and (pressure or npc.inSight) and npc.hesitating and not npc.considered))
+        and npc.moraleOverride == false
+        and pawn.bIsFleeing == false
+        and not npc.moraleBlocked
+        and life.gameSeconds >= (npc.nextMorale or 0)
+        and morale > 0.1
+        and morale <= 1
+        and (challenge or pawn:IsHesitating() == true)
+        and helpers.attempt(currentMorale, controller, pawn, component) == morale
+    then
+        local function adjustment(p)
+            if p.willingness <= 0 or not p.pause then return 0 end
+            if challenge and (p.willingness < 0.12 or age * 1000 < math.min(1750, p.pause)) then
+                return 0
+            end
+            if not challenge and pawn:IsHesitatingFor(p.pause / 1000) ~= true then return 0 end
+            return math.min(
+                tuning.moraleStep,
+                tuning.moraleBudget - (npc.moraleSpent or 0),
+                morale * 0.05,
+                morale - 0.1,
+                p.willingness * (pressure and 0.10 or 0.05)
+            )
+        end
+        amount = adjustment(state)
+    end
+    if not face and amount < 0.0001 then return end
+    local input = amount / tuning.maxMoraleRate
+    --@debug
+    npc.proposal = (face and helpers.faces[state.face] or "")
+        .. (amount >= 0.0001 and " morale " .. helpers.display(-amount) or "")
+    --@end
+    telemetry.emit(
+        "reactionProposal",
+        string.format(
+            ",\"id\":%d,\"role\":\"%s\",\"mode\":\"%s\",\"decisionSeq\":%d,\"face\":%s,\"blend\":%s,\"duration\":%s,\"moraleDelta\":%s,\"transition\":%s",
+            npc.id,
+            npc.role,
+            channel.mode(),
+            state.decision,
+            helpers.number(face and state.face),
+            helpers.number(face and state.blend),
+            helpers.number(face and state.duration),
+            helpers.number(amount >= 0.0001 and -amount),
+            tostring(transition == true)
+        )
+            .. ",\"moraleInput\":"
+            .. helpers.number(amount >= 0.0001 and input)
+            .. ",\"willingness\":"
+            .. helpers.number(state.willingness)
+            .. ",\"pauseMs\":"
+            .. helpers.number(state.pause)
+            .. ",\"frameSeq\":"
+            .. state.frameSeq
+    )
+    local proposal = life.sequence
+    if amount >= 0.0001 then
+        pending.challenged = true
+        if npc.hesitating then npc.considered = true end
+    end
+    if face then
+        pending.face, pending.followed = state.face, transition == true
+        npc.nextFace = life.gameSeconds + 3
+    end
+    if not channel.adaptive or not metrics.ready or channel.incoming ~= frame then return end
+    local function result(action, ok, before, after, confirmed)
+        telemetry.interventionResult(npc, action, ok, before, after, confirmed)
+        telemetry.emit(
+            "reactionAttempt",
+            string.format(
+                ",\"id\":%d,\"proposalSeq\":%d,\"action\":\"%s\",\"callOk\":%s,\"before\":%s,\"after\":%s,\"confirmed\":%s",
+                npc.id,
+                proposal,
+                action,
+                tostring(ok),
+                helpers.number(before),
+                helpers.number(after),
+                tostring(confirmed == true)
+            )
+                .. ",\"unchanged\":"
+                .. tostring(after ~= nil and before == after)
+        )
+    end
+    if face and pawn.CurrentEmotion == 0 then
+        if state.face == 4 then mute(npc, 3, "afraidFace") end
+        if state.face == 3 then mute(npc, 3, "distressFace") end
+        local ok = pcall(function()
+            pawn:Multicast_ChangeFaceEmotion(state.face, state.duration, state.blend, 0.5, 0)
+        end)
+        local after = helpers.attempt(function()
+            if pawn:IsValid() then return pawn.CurrentEmotion end
+        end)
+        result("face", ok, 0, after, ok and after == state.face)
+        if ok and after == state.face then
+            npc.pose = {
+                face = after,
+                requested = state.duration,
+                blend = state.blend,
+                start = life.gameSeconds,
+                held = 0,
+                proposal = proposal,
+                override = helpers.attempt(function() return pawn.FacialAnimationOverrideTime end),
+                target = helpers.attempt(function() return pawn.FacialAnimationBlendTarget end),
+            }
+        end
+    end
+    if
+        amount >= 0.0001
+        and metrics.ready
+        and channel.incoming == frame
+        and telemetry.readField("cooperation eligibility", function()
+            return currentMorale(controller, pawn, component) == morale
+                and eligibility.canReact(controller, pawn, npc.role, challenge)
+                and (
+                    (
+                        challenge
+                        and eligibility.combatActivity(controller, pawn) == combat
+                        and pawn:WasRecentlyYelledAt(2.0)
+                    )
+                    or (not challenge and pawn:IsHesitating() == true)
+                )
+        end)
+    then
+        local reason = telemetry.readField(
+            "cooperation reason",
+            UEHelpers.FindOrAddFName,
+            helpers.cooperationReason
+        )
+        if not reason or reason:ToString() ~= helpers.cooperationReason then return end
+        npc.nextMorale = life.gameSeconds + 6
+        local ok = pcall(function() component:LowerMoraleOnCharacter(pawn, input, reason) end)
+        mute(npc, 6, "hesitation", "surrenderAnimation", "cooperation", "flight")
+        local after = helpers.attempt(currentMorale, controller, pawn, component)
+        local confirmed = ok
+            and helpers.finite(after)
+            and after >= 0.1 - 1e-6
+            and morale - after >= input * tuning.minMoraleRate - 1e-6
+            and morale - after <= amount + 1e-6
+        if confirmed then
+            npc.moraleSpent = (npc.moraleSpent or 0) + morale - after
+            npc.moraleCheck = proposal
+        end
+        npc.moraleBlocked = not confirmed
+        result("morale", ok, morale, after, confirmed)
+    end
+end
+
+local function expression(pawn, npc)
+    if pawn:IsDeadOrUnconscious() ~= false or pawn:IsIncapacitated() ~= false then return end
+    local anim, fleeing = pawn.bIsPlayingSurrenderAnim, pawn.bIsFleeing
+    if anim == true then return "surrenderAnimation" end
+    if fleeing == true then
+        if helpers.groundSpeed(pawn) > 0 then return "flight" end
+        return "paused"
+    end
+    if anim ~= false or fleeing ~= false then return end
+    if pawn:IsSurrendered() == true or pawn:IsComplying() == true then
+        if
+            pawn:IsSurrenderComplete() == true
+            and pawn.bIsFakeSurrender == false
+            and pawn:IsBeingArrested() == false
+        then
+            return "cooperation"
+        end
+        return "paused"
+    end
+    local face = pawn.CurrentEmotion
+    if (face == 3 or face == 4) and npc.pose and npc.pose.face == face then return "paused" end
+    if face == 4 then return "afraidFace" end
+    if face == 2 or face == 3 then return "distressFace" end
+    if npc.hesitating and pawn.bIsMoving == false and pawn:IsHesitatingFor(0.5) == true then
+        return pawn:IsHesitatingFor(2) and "stillHesitation" or "hesitation"
+    end
+    return false
+end
+
+return {
+    canTransmit = canTransmit,
+    express = express,
+    expression = expression,
+    mute = mute,
+}

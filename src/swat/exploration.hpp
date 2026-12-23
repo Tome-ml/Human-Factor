@@ -1,0 +1,83 @@
+#pragma once
+#include <iosfwd>
+#include <string>
+#include <vector>
+
+namespace hf {
+class Navigation;
+
+class Exploration {
+    enum { unknown = -1, wall = -2, blocked = -3 };
+    struct Edge {
+        int to = unknown;
+        bool threshold = false;
+        double retry = 0;
+        int failures = 0;
+        int obstruction = 0, sample = unknown;
+        bool conflict = false, frontage = false, slope = false, door = false;
+        bool jamb = false, entrance = false, inaccessible = false;
+        double observed = 0, shift = 0;
+        void defer(int target, double until) {
+            const bool was_door = door;
+            *this = Edge{blocked, false, until};
+            door = was_door;
+            sample = target;
+        }
+        int offset() const {
+            if (sample >= 0 || conflict || obstruction || door || inaccessible || failures >= 3)
+                return 0;
+            return failures == 1 ? 1 : failures == 2 ? -1 : 0;
+        }
+    };
+    struct Site {
+        double x, y, z;
+        std::vector<Edge> edges = std::vector<Edge>(8);
+        int region = -1, officer = 0;
+        double until = 0, overhead = 0;
+        bool visited = false, arrived = false, connector = false;
+        int roof = -1, approach = -1;
+        int volume = 0;
+        bool boundary(const Site &other) const {
+            return roof != other.roof || (volume && other.volume && volume != other.volume);
+        }
+    };
+    std::vector<Site> sites;
+    bool changed = false, capacity = false;
+#ifdef HF_DEVELOPMENT
+    struct Region {
+        int samples = 0, gaps = 0, exits = 0, perimeter = 0, faces = 0;
+        int roof = -1, building = -1, firstExit = -1, skySides = 0;
+        bool connector = false, arrived = false, volume = false, through = false;
+        bool pending = false, transition = false, landing = false;
+        bool canopy() const {
+            // Open sky on opposite sides suggests a canopy
+            return roof == 1 && !volume && !gaps && !faces && !connector &&
+                   ((skySides & 5) == 5 || (skySides & 10) == 10);
+        }
+        bool indoor() const { return roof == 1 && !canopy(); }
+        bool exterior() const {
+            return canopy() || (roof == 0 && (samples > 1 || (!volume && exits && !gaps)));
+        }
+        bool explored() const {
+            if (!indoor() || gaps || !faces || perimeter != 15)
+                return false;
+            if (connector)
+                return through;
+            return samples > 1 || through || (landing && faces == 7) ||
+                   (exits && (arrived || volume));
+        }
+    };
+    std::vector<Region> areas;
+    int disagreements = 0, reconciled = 0, reopened = 0;
+    int buildings = 0, surveyed = 0;
+    void regions();
+    std::string coverage(double, const Navigation &);
+#endif
+    int locate(double, double, double, double);
+    static bool due(const Edge &, double, const Navigation &);
+    std::string plan(int, int, double, double, int, const Navigation &);
+
+public:
+    std::string survey(const std::string &, double, std::istream &, const Navigation &);
+};
+} // namespace hf

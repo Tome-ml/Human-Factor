@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <Product>Human Factor</Product>
+    <Company>Tome.ml</Company>
+    <Version>0.1.0</Version>
+    <Copyright>Copyright 2026 Tome.ml</Copyright>
+    <RepositoryUrl>https://github.com/Tome-ml/Human-Factor</RepositoryUrl>
+    <PackageLicenseExpression>MIT</PackageLicenseExpression>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RollForward>Major</RollForward>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="UAssetAPI" Version="[1.1.0]" />
+  </ItemGroup>
+</Project>

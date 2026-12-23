@@ -1,0 +1,62 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tome-ml-human-factor"
+version = "0.1.0"
+description = "Human Factor single-player AI overhaul for Ready or Not"
+authors = [{name = "Tome.ml"}]
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+dependencies = ["tome-ml-semblance==0.1.0"]
+
+[project.urls]
+Repository = "https://github.com/Tome-ml/Human-Factor"
+Issues = "https://github.com/Tome-ml/Human-Factor/issues"
+
+[project.optional-dependencies]
+freeze = ["pyinstaller==6.16.0"]
+
+[project.scripts]
+human-factor = "human_factor.cli:main"
+
+[dependency-groups]
+dev = ["ruff==0.17.8", "clang-format==23.1.8"]
+
+[tool.human-factor.semblance]
+repository = "Tome-ml/Semblance"
+revision = "50a31cbca8f1ab9dff440967501d3790c6f8ebd0"
+version = "0.1.0"
+sha256 = "e6e4a8314cb6fb267ba551bf0011bee7897b610fd0f089e57e713d84244bd54c"
+
+[tool.setuptools]
+packages = [
+    "human_factor", "human_factor.build", "human_factor.assets", "human_factor.deployment",
+    "human_factor.reference", "human_factor.analysis", "human_factor.analysis.validation",
+    "human_factor.mod", "human_factor.data",
+]
+package-dir = {"" = "tools", "human_factor.mod" = "mod", "human_factor.data" = "data"}
+include-package-data = false
+
+[tool.setuptools.package-data]
+"human_factor.data" = ["action_presets.csv"]
+"human_factor.assets" = ["Schema.cs", "Schema.csproj"]
+"human_factor.analysis" = ["probe.lua"]
+"human_factor.mod" = ["enabled.txt", "Scripts/*.lua", "Scripts/*/*.lua"]
+
+[tool.ruff]
+target-version = "py312"
+src = ["tools", "tests/python"]
+line-length = 100
+extend-exclude = ["data", "build/*", "dependencies", "generated", "Semblance"]
+force-exclude = true
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]
+
+[tool.ruff.format]
+quote-style = "double"
+line-ending = "lf"

@@ -1,0 +1,183 @@
+#pragma once
+
+#include <semblance/semblance.hpp>
+#include <json.hpp>
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <deque>
+#include <map>
+#include <optional>
+#include <set>
+#include <string>
+#include <string_view>
+#include <utility>
+
+namespace hf {
+using Json = nlohmann::json;
+using std::string;
+using namespace semblance;
+
+const Json &tables();
+uint32_t crc(std::string_view);
+inline const Json &field(const Json &row, std::string_view name) {
+    static const Json empty;
+    auto it = row.find(name);
+    return it == row.end() ? empty : *it;
+}
+inline const string &text(const Json &row, std::string_view name) {
+    auto &v = field(row, name);
+    static const string empty;
+    return v.is_string() ? v.get_ref<const string &>() : empty;
+}
+inline bool adjusted(const Json &row) {
+    auto &source = field(row, "stressSource");
+    return !field(row, "adjustmentSeq").is_null() || (!source.is_null() && source != "native");
+}
+inline int index(const Json &v) {
+    return v.is_number_integer() && v > 0 && v <= INT32_MAX ? v.get<int>() : 0;
+}
+inline int index(const Json &row, std::string_view name) {
+    return index(field(row, name));
+}
+inline double unit(double x) {
+    return std::clamp(x, 0., 1.);
+}
+inline int nearest(double x) {
+    return int(std::nearbyint(x));
+}
+inline double fade(double dt, double half) {
+    return std::pow(.5, dt / half);
+}
+inline bool has(const Json &a, const Json &k) {
+    return a.is_array() && std::find(a.begin(), a.end(), k) != a.end();
+}
+inline bool unavailable(const string &stage) {
+    return stage == "inactive" || stage == "unknown" || stage == "surrendered";
+}
+inline constexpr double past = -1e30;
+inline const string direction = "next active stress change", player = "aggressive noise",
+                    response = "own flight", witness = "seen flight",
+                    expression = "seen distress vs hesitation",
+                    freeze = "stationary vs moving hesitation";
+
+struct Forecast {
+    int seq;
+    double issued, window, anchor;
+#ifdef HF_DEVELOPMENT
+    double prediction = 0, uncertainty = 0;
+#endif
+};
+struct Scene {
+    double control = 0, uncertainty = 0, reassurance = 0, recovery = 0;
+};
+struct Intent {
+    int seq;
+    double time;
+    Decision decision;
+};
+
+struct Proposal {
+    double recovery = 0, blend = 0, duration = 0, willingness = 0;
+    int cone = -1;
+    int seq = 0, face = 0, hold = 0, pause = 320, help = 0, orient = 0, turn = 0, settle = 0,
+        tracking = 0, pace = 0;
+    std::array<int, 3> duties{};
+    bool active = false, combat_timing = false;
+};
+
+struct Mind {
+    struct Tick {
+        bool eligible = false, exposed = false, engaged = false, contact = false, moving = false;
+    } tick;
+    string role, profile;
+    double practice = 0, resilience = 0, patience = 0, tolerance = .5, weapon_skill = -1.;
+    Character character;
+    Scene scene;
+    string mission, archetype, stage, last_witness;
+    double arrival = past, knowledge = 0, occupation = 0, place = 0, place_pressure = 0;
+    bool protected_actor = false, travelling = false, cower = false, influenced = false,
+         lasting = false;
+    bool observation_only = false;
+    int face = 0, action = 0, accepted = 0, origin = 0;
+    std::optional<bool> eligible;
+    double interrupted = past, clock = past, valid_until = past, since = past, engaged = past,
+           contact = past;
+    double injury = 0, pressure = 0, social = 0, stress = 0, demand = 0, body_demand = 0;
+    double bias = 0, strain = 0, stationary = 0, pause_prior = 0, social_prior = 0,
+           witnessed_at = past;
+    double anchor = -1, floor = -1, remaining = .35, budget = past, threat = past, restored = past;
+    std::optional<Intent> intent, previous;
+    std::map<string, double> labels, cues;
+    std::map<string, int> episodes, distress, updates;
+    std::map<int, string> temporary;
+    std::map<string, Forecast> forecasts;
+    std::set<string> history;
+#ifdef HF_DEVELOPMENT
+    int evaluated = 0;
+    double recovered = 0, result = 0, gain = 0;
+    uint16_t saturation = 0;
+    string follow_up;
+    Json attribution, evidence_log;
+    Json sample(int actor, double now, int seq) const;
+#endif
+    Mind(string id, string role);
+    void event(const Json &, double now, int actor, const string &sender);
+    void identify(const Json &, double);
+    void arrive(const Json &, double);
+    void integrate(double);
+    void advance(const Json &, double, int);
+    void remember(int, double, Decision);
+    void respond(const Json &, double, const Json &);
+    void receive(const Json &, double, const string &);
+    static string pause_key(const Json &);
+    void evidence(const Json &, double);
+    void gap(double);
+    double scene_weight(double) const;
+    Appraisal appraisal(double now, const Emotion &) const;
+    Decision current(double now, const Emotion &) const;
+    Performance task(double now, const Emotion &) const;
+    Proposal propose(const Emotion &, double now) const;
+    void append_frame(string &out, int actor, double now, const Emotion &) const;
+};
+
+class Runtime {
+    std::map<int, Mind> actors;
+    std::deque<string> retired;
+    string session;
+    int seq = 0, packed = 0, cursor = 0, next_cursor = 0;
+    double clock = past;
+    struct Assignment {
+        int target;
+        string kind;
+        int owner = 0;
+        bool dispatched = false;
+        double issued = 0;
+#ifdef HF_DEVELOPMENT
+        int forecast = 0;
+        Expectation prior;
+#endif
+    };
+    std::map<int, Assignment> assignments;
+    std::map<string, Preferences> stacks, priorities;
+    bool changed = false;
+    void dispatch(const Json &, const string &event);
+    void admin(const Json &, const string &event);
+
+public:
+    bool observe(const Json &row);
+    string frame();
+    string save() const;
+    void restore(std::string_view);
+    bool dirty() const { return changed; }
+    void saved() { changed = false; }
+    const auto &minds() const { return actors; }
+#ifdef HF_DEVELOPMENT
+    int learned = 0, proposals = 0;
+    string inspection(int actor) const;
+    Json diagnostic() const;
+    void annotate(Json &row) const;
+#endif
+};
+} // namespace hf
