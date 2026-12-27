@@ -171,7 +171,7 @@ function Assistance:observeOwner(job, t, officer, now)
                 .. api.number(range)
         )
     end
-    if now - t.since >= 120 then
+    if now - t.since >= 120 or now - t.assigned - (t.suspended or 0) >= 180 then
         self:defer(job, t.obstructed and "obstructed" or "progress unknown", now, not t.external)
     else
         self.tasks:state(t, "active", status)
@@ -216,6 +216,7 @@ function Assistance:observe(job, team, reserved, now, address)
         end
         self.tasks:complete(t, now, observed and observed.id)
         job.completed = job.completed + 1
+        if api.status then api.status(t.kind .. " completion confirmed", true) end
         release(job, now)
         api.notify("Local task verified / " .. t.kind) --@debug
     elseif done ~= false then
@@ -230,7 +231,7 @@ function Assistance:observe(job, team, reserved, now, address)
         end
     elseif not t.owner then
         if now - t.assigned - (t.suspended or 0) >= 9 then
-            self:defer(job, "unacknowledged", now, false)
+            self:defer(job, "unacknowledged", now, job.automatic)
         end
     else
         if not job.released then
@@ -286,6 +287,7 @@ function Assistance:options(job, team, reserved, people, address, player, now, o
                 if
                     not t
                     or job.unsupported[t.kind]
+                    or t.kind == "report" and not job.reportsAvailable
                     or t.reserved
                     or o.state ~= "available"
                     or o.kind
@@ -389,6 +391,7 @@ function Assistance:dispatch(job, pair, now, address, learned, frame)
     local method = methods[t.kind]
     if not api.attempt(function() return job.manager[method] end) then
         job.unsupported[t.kind] = true
+        if api.status then api.status(t.kind .. " command unavailable", true) end
         api.emit("adminCapabilityUnavailable", t.fields)
         self.tasks:state(t, "deferred", "command unavailable")
         return
@@ -450,8 +453,10 @@ function Assistance:dispatch(job, pair, now, address, learned, frame)
     )
     t.dispatched = ok
     if not ok then
-        job.unsupported[t.kind] = true
-        self:defer(job, "dispatch failed", now, false)
+        if api.status then api.status(t.kind .. " activity rejected", true) end
+        self:defer(job, "dispatch failed", now, true)
+    elseif api.status then
+        api.status(nil)
     end
 end
 
@@ -517,15 +522,12 @@ function Assistance:advance(job, seen, address, now, player, frame)
         phase(api, job, hold == "unavailable" and hold or "waiting")
         return
     end
-    if not surveyed then
-        phase(api, job, "sight unavailable")
-        return
-    end
     local name = api.teams[job.team]
     if job.team == 5 and job.free and not (job.free[1] and job.free[2]) then
         name = api.teams[job.free[1] and 1 or 2]
     end
-    local pair, both, learned = self.tasks:select(job, options, frame.assistance[name], now)
+    local preference = frame.assistance and frame.assistance[name]
+    local pair, both, learned = self.tasks:select(job, options, preference, now)
     local moved = not pair
         and job.automatic
         and api.approach
@@ -547,6 +549,13 @@ function Assistance:advance(job, seen, address, now, player, frame)
         return self:dispatch(job, pair, now, address, learned, frame)
     end
     if moved then return "local move" end
+    if api.status then
+        api.status(
+            not surveyed and "sight unavailable"
+                or #options > 0 and "navigation unavailable"
+                or "no eligible tasks"
+        )
+    end
     if self.tasks.remaining == 0 then job.recovery = nil end --@debug
     job.idle = job.idle or now
     local exhausted = not job.persistent and now - job.idle >= 4
@@ -585,6 +594,9 @@ function Assistance:step(seen, address, now, player, frame)
         and (
             reason == "verified"
             or reason == "local move"
+            or reason == "player command"
+            or reason == "timeout"
+            or reason == "request limit"
             or reason == "team unavailable"
             or reason == "nothing eligible in sight"
         )
@@ -601,19 +613,20 @@ function Assistance:step(seen, address, now, player, frame)
         and job.task
         and job.task.owner
         and not job.task.external
-        and not job.split
+        and not job.wing
+        and now >= (job.nextSplit or 0)
     then
         local side = job.task.side
         local other = 3 - side
         if job.free[other] then
-            job.free, job.split = { [side] = true }, true
+            job.free, job.split, job.nextSplit = { [side] = true }, side, now + 8
             job.wing = {
                 team = 5,
                 manager = job.manager,
                 session = job.session,
                 automatic = true,
                 autonomous = job.autonomous,
-                split = true,
+                split = other,
                 free = { [other] = true },
                 opportunity = job.opportunity,
                 command = job.command,

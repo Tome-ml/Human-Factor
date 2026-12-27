@@ -292,7 +292,7 @@ local function character(controller, address, role, seen, snapshot, observers, s
     if replaced or reclassified then
         navigation.release(npc)
         interrupted(npc)
-        npc.nextRoute = nil
+        npc.nextRoute, npc.nextApproach, npc.formedAfter = nil, nil, nil
         motion.release(npc, true)
         npc.duty, npc.work = nil, nil
         --@debug
@@ -390,11 +390,13 @@ local function character(controller, address, role, seen, snapshot, observers, s
     if not last then life.ids[pawnKey] = npc end
     seen[id] = entry
     entry.combatState = combat --@debug
-    local stage = helpers.attempt(
-        role == "swat" and eligibility.officerStage or eligibility.encounterStage,
-        controller,
-        pawn
-    ) or "unknown"
+    local stage
+    if role == "swat" then
+        stage = helpers.attempt(eligibility.officerStage, controller, pawn, entry)
+    else
+        stage = helpers.attempt(eligibility.encounterStage, controller, pawn)
+    end
+    stage = stage or "unknown"
     local active = stage ~= "unknown" and stage ~= "inactive" and stage ~= "surrendered"
     local eligible = active
         and not npc.protected

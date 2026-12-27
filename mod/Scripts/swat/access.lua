@@ -97,14 +97,24 @@ function Access.destination(controller, segment)
     return endpoint(path, segment)
 end
 
+-- The capsule center can sit above the navmesh query extent
+local function feet(pawn, position, half)
+    if not half then
+        local capsule = pawn.CapsuleComponent
+        if not capsule or not capsule:IsValid() then return position end
+        half = capsule:GetScaledCapsuleHalfHeight()
+    end
+    return { X = position.X, Y = position.Y, Z = position.Z - half }
+end
+
 local navigationSystem = "/Script/NavigationSystem.Default__NavigationSystemV1"
-function Access.path(officer, destination, goal, now, nav, origin, needEndpoint)
+function Access.path(officer, destination, goal, now, nav, origin, needEndpoint, half)
     nav = nav or StaticFindObject(navigationSystem)
     if not nav or not nav:IsValid() then return end
     origin = origin or officer.pawn:K2_GetActorLocation()
     local path = nav:FindPathToLocationSynchronously(
         officer.pawn,
-        origin,
+        feet(officer.pawn, origin, half),
         destination,
         officer.controller,
         nil
@@ -125,7 +135,11 @@ function Access.path(officer, destination, goal, now, nav, origin, needEndpoint)
 end
 
 function Access.route(officer, target, goal, now)
-    return Access.path(officer, target:K2_GetActorLocation(), goal, now)
+    local destination = target:K2_GetActorLocation()
+    if target:IsA("/Script/ReadyOrNot.CyberneticCharacter") then
+        destination = feet(target, destination)
+    end
+    return Access.path(officer, destination, goal, now)
 end
 
 function Access.dimensions(pawn)
@@ -166,7 +180,7 @@ function Access.approach(
     local start = { X = origin.X, Y = origin.Y, Z = origin.Z - half }
     local goal = { X = destination.X, Y = destination.Y, Z = destination.Z - half }
     local length, path, nav, finish =
-        Access.path(officer, goal, Access.cell(destination), now, navigation, origin, true)
+        Access.path(officer, goal, Access.cell(destination), now, navigation, origin, true, half)
     if type(length) ~= "number" then return nil, length or "path unavailable" end
     if length > 650 or length < (precise and radius / 4 or radius) then
         return nil, "invalid distance"
@@ -349,7 +363,7 @@ local function probe(entry, system, p, q, r, h, now, seen, anchor, outdoors, doo
                     if blocked == false then
                         if projected == false then return "inaccessible" end
                         local goal = { X = q.X, Y = q.Y, Z = q.Z - h }
-                        local length = Access.path(entry, goal, nil, nil, nav, p)
+                        local length = Access.path(entry, goal, nil, nil, nav, p, false, h)
                         if type(length) ~= "number" then return "inaccessible" end
                         return "passage", nil, nil, scale * r
                     end
@@ -486,7 +500,7 @@ function Access.survey(entry, now, system, heading, seen, doors)
             end
             if checkPath then
                 local floor = { X = q.X, Y = q.Y, Z = q.Z - h }
-                available = type(Access.path(entry, floor, nil, nil, nav, p)) == "number"
+                available = type(Access.path(entry, floor, nil, nil, nav, p, false, h)) == "number"
             end
             HFWork("access " .. now .. " " .. leg .. " " .. (available and 1 or 0))
             return nil, "sampling", nil, nil, measured

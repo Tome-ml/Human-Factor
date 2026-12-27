@@ -52,11 +52,12 @@ function Tasks.available(api, actor)
         actor:IsA("/Script/ReadyOrNot.EvidenceActor") or actor:IsA("/Script/ReadyOrNot.BaseItem")
     then
         local component = actor.EvidenceComponent
+        local parent = actor:GetAttachParentActor()
         if
             not component
             or not component:IsValid()
             or not api.same(component:GetOwner(), actor)
-            or actor:GetAttachParentActor():IsValid()
+            or parent and parent:IsValid()
             or component:IsEvidenceCollected() ~= false
         then
             return
@@ -95,15 +96,13 @@ function Tasks:discover(kind, key, cell, now, reserved)
     -- Commands can stay queued without an owner
     if
         t
-        and t.state == "cancelled"
-        and t.lastOwner
+        and (t.state == "cancelled" or t.state == "expired")
         and not reserved
         and not t.external
         and t.tries < 3
         and t.failures < 2
         and t.reason ~= "no longer eligible"
         and t.reason ~= "player cancelled"
-        and t.reason ~= "player command"
     then
         t.closed, t.ready = nil, now + 4
         self.remaining = self.remaining + 1
@@ -295,7 +294,8 @@ function Tasks:select(job, options, preference, now)
                 )
             end
             if not job.automatic then return pair, both, learned end
-            return
+            task.partial = task.partial or {}
+            task.partial[pair.officer.id] = now + 4
         elseif type(length) == "number" and (not job.automatic or length <= 650) then
             --@debug
             if HFHealth and not task.opportunity then

@@ -317,7 +317,7 @@ public:
     Mod() {
         ModName = STR("HumanFactor");
         ModAuthors = STR("Tome.ml");
-        ModVersion = STR("0.1.1");
+        ModVersion = STR("0.1.2");
         try {
 #ifdef _WIN32
 #ifdef HF_DEVELOPMENT
@@ -330,24 +330,12 @@ public:
             if (length && length < 32768)
                 directory = fs::path(buffer) / "Tome.ml" / "HumanFactor";
 #endif
-            if (!directory.empty()) {
-                auto config = directory / "autonomy.txt";
-                std::ifstream file(config, std::ios::binary);
-                if (file) {
-                    char settings[32];
-                    file.read(settings, sizeof settings);
-                    if (!work.configure(file.eof() && !file.bad()
-                                            ? string(settings, static_cast<size_t>(file.gcount()))
-                                            : string{}))
-                        error("Invalid autonomy.txt, using player-directed");
-                } else {
-                    std::error_code ec;
-                    if (fs::exists(config, ec) || ec) {
-                        work.configure("player-directed");
-                        error("Unreadable autonomy.txt, using player-directed");
-                    }
-                }
-            }
+            work.loadMode(directory);
+        } catch (...) {
+            work.loadMode({});
+            error("Autonomy setting unavailable");
+        }
+        try {
 #ifdef HF_DEVELOPMENT
             if (!directory.empty())
                 directory /= "Development";

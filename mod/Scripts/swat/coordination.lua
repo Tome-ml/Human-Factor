@@ -55,7 +55,9 @@ end
 
 local function adminActive(job, frame)
     local now = os.time()
-    return channel.adaptive
+    return orders.orderHooks
+        and not orders.callbackFault
+        and channel.adaptive
         and life.enabled
         and metrics.ready
         and life.session == job.session
@@ -73,6 +75,11 @@ local function adminReady(job, address, side)
     if job.cancel or job.menu or not adminActive(job, channel.incoming) then
         return false, "cancelled"
     end
+    if
+        side and (orders.inMenu(side) or life.gameSeconds - (orders.commandAt[side] or -100) < 2)
+    then
+        return false, "player command"
+    end
     local team, queued, manager = commandState(address, job.manager)
     if not manager or not teams[team] or queued ~= 0 or not helpers.same(manager, job.manager) then
         return false, "player command"
@@ -82,7 +89,7 @@ local function adminReady(job, address, side)
         or (job.team ~= 5 and manager:IsSWATTeamHoldingPosition(job.team) ~= false)
         or (side and side ~= job.team and manager:IsSWATTeamHoldingPosition(side) ~= false)
     then
-        return false, "waiting"
+        return false, job.automatic and "player command" or "waiting"
     end
     return true
 end
@@ -91,6 +98,7 @@ local function coordinator()
     if not orders.coordinator then
         orders.coordinator = Assistance.new({
             emit = telemetry.emit,
+            status = telemetry.autonomy,
             notify = notifications.notify, --@debug
             teams = teams,
             templates = helpers.templates,
@@ -116,8 +124,10 @@ local function coordinator()
                         .. ",\"callOk\":"
                         .. tostring(ok)
                 )
-                npc.influenced, npc.lasting = true, true
-                expressionOps.mute(npc, 8, "cooperation", "hesitation", "flight")
+                if ok then
+                    npc.influenced, npc.lasting = true, true
+                    expressionOps.mute(npc, 8, "cooperation", "hesitation", "flight")
+                end
             end,
         })
     end

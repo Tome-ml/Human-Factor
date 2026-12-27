@@ -105,19 +105,13 @@ local function readShadow()
             local id, r, p, c = line:match("^J (%d+) (%-?%d+) (%-?%d+) (%-?%d+)$")
             local state = states[tonumber(id)]
             r, p, c = tonumber(r), tonumber(p), tonumber(c)
-            if
-                not state
-                or state.role ~= "swat"
-                or state.duties
-                or not r
-                or not p
-                or not c
-                or math.min(r, p, c) < -20
-                or math.max(r, p, c) > 20
-            then
-                return
+            if state and state.role == "swat" then
+                if state.duties ~= nil or math.min(r, p, c) < -20 or math.max(r, p, c) > 20 then
+                    state.duties = false
+                else
+                    state.duties = { restrain = r, report = p, collect = c }
+                end
             end
-            state.duties = { restrain = r, report = p, collect = c }
         elseif prefix == "H " then
             local id, decision, pause, help, orient =
                 line:match("^H (%d+) (%d+) (%d+) (%-?%d+) (%-?%d+)$")

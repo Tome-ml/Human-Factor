@@ -239,6 +239,194 @@ if scenario == "navigation" then
         return approach.choose({ manager = manager }, { o }, player, now)
     end
     local function update(now) approach.update(session.previous, manager, now, player) end
+    local function tower()
+        local previous, coordinator, clock =
+            session.previous, orders.coordinator, session.gameSeconds
+        local query = nav.FindPathToLocationSynchronously
+        -- Tower spawn on 155543, capsule center at 132.15 and projected floor at 50
+        local positions = {
+            { X = 349, Y = -721, Z = 132.15 },
+            { X = 347, Y = -822, Z = 132.15 },
+            { X = 149, Y = -821, Z = 132.15 },
+            { X = 222, Y = -806, Z = 132.15 },
+        }
+        nav.K2_ProjectPointToNavigation = function(_, _, point, floor)
+            floor.X, floor.Y, floor.Z = point.X, point.Y, 50
+            return true
+        end
+        nav.FindPathToLocationSynchronously = function(_, _, origin, goal)
+            if math.abs(origin.Z - 50) > 20 or math.abs(goal.Z - 50) > 20 then
+                return { IsValid = yes, IsPartial = no, GetPathLength = returns(-1) }
+            end
+            local path = route(goal)
+            path.GetPathLength = returns(loaded["swat/access"].distance(origin, goal))
+            return path
+        end
+        local squad, goals = {}, {}
+        local function inherit(id, base)
+            return setmetatable(object(id), { __index = base })
+        end
+        for id = 1, 4 do
+            local side = id <= 2 and 1 or 2
+            local p, ctrl = inherit(id + 200, pawn), inherit(id + 210, c)
+            local fall, path = inherit(id + 220, a), inherit(id + 230, following)
+            ctrl.Pawn, p.Controller, ctrl.GetTeam = p, ctrl, returns(side)
+            ctrl.CurrentActivity = fall
+            ctrl.GetFallinActivity = function() return object(fall:GetAddress()) end
+            ctrl.GetArrestTargetActivity, ctrl.GetCollectEvidenceActivity = none, none
+            ctrl.GetReportTargetActivity = none
+            fall.GetOwningController, fall.GetCharacter = returns(ctrl), returns(p)
+            fall.HasReachedLocation, fall.IsProgressActivity = yes, yes
+            fall.MoveAcceptanceRadius = 10
+            ctrl.GetPathFollowingComponent, path.GetOwner = returns(path), returns(ctrl)
+            ctrl.TargetingComponent = inherit(id + 240, c.TargetingComponent)
+            ctrl.TargetingComponent.GetOwner = returns(ctrl)
+            ctrl.TargetingComponent.HasAnyFlags, ctrl.TargetingComponent.GetTimeSinceLastSeenEnemy =
+                no, returns(86400)
+            p.CapsuleComponent = inherit(id + 250, pawn.CapsuleComponent)
+            p.CapsuleComponent.GetOwner = returns(p)
+            p.CapsuleComponent.GetScaledCapsuleRadius = returns(20)
+            p.IsDeadOrUnconscious, p.IsIncapacitated, p.GetDistanceTo = no, no, returns(120)
+            p.K2_GetActorLocation = function() return positions[id] end
+            ctrl.GetMoveStatus = function() return goals[id] and 3 or 0 end
+            ctrl.MoveToLocation = function(_, goal, radius, _, usePath, _, _, _, partial)
+                assert(goal.Z == 50 and radius == 20 and usePath and not partial)
+                goals[id] = goal
+                return 8
+            end
+            ctrl.StopMovement = function() goals[id] = nil end
+            squad[id] = {
+                pawn = p,
+                controller = ctrl,
+                npc = { id = id, role = "swat", officerKind = "squad" },
+                eligible = true,
+                stage = "calm",
+            }
+        end
+        local coordination = loaded["swat/coordination"]
+        local function poll(now)
+            now = now + clock
+            if not orders.sweep then opportunity(squad, 0, now, player) end
+            update(now)
+            if orders.sweep then coordination.administer(squad, 0, now, player) end
+        end
+        local function reset()
+            coordination.endSweep("test")
+            routing.cancel()
+            HFWork("reset 0")
+            orders.readyTeam, orders.lastCommand, orders.commandAt = nil, nil, {}
+            goals = {}
+        end
+        reset()
+        session.previous, orders.coordinator = squad, nil
+        session.channel.incoming.stamp = os.time()
+        command(5, 2, "FallIn")
+        assert(orders.intents[1] and orders.intents[2])
+        local arrived
+        for i = 0, 90 do
+            poll(i * 0.5)
+            if i < 4 then assert(not orders.sweep and not next(goals)) end
+            if arrived and goals[arrived] then break end
+            for id, goal in pairs(goals) do
+                arrived = arrived or id
+                positions[id] = { X = goal.X, Y = goal.Y, Z = goal.Z + 90 }
+                goals[id] = nil
+            end
+        end
+        assert(arrived, "Gold did not explore after Fall In")
+        assert(goals[arrived], "Exploration stopped after reaching the first destination")
+        command(5, 103, "Cancel")
+        assert(not next(orders.trips))
+        reset()
+        for _, id in ipairs({ 1, 3 }) do
+            squad[id].controller:GetPathFollowingComponent().PendingDoor = object(280 + id)
+        end
+        for i = 0, 18 do
+            poll(46 + i * 0.5)
+            if next(goals) then break end
+        end
+        assert(not goals[1] and not goals[3])
+        assert(goals[2] or goals[4], "Officers waiting at doors starved their teammates")
+        for _, id in ipairs({ 1, 3 }) do
+            squad[id].controller:GetPathFollowingComponent().PendingDoor = nil
+        end
+        reset()
+        manager.QueuedSwatCommandMap = { true }
+        poll(56)
+        assert(orders.readySides == 0)
+        manager.QueuedSwatCommandMap, manager.ClearingQueue = {}, { true }
+        poll(57)
+        assert(orders.readySides == 0)
+        manager.ClearingQueue = {}
+        manager.IsSWATTeamHoldingPosition = function(_, side) return side == 1 end
+        poll(58)
+        assert(orders.readySides == 2)
+        manager.IsSWATTeamHoldingPosition = no
+        local first, second = squad[1], squad[2]
+        first.controller.IsActivelyMovingOnPath = yes
+        poll(59)
+        assert(orders.readySides == 3 and not first.idle and second.idle)
+        first.controller.IsActivelyMovingOnPath = no
+        first.controller.GetTeam = function() error("expired officer") end
+        poll(60)
+        assert(orders.readySides == 3 and second.idle)
+        first.controller.GetTeam = returns(1)
+        local stage = loaded["npc/eligibility"].officerStage
+        local target, track = object(299), first.controller.TargetingComponent
+        target.IsA = function(_, cls) return cls:find("CyberneticCharacter") ~= nil end
+        target.IsArrested, target.IsIncapacitated, target.IsDeadOrUnconscious = yes, no, no
+        track.GetLastKnownEnemy, track.GetTrackedTarget = returns(target), returns(target)
+        track.GetTimeSinceLastSeenEnemy = returns(1)
+        local function observe()
+            first.contact, first.recentEnemy = nil, nil
+            first.stage = stage(first.controller, first.pawn, first)
+        end
+        observe()
+        assert(first.stage == "calm")
+        target.IsArrested, target.IsSurrendered, target.IsSurrenderComplete = no, yes, yes
+        target.bIsFakeSurrender = false
+        observe()
+        assert(first.stage == "calm")
+        target.IsSurrendered, target.IsDeadOrUnconscious = no, yes
+        observe()
+        assert(first.stage == "calm" and not first.contact)
+        target.IsSurrendered, target.IsDeadOrUnconscious = yes, no
+        target.bIsFakeSurrender, track.bCanSeeTarget = true, true
+        observe()
+        poll(61)
+        assert(first.contact and orders.readySides == 0)
+        track.bCanSeeTarget = false
+        local velocity, moving = player.GetVelocity, nil
+        for i = 0, 860 do
+            if i == 840 then
+                assert(moving)
+                player.GetVelocity = velocity
+            end
+            track.GetTimeSinceLastSeenEnemy = returns(i % 8 / 2)
+            observe()
+            assert(first.stage == "alert" and not first.contact)
+            poll(62 + i * 0.5)
+            assert(not goals[1])
+            if i == moving then
+                assert(not next(orders.trips))
+                goals = {}
+            elseif not moving and next(goals) then
+                moving = i + 1
+                player.GetVelocity = returns({ X = 200, Y = 0 })
+            elseif i >= 840 and next(goals) then
+                break
+            end
+        end
+        assert(next(goals) and next(orders.trips), "No work resumed after following the player")
+        first.stage = "combat"
+        update(clock + 488)
+        assert(not next(orders.trips))
+        reset()
+        session.previous, orders.coordinator, session.gameSeconds = previous, coordinator, clock
+        nav.FindPathToLocationSynchronously, nav.K2_ProjectPointToNavigation = query, nil
+        manager.ActiveCommandTeam = 1
+    end
+    tower()
     member.work = nil
     HFWork("reset 0")
     orders.mode = "player-directed"
@@ -1499,6 +1687,12 @@ end
 if os.getenv("HF_TRACE") then return end
 
 local queries, selectedSide = 0, nil
+for _, actor in ipairs({ a.pawn, b.pawn, person }) do
+    actor.CapsuleComponent = {
+        IsValid = yes,
+        GetScaledCapsuleHalfHeight = function() return 90 end,
+    }
+end
 StaticFindObject = function(name)
     assert(name == "/Script/NavigationSystem.Default__NavigationSystemV1")
     return {
@@ -1508,6 +1702,7 @@ StaticFindObject = function(name)
             queries = queries + 1
             assert(world == a.pawn or world == b.pawn)
             assert(to.X == 350 and from.X < to.X)
+            assert(from.Z == -90 and to.Z == -90)
             local points = {
                 ForEach = function(_, visit)
                     visit(1, { get = function() return { X = 720, Y = 0, Z = 0 } end })
@@ -1613,6 +1808,23 @@ for side = 1, 2 do
     system:interrupt(5)
     assert(not system.job and other.closed and not other.order)
 end
+do
+    assigned, a.controller.CurrentActivity = {}, nil
+    startGold()
+    gold(560)
+    own(a, person)
+    gold(561)
+    gold(562)
+    local other, ready = job.wing.task, api.ready
+    api.ready = function(_, _, side)
+        if side == 1 then return false, "player command" end
+        return true
+    end
+    assert(not gold(563) and system.job.task == other, "Red hold cancelled Blue's assignment")
+    assert(not other.closed and other.order and not job.task)
+    api.ready = ready
+    system:stop("player command")
+end
 assigned, visible, a.controller.CurrentActivity = {}, { person }, nil
 system = Assistance.new(api)
 job = start(system)
@@ -1639,4 +1851,73 @@ person.IsArrested, person.HasBeenReported = yes, yes
 start(system)
 tick(742)
 assert(events.adminLateVerified == late and events.adminObservedComplete == observed + 1)
+do
+    local attempts = 0
+    manager.GiveCollectEvidenceCommand = function(_, target, team)
+        assert(target == item and team == 2)
+        attempts = attempts + 1
+        return attempts > 1
+    end
+    a.stage, a.npc.work, visible = "alert", nil, { item }
+    item.EvidenceComponent.IsEvidenceCollected = no
+    startGold()
+    job.free[1] = false
+    gold(750)
+    assert(attempts == 1 and not job.task)
+    gold(755)
+    assert(attempts == 1)
+    gold(759)
+    assert(attempts == 2 and job.task.kind == "collect")
+    local collect = own(b, item)
+    b.controller.GetArrestTargetActivity = none
+    b.controller.GetCollectEvidenceActivity = function() return collect end
+    collect.EvidenceItem = item
+    gold(760)
+    assert(job.task.owner == 2)
+    item.EvidenceComponent.IsEvidenceCollected = yes
+    assert(gold(761) == "verified" and system.tasks.remaining == 0)
+    b.controller.CurrentActivity = nil
+    local owner = a.pawn
+    manager.ReportQueue = {
+        true,
+        ForEach = function(_, visit)
+            visit({ get = function() return person end }, { get = function() return owner end })
+        end,
+    }
+    assigned, visible, person.HasBeenReported = {}, { person }, no
+    manager.GiveReportTargetCommand = assign(person, 2)
+    startGold()
+    job.free[1] = false
+    gold(770)
+    assert(not job.task and not assigned[2])
+    owner = { lost = true }
+    gold(772)
+    assert(assigned[2] == person and job.task.kind == "report")
+    local report = own(b, person)
+    b.controller.GetArrestTargetActivity = none
+    b.controller.GetReportTargetActivity = function() return report end
+    owner = b.pawn
+    gold(773)
+    assert(job.task.owner == 2)
+    person.HasBeenReported = yes
+    assert(gold(774) == "verified" and system.tasks.remaining == 0)
+    b.controller.CurrentActivity = nil
+    assigned, visible, item.EvidenceComponent.IsEvidenceCollected = {}, { item }, no
+    manager.GiveCollectEvidenceCommand = assign(item, 2)
+    startGold()
+    job.free[1] = false
+    gold(780)
+    assert(assigned[2] == item, "A completed report blocked evidence collection")
+    assigned, visible, person.HasBeenReported = {}, { person }, no
+    local queue = manager.ReportQueue
+    manager.ReportQueue = nil
+    startGold()
+    job.free[1] = false
+    gold(785)
+    assert(not job.task and not assigned[2])
+    visible = { person, item }
+    gold(787)
+    assert(assigned[2] == item and job.task.kind == "collect")
+    manager.ReportQueue = queue
+end
 print("Scheduling, ownership, recovery, conditions and access checks passed")

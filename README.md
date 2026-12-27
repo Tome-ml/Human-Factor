@@ -4,7 +4,7 @@
 
 <div align="center">
 
-![version](https://img.shields.io/badge/version-0.1.1-111111?style=flat-square&labelColor=555555) ![game](https://img.shields.io/badge/game-Ready%20or%20Not-111111?style=flat-square&labelColor=555555) ![lua](https://img.shields.io/badge/lua-5.4-111111?style=flat-square&labelColor=555555) ![C++](https://img.shields.io/badge/C%2B%2B-23-111111?style=flat-square&labelColor=555555) ![license](https://img.shields.io/badge/license-MIT-111111?style=flat-square&labelColor=555555)
+![version](https://img.shields.io/badge/version-0.1.2-111111?style=flat-square&labelColor=555555) ![game](https://img.shields.io/badge/game-Ready%20or%20Not-111111?style=flat-square&labelColor=555555) ![lua](https://img.shields.io/badge/lua-5.4-111111?style=flat-square&labelColor=555555) ![C++](https://img.shields.io/badge/C%2B%2B-23-111111?style=flat-square&labelColor=555555) ![license](https://img.shields.io/badge/license-MIT-111111?style=flat-square&labelColor=555555)
 
 </div>
 
@@ -23,7 +23,7 @@ priority. Officers can retry blocked routes and step aside for teammates.
 Close the game first. Other mods that replace the same difficulty settings, action presets
 or Blueprints can conflict with Human Factor.
 
-1. Look for `HumanFactor-0.1.1.zip` in [Releases](https://github.com/Tome-ml/Human-Factor/releases).
+1. Look for `HumanFactor-0.1.2.zip` in [Releases](https://github.com/Tome-ml/Human-Factor/releases).
    If it's unavailable, [build from source](#build-from-source).
 2. In Steam, right-click **Ready or Not** and select **Manage → Browse local files**.
 3. Back up any existing `dwmapi.dll` and `ue4ss` folder in `ReadyOrNot\Binaries\Win64`.
@@ -33,15 +33,16 @@ or Blueprints can conflict with Human Factor.
 
 ## Configure SWAT
 
-With the game closed, save one of these values on a single line in
-`%LOCALAPPDATA%\Tome.ml\HumanFactor\autonomy.txt`. Create the folder if needed.
+Human Factor creates `%LOCALAPPDATA%\Tome.ml\HumanFactor` when the game starts.
+To change modes, close the game and save one of these values in `autonomy.txt` in that folder.
 
 - `autonomous` (default) lets officers explore and handle tasks.
 - `assisted` lets officers help nearby without scouting ahead.
 - `player-directed` leaves scouting and task assignments to you.
 
 Movement recovery works in every mode. An invalid setting selects `player-directed`.
-Delete the file to restore the default.
+Delete the file to restore the default. Check `ReadyOrNot\Binaries\Win64\ue4ss\UE4SS.log`
+for the active mode and messages about what keeps the squad waiting.
 
 ## Uninstall the player ZIP
 

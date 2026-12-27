@@ -8,6 +8,24 @@ local metrics = {
     reported = {},
 }
 
+local function autonomy(reason, once)
+    if once then
+        if metrics.reported[reason] then return end
+        metrics.reported[reason] = true
+        print("[Human Factor] SWAT " .. reason .. "\n")
+        return
+    end
+    local now = os.time()
+    if reason ~= metrics.idle then
+        metrics.idle, metrics.since = reason, now
+    end
+    if not reason or now - metrics.since < 3 or now < (metrics.nextLog or 0) then return end
+    local status = (now - metrics.since >= 30 and "still waiting / " or "idle / ") .. reason
+    if status == metrics.status then return end
+    metrics.status, metrics.nextLog = status, now + 10
+    print("[Human Factor] SWAT " .. status .. "\n")
+end
+
 --@reference
 metrics.ready = io and helpers.attempt(io.open, "human-factor.jsonl", "a")
 
@@ -313,6 +331,7 @@ end
 --@end
 
 return {
+    autonomy = autonomy,
     endTrial = endTrial, --@debug
     --@debug
     navigation = navigation,

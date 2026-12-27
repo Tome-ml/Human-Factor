@@ -6,6 +6,13 @@
 #endif
 
 int main(int argc, char **argv) {
+    if (argc == 3 && std::string_view(argv[1]) == "--config-test") {
+        hf::Coordination work;
+        work.loadMode(std::filesystem::path(argv[2]) / L"Test \u6771\u4eac" / "HumanFactor");
+        work.evaluate("reset 0");
+        std::cout << work.evaluate("mode 0") << "/" << work.evaluate("config 0");
+        return 0;
+    }
 #ifdef HF_DEVELOPMENT
     if (argc == 3 && std::string_view(argv[1]) == "--health-test") {
         hf::Health health;

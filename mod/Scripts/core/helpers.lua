@@ -53,13 +53,13 @@ local function ownsActivity(activity, controller, pawn)
 end
 
 local function fallingIn(activity, controller, pawn)
+    -- TeamFallinActivity reports progress even at rest on build 155543
     return same(activity, controller:GetFallinActivity())
         and not activity:HasAnyFlags(templates)
         and ownsActivity(activity, controller, pawn)
         and activity:GetActivityStatus() == 2
         and activity:IsActivityPaused() == false
         and activity:IsActivityComplete() == false
-        and activity:IsProgressActivity() == false
         and activity.bSearchingPath == false
         and activity.bLastRequestedLocationWaitingForRepath == false
 end
@@ -182,7 +182,7 @@ end
 
 local function singlePlayer(world)
     local ok, allowed, reason, system = pcall(sessionMode, world)
-    if not ok then return false, "session check failed " .. tostring(allowed):sub(1, 120) end
+    if not ok then return false, "session check failed" end
     return allowed, reason, system
 end
 

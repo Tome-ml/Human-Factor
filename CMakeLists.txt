@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(HumanFactor VERSION 0.1.1
+project(HumanFactor VERSION 0.1.2
   DESCRIPTION "Human Factor single-player AI overhaul for Ready or Not"
   HOMEPAGE_URL "https://github.com/Tome-ml/Human-Factor"
   LANGUAGES C CXX)

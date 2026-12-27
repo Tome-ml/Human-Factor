@@ -16,6 +16,7 @@ local env = setmetatable({
     RegisterHook = function(name, fn, after)
         hooks = hooks + 1
         callbacks[name], callbacks[name .. " post"] = fn, after
+        return hooks * 2, hooks * 2 + 1
     end,
     StaticFindObject = function(name)
         if name == possessPath or name == endPlayPath then
@@ -65,17 +66,20 @@ local env = setmetatable({
     end,
 }, { __index = _G })
 local start = assert(loadfile(arg[1], "b", env))
--- Loader locals expire on return
-local loaded
-debug.sethook(function()
-    if debug.getinfo(2, "f").func ~= start then return end
-    for i = 1, 6 do
-        local _, v = debug.getlocal(2, i)
-        if type(v) == "table" and type(v["core/session"]) == "table" then loaded = v end
-    end
-end, "r")
-start()
-debug.sethook()
+local function launch()
+    local modules
+    debug.sethook(function()
+        if debug.getinfo(2, "f").func ~= start then return end
+        for i = 1, 6 do
+            local _, v = debug.getlocal(2, i)
+            if type(v) == "table" and type(v["core/session"]) == "table" then modules = v end
+        end
+    end, "r")
+    start()
+    debug.sethook()
+    return assert(modules)
+end
+local loaded = launch()
 assert(#loops == 1 and hooks == (arg[2] == "1" and 8 or 6) and keys == (arg[2] == "1" and 12 or 0))
 assert((next(constructors) ~= nil) == (arg[2] == "1"))
 local session, bridge = loaded["core/session"], loaded["core/bridge"]
@@ -147,6 +151,16 @@ session.previous[2] = { npc = swat }
 emit("character", ",\"id\":2,\"role\":\"swat\",\"eligible\":true,\"stage\":\"calm\"")
 bridge.shadowPoll()
 assert(swat.shadow and swat.shadow.turn and swat.shadow.settle and swat.shadow.tracking)
+do
+    local name = arg[2] == "1" and "HFDevelopmentFrame" or "HFFrame"
+    local native, data = env[name], env[name]()
+    for _, replacement in ipairs({ "", "J 2 21 0 0\n", "J 2 invalid\n" }) do
+        env[name] = returns((data:gsub("J 2 [^\n]+\n", replacement)))
+        bridge.shadowPoll()
+        assert(session.channel.adaptive and swat.shadow.turn and not swat.shadow.duties)
+    end
+    env[name] = native
+end
 local suspect = { role = "suspect", id = 3 }
 session.previous[3] = { npc = suspect }
 emit(
@@ -484,7 +498,7 @@ do
         eligible = true,
     }
     opportunity({ missing, seen[1] }, 0, 0, player)
-    assert(orders.readySides == 0)
+    assert(orders.readySides == 1 and not missing.idle)
 end
 seen[1].npc.work = "waiting"
 for t = 0, 1, 0.5 do
@@ -573,6 +587,20 @@ end
 seen[1].npc.id, session.previous[2] = 2, seen[1]
 command(1, 103, "Cancel")
 assert(not orders.sweep)
+do
+    local prefix = "/Script/ReadyOrNot.SwatCommandWidget:"
+    local widget = player.SwatCommandWidget
+    local current = { get = returns(widget) }
+    local other = { get = returns(object(83)) }
+    callbacks[prefix .. "OnOpen"](current)
+    assert(orders.menuOpen == 1)
+    callbacks[prefix .. "OnClose"](other)
+    assert(orders.menuOpen == 1, "A different widget closed the active command menu")
+    player.SwatCommandWidget = other:get()
+    loaded["swat/commands"].ensureHooks(session.gameSeconds)
+    assert(not orders.menuOpen, "A replaced widget left the command menu open")
+    player.SwatCommandWidget = widget
+end
 
 do
     local target, frame = object(9), session.channel.incoming
@@ -986,7 +1014,29 @@ if session.display then
         root = { IsValid = yes, RemoveFromParent = function() removed = true end },
     }
 end
-start()
+local register, attempts = env.RegisterHook, {}
+env.RegisterHook = function(path, ...)
+    attempts[path] = (attempts[path] or 0) + 1
+    if path:match(":OnInputKey$") then error("optional") end
+    if path:match(":DoCommand$") and attempts[path] < 3 then return nil end
+    return register(path, ...)
+end
+local replacement = launch()
+local retry = replacement["swat/commands"].ensureHooks
+local newer = replacement["core/session"].orders
+assert(not newer.orderHooks)
+retry(1)
+retry(2)
+assert(not newer.orderHooks)
+retry(6)
+assert(newer.orderHooks)
+for i = 7, 100 do
+    retry(i)
+end
+local prefix = "/Script/ReadyOrNot.SwatCommandWidget:"
+assert(attempts[prefix .. "DoCommand"] == 3 and attempts[prefix .. "OnOpen"] == 1)
+assert(attempts[prefix .. "OnInputKey"] == 5)
+env.RegisterHook = register
 HFWork("visit 10 1 a 0 0 0 0")
 HFWork("visit 11 1 b 180 0 0 0")
 retired()

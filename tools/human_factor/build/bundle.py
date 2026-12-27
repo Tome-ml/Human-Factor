@@ -4,6 +4,7 @@ import sys
 import tempfile
 from pathlib import Path
 
+from human_factor.build.acquire import project
 from human_factor.resources import ENTRY
 
 SCRIPTS = ENTRY.parent
@@ -127,6 +128,13 @@ def check(blob, development=False):
         b"NavigationRaycast",
         b"GetCurrentPath",
         b"autonomous",
+        b"SWAT command hooks",
+        b"GiveCollectEvidenceCommand",
+        b"GiveRestrainCommand",
+        b"GiveReportTargetCommand",
+        b"adminVerified",
+        b"survey ",
+        b"idle ",
         b"AddMovementInput",
         b"K2_ProjectPointToNavigation",
         b"SphereTraceSingle",
@@ -175,7 +183,8 @@ modules.UEHelpers = function()
     if bindings:
         raise ValueError(f"Unused native bindings: {sorted(p.name for p in bindings)}")
     chunks.extend(f'require("{name}")' for name in names)
-    chunks.append('print("[Human Factor] Native bindings initialized")')
+    version = project()["project"]["version"]
+    chunks.append(f'print("[Human Factor] Native bindings initialized / {version}\\n")')
     blob = "\n".join(chunks).encode()
     if not dev and any(k in blob for k in (*FORBIDDEN, b"io.open", b"stackNote(")):
         raise ValueError("Development feature in production bindings")

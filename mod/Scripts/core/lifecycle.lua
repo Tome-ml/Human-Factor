@@ -25,6 +25,7 @@ local navigation = require("swat/navigation")
 local approach = require("swat/approach")
 local metrics = telemetry.metrics
 local bridge = require("core/bridge")
+local commands = require("swat/commands")
 
 local nextTick = 0
 local pollMs, pollCount = 0, 0 --@debug
@@ -107,6 +108,7 @@ local function leave(reason, temporary, superseded)
 end
 
 local function unavailable(reason)
+    telemetry.autonomy("session / " .. reason)
     if HFHealth then HFHealth("unavailable " .. reason) end --@debug
     if life.session then leave(reason, true) end
 end
@@ -193,11 +195,15 @@ local function poll(snapshot)
         --@end
         --[[@native
         if life.mission == 0 then HFWork("reset 0") end
-        orders.mode = HFWork("mode 0")
+        local mode = helpers.attempt(HFWork, "mode 0")
+        orders.mode = (mode == "autonomous" or mode == "assisted") and mode or "player-directed"
+        print("[Human Factor] SWAT " .. orders.mode .. " / autonomy.txt " ..
+            (helpers.attempt(HFWork, "config 0") or "unavailable") .. "\n")
         --]]
         life.mission = life.mission + 1
         life.current, life.session, life.sequence = key, life.run .. "-" .. life.mission, 0
         metrics.reported = {}
+        metrics.idle, metrics.status, metrics.nextLog = nil, nil, nil
         life.worldName = helpers.quote(name)
         if HFHealth then HFHealth("created " .. life.session .. " " .. name) end --@debug
         nextTick = 0
@@ -210,6 +216,7 @@ local function poll(snapshot)
         now = math.max(life.gameSeconds, now)
     end
     life.gameSeconds = now
+    commands.ensureHooks(now)
     if snapshot == nil then snapshot = bridge.shadowPoll() end
     life.sightCache, life.archetypes = {}, {}
     if snapshot then
@@ -535,7 +542,7 @@ local function poll(snapshot)
             if not ok then
                 telemetry.emit("runtimeError", ",\"operation\":\"admin\"")
                 coordination.endSweep("unavailable interface")
-                print("[Human Factor] Local tasks: " .. tostring(err) .. "\n")
+                telemetry.readField("local tasks", error, err)
             end
         end
     end

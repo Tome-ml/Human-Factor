@@ -1354,7 +1354,10 @@ local env = setmetatable({
     Key = {},
     ModifierKey = {},
     EObjectFlags = { RF_ClassDefaultObject = 1, RF_ArchetypeObject = 2 },
-    RegisterHook = function(_, fn) hooks[#hooks + 1] = fn end,
+    RegisterHook = function(_, fn)
+        hooks[#hooks + 1] = fn
+        return #hooks, #hooks
+    end,
     RegisterKeyBind = function(_, _, fn) keys[#keys + 1] = fn end,
     ExecuteInGameThread = function(fn) fn() end,
     LoopInGameThreadWithDelay = function(_, fn)

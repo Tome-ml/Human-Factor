@@ -434,6 +434,8 @@ local function recover(entry, manager, now, bound)
         or not helpers.possesses(c, pawn)
         or not life.channel.adaptive
         or not orders.orderHooks
+        or orders.callbackFault
+        or entry.recentEnemy
         or orders.inMenu(side)
         or (side ~= 1 and side ~= 2)
         or not permitted(manager, side)

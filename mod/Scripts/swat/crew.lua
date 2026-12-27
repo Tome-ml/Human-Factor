@@ -110,7 +110,9 @@ function Crew.available(api, entry, manager, team)
     if entry.stage == "inactive" or (npc.condition and npc.condition.unavailable) then
         return "unavailable"
     end
-    if entry.stage ~= "calm" or api.combat(c, pawn) ~= false then return "engaged" end
+    if entry.stage ~= "calm" or entry.recentEnemy or api.combat(c, pawn) ~= false then
+        return "engaged"
+    end
     if entry.eligible ~= true then return "unavailable" end
     if
         c:GetActivityQueueCount() ~= 0
@@ -118,16 +120,6 @@ function Crew.available(api, entry, manager, team)
         or pawn:IsPlayingCarryAnims() ~= false
     then
         return "waiting"
-    end
-    local track = c.TargetingComponent
-    if
-        not track
-        or not track:IsValid()
-        or not api.same(track:GetOwner(), c)
-        or track:GetTrackedTarget():IsValid()
-        or (track:GetLastKnownEnemy():IsValid() and track:GetTimeSinceLastSeenEnemy() < 8)
-    then
-        return "engaged"
     end
     if manager:CanGiveActivityToSWAT(pawn, team) ~= true then return "unavailable" end
     return "available"
@@ -147,11 +139,6 @@ local function activity(api, entry, reports, following)
     local complete = a:IsActivityComplete()
     if complete == true then return end
     if complete ~= false then return "unknown" end
-    if api.same(a, c:GetArrestTargetActivity()) then return "restrain", a.ArrestTarget, a end
-    if api.same(a, c:GetCollectEvidenceActivity()) then return "collect", a.EvidenceItem, a end
-    if api.same(a, c:GetReportTargetActivity()) then
-        return "report", reports[pawn:GetAddress()], a
-    end
     if
         api.same(a, c:GetFallinActivity())
         and a:IsActivityPaused() == false
@@ -159,42 +146,60 @@ local function activity(api, entry, reports, following)
     then
         return
     end
+    if api.same(a, c:GetArrestTargetActivity()) then return "restrain", a.ArrestTarget, a end
+    if api.same(a, c:GetCollectEvidenceActivity()) then return "collect", a.EvidenceItem, a end
+    if api.same(a, c:GetReportTargetActivity()) then
+        return "report", reports[pawn:GetAddress()], a
+    end
     return "occupied"
+end
+
+local function sideOf(entry)
+    return entry.controller:GetTeam()
+end
+
+local function readReports(api, manager, address, reserved, reports)
+    local queue = manager.ReportQueue
+    local count = 0
+    if #queue > 0 then
+        queue:ForEach(function(k, v)
+            count = count + 1
+            local actor, pawn = k:get(), v:get()
+            if not api.attempt(api.inWorld, actor, address) then return end
+            if not api.attempt(api.inWorld, pawn, address) then return end
+            reserved[actor:GetAddress()] = true
+            local id = pawn:GetAddress()
+            reports[id] = reports[id] == nil and actor or false
+        end)
+    end
+    return count == #queue
 end
 
 function Crew.scan(api, job, seen, address, now)
     local team, reserved, reports = {}, {}, {}
-    local queue = job.manager.ReportQueue
-    local n = 0
-    if #queue > 0 then
-        queue:ForEach(function(k, v)
-            local actor, pawn = k:get(), v:get()
-            if not api.inWorld(actor, address) or not api.inWorld(pawn, address) then return end
-            local id = pawn:GetAddress()
-            reports[id] = reports[id] == nil and actor or false
-            reserved[actor:GetAddress()] = true
-            n = n + 1
-        end)
-        if n ~= #queue then return nil end
-    end
+    job.reportsAvailable = api.attempt(readReports, api, job.manager, address, reserved, reports)
+    if not job.reportsAvailable and api.status then api.status("report queue unavailable", true) end
     local hold, people, ready = nil, {}, false
     for id, entry in pairs(seen) do
         local npc, pawn = entry.npc, entry.pawn
         if npc.role ~= "swat" then
             if npc.protected == false then people[pawn:GetAddress()] = npc end
         elseif npc.officerKind == "squad" then
-            local membership = entry.controller:GetTeam()
-            if type(membership) ~= "number" then return nil end
-            local selected = (
-                membership == job.team or job.team == 5 and (membership == 1 or membership == 2)
-            ) and (not job.free or job.free[membership] == true)
+            if entry.stage == "combat" or entry.contact then hold = "occupied" end
+            local membership = api.attempt(sideOf, entry)
+            if membership ~= 1 and membership ~= 2 then goto continue end
+            local selected = (membership == job.team or job.team == 5)
+                and (not job.free or job.free[membership] == true)
             if selected and job.team == 5 and not job.free then
                 selected = job.manager:IsSWATTeamHoldingPosition(membership) == false
             end
-            local kind, target, a =
-                activity(api, entry, reports, job.automatic and (selected or job.autonomous))
-            if kind == "unknown" then return nil end
-            if not kind and n > 0 and reports[pawn:GetAddress()] ~= nil then
+            local ok, kind, target, a = pcall(activity, api, entry, reports, job.automatic)
+            if not ok then kind = "unknown" end
+            local report = reports[pawn:GetAddress()]
+            if
+                not kind
+                and (report == false or report and sample(report, "HasBeenReported") ~= true)
+            then
                 kind = "occupied"
             end
             local role = npc.duty
@@ -221,19 +226,17 @@ function Crew.scan(api, job, seen, address, now)
                 kind = kind,
                 scores = npc.shadow and npc.shadow.duties,
             }
-            if target and api.inWorld(target, address) then
+            if target and api.attempt(api.inWorld, target, address) then
                 local key = target:GetAddress()
-                if type(reserved[key]) == "table" then return nil end
-                reserved[key] = o
-            elseif a and not o.disabled then
-                hold = "occupied"
+                reserved[key] = type(reserved[key]) == "table" or o
             end
-            if not o.disabled and entry.stage ~= "calm" then hold = "occupied" end
             if selected then
                 o.point = Access.position(pawn)
                 job.map:visit(id, o.point, now, npc.passage and npc.passage.at == now)
                 team[id] = o
-                o.state = Crew.available(api, entry, job.manager, membership)
+                o.state = job.automatic and entry.idle == false and "unavailable"
+                    or api.attempt(Crew.available, api, entry, job.manager, membership)
+                    or "unavailable"
                 if o.state == "available" and not kind then ready = true end
                 --@debug
                 role.state = o.disabled and "unavailable" or kind or o.state
@@ -245,17 +248,11 @@ function Crew.scan(api, job, seen, address, now)
                     end
                 end
                 --@end
-                if not o.disabled then
-                    if kind == "occupied" or o.state == "engaged" then
-                        hold = "occupied"
-                    elseif not hold and (kind or o.state == "waiting") then
-                        hold = kind or o.state
-                    end
-                end
             else --@debug
                 role.state, role.specialty = "other team", nil --@debug
             end
         end
+        ::continue::
     end
     return team, reserved, hold or (not ready and "unavailable"), people
 end

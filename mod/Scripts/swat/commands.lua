@@ -155,7 +155,11 @@ local function interrupt(team, frame, code)
     if intent and intent.frame == frame and intent.team == team and intent.command == code then
         return intent
     end
-    orders.lastCommand, orders.readyTeam = life.gameSeconds, nil
+    if team == 5 then
+        orders.lastCommand, orders.readyTeam = life.gameSeconds, nil
+    else
+        orders.commandAt[team] = life.gameSeconds
+    end
     navigation.cancel("player interruption", team)
     if orders.sweep then
         orders.coordinator:interrupt(team)
@@ -218,7 +222,6 @@ end
 -- DoCommand can precede menu selection
 local function dispatch(context, command, queued, activeTeam)
     orders.stackIntent = nil
-    if not channel.adaptive then return end
     local value = command:get()
     if value.bEnabled ~= true then return end
     local widget, team = context:get(), activeTeam:get()
@@ -228,7 +231,8 @@ local function dispatch(context, command, queued, activeTeam)
     end
     local frame, code = frameNumber(), value.CommandType
     local prior = interrupt(team, frame, code)
-    if queued:get() ~= false or code == 103 or not localPress(controller, value) then return end
+    if queued:get() ~= false or code == 103 then return end
+    local pressed = helpers.attempt(localPress, controller, value)
     if not prior and life.gameSeconds and hasSquad(team, address) then
         local name = helpers.attempt(commandName, code)
         local intent = {
@@ -242,11 +246,11 @@ local function dispatch(context, command, queued, activeTeam)
         for side = 1, 2 do
             if team == side or team == 5 then orders.intents[side] = intent end
         end
-        if tasks[name] then
+        if pressed and tasks[name] then
             taskChoice(widget, controller, address, team, frame, code, tasks[name], false)
         end
     end
-    if code == 19 then prepareStack(widget, controller, address, team, frame) end
+    if pressed and code == 19 then prepareStack(widget, controller, address, team, frame) end
 end
 
 local function commandIssued(context, index, command, fromDefault)
@@ -276,14 +280,14 @@ local function commandIssued(context, index, command, fromDefault)
     interrupt(team, frame, code)
     if not style and code ~= 19 and code ~= 103 then
         local kind = tasks[helpers.attempt(commandName, code)]
-        if kind and not default and localPress(controller, value) then
+        if kind and not default and helpers.attempt(localPress, controller, value) then
             taskChoice(widget, controller, address, team, frame, code, kind, true)
         end
         return
     end
     local action = code == 103 and "cancel" or "generic"
     if style then action = default and "default" or "explicit" end
-    if not default and not localPress(controller, value) then
+    if not default and not helpers.attempt(localPress, controller, value) then
         --@debug
         stackNote(
             "ignored: no matching local press for " .. action,
@@ -348,51 +352,75 @@ local function commandIssued(context, index, command, fromDefault)
     end
 end
 
-orders.orderHooks = true
-local function menuHook(name, callback)
-    local ok, err = pcall(
-        RegisterHook,
-        "/Script/ReadyOrNot.SwatCommandWidget:" .. name,
-        function(...)
-            if not IsInGameThread() or life.loading or not helpers.active() then return end
-            if name == "OnOpen" then
-                local team = helpers.attempt(
-                    function(ctx) return ctx:get():GetActiveTeam() end,
-                    ...
-                )
-                orders.menuOpen = coordination.teams[team] and team or 5
-                navigation.cancel("menu", orders.menuOpen)
-            end
-            if name == "OnClose" then orders.menuOpen = false end
-            if not life.enabled or not life.session then return end
-            if
-                orders.sweep
-                and name == "OnOpen"
-                and (orders.sweep.team == 5 or orders.inMenu(orders.sweep.team))
-            then
-                orders.sweep.menu = life.gameSeconds or orders.sweep.started or 0
-            end
-            if orders.sweep and name == "OnClose" then orders.sweep.menu = nil end
-            if callback then
-                local success, reason = pcall(callback, ...)
-                if not success then
-                    telemetry.emit("runtimeError", ",\"operation\":\"" .. name .. "\"")
-                    stackNote(name .. " failed", tostring(reason):sub(1, 240)) --@debug
-                end
-            end
-        end
-    )
-    if not ok then
-        orders.orderHooks = false
-        stackNote(name .. " unavailable", tostring(err)) --@debug
+local function open(context)
+    local widget = context:get()
+    if not commandOwner(widget) then return end
+    local team = widget:GetActiveTeam()
+    orders.menuWidget, orders.selection = widget, nil
+    orders.menuOpen = coordination.teams[team] and team or 5
+    navigation.cancel("menu", orders.menuOpen)
+    if orders.sweep and (orders.sweep.team == 5 or orders.inMenu(orders.sweep.team)) then
+        orders.sweep.menu = life.gameSeconds or orders.sweep.started or 0
     end
 end
 
-menuHook("OnOpen", function() orders.selection = nil end)
-menuHook("OnInputKey", sampleDefault)
-menuHook("OnClose")
-menuHook("OnCommandIssued", commandIssued)
-menuHook("DoCommand", dispatch)
+local function close(context)
+    if context and not helpers.same(context:get(), orders.menuWidget) then return end
+    orders.menuOpen, orders.menuWidget = nil, nil
+    if orders.sweep then orders.sweep.menu = nil end
+end
+
+local pending = {
+    OnOpen = open,
+    OnClose = close,
+    OnInputKey = sampleDefault,
+    OnCommandIssued = commandIssued,
+    DoCommand = dispatch,
+}
+
+local function menuHook(name, callback)
+    return RegisterHook("/Script/ReadyOrNot.SwatCommandWidget:" .. name, function(...)
+        if not IsInGameThread() or life.loading or not helpers.active() then return end
+        if not life.enabled or not life.session then return end
+        local ok = pcall(callback, ...)
+        if not ok then
+            if name ~= "OnInputKey" then
+                orders.callbackFault = name
+                navigation.cancel("command unavailable")
+                coordination.endSweep("command unavailable")
+            end
+            telemetry.readField(name, error, "command callback unavailable")
+        elseif orders.callbackFault == name then
+            orders.callbackFault = nil
+        end
+    end)
+end
+
+local function ensureHooks(now)
+    if orders.menuWidget and not helpers.attempt(commandOwner, orders.menuWidget) then close() end
+    if not next(pending) or now < (orders.retryHooks or 0) then return end
+    local missing
+    for name, callback in pairs(pending) do
+        local ok, id = pcall(menuHook, name, callback)
+        if ok and type(id) == "number" and id >= 0 then
+            pending[name] = nil
+        elseif name ~= "OnInputKey" then
+            missing = name
+        end
+    end
+    local ready = missing == nil
+    if orders.orderHooks ~= ready then
+        print(
+            "[Human Factor] SWAT command hooks "
+                .. (missing and "unavailable / " .. missing or "ready")
+                .. "\n"
+        )
+    end
+    orders.orderHooks = ready
+    orders.hookAttempts = (orders.hookAttempts or 0) + 1
+    orders.retryHooks = orders.hookAttempts < 5 and now + 2 ^ orders.hookAttempts or math.huge
+end
+ensureHooks(0)
 
 local function applyStack(context, target, teamParam, _, _, _, style)
     local intent = orders.stackIntent
@@ -484,5 +512,6 @@ local stackHook, stackError = pcall(
 if not stackHook then stackNote("style override unavailable", tostring(stackError)) end --@debug
 
 return {
+    ensureHooks = ensureHooks,
     stackStyles = stackStyles,
 }

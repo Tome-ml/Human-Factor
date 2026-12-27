@@ -172,8 +172,24 @@ local function canReact(controller, pawn, role, allowCombat, active)
     return ready, active
 end
 
-local function officerStage(controller, pawn)
+local function threat(target, pawn)
+    if not target or not target:IsValid() then return false end
+    if not helpers.same(target:GetWorld(), pawn:GetWorld()) then return false end
+    if not target:IsA("/Script/ReadyOrNot.CyberneticCharacter") then return true end
+    if target:IsA("/Script/ReadyOrNot.SWATCharacter") or target:IsArrested() then return false end
+    if target:IsDeadOrUnconscious() or target:IsIncapacitated() then return false end
+    return not (
+        target:IsSurrendered()
+        and target:IsSurrenderComplete()
+        and target.bIsFakeSurrender == false
+    )
+end
+
+local function officerStage(controller, pawn, entry)
     if pawn:IsDeadOrUnconscious() or pawn:IsIncapacitated() then return "inactive" end
+    local combat = combatActivity(controller, pawn)
+    if combat == nil then return "unknown" end
+    if combat then return "combat" end
     local component = controller.TargetingComponent
     if
         not component
@@ -183,11 +199,18 @@ local function officerStage(controller, pawn)
     then
         return "unknown"
     end
-    local combat = combatActivity(controller, pawn)
-    if combat == nil then return "unknown" end
-    if combat then return "combat" end
+    local tracked = threat(component:GetTrackedTarget(), pawn)
+    if tracked and component.bCanSeeTarget == true then
+        entry.contact = true
+        return "alert"
+    end
+    if not threat(component:GetLastKnownEnemy(), pawn) then
+        return tracked and "alert" or "calm"
+    end
     local age = component:GetTimeSinceLastSeenEnemy()
-    if age >= 0 and age < 4 and component:GetLastKnownEnemy():IsValid() then return "alert" end
+    if not helpers.finite(age) then return "unknown" end
+    entry.recentEnemy = age >= 0 and age < 8
+    if tracked or (entry.recentEnemy and age < 4) then return "alert" end
     return "calm"
 end
 

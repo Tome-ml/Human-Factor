@@ -494,6 +494,8 @@ class RuntimeArtifacts(Fixture):
             "Scripts/main.lua": b"\x1bLua\x54 HFSubmit HFFrame HFWork HFCombatLayout HFShotConeScale RegisterCustomProperty"
             b" FindPathToLocationSynchronously bRecalculatePathOnBlocked"
             b" MoveToLocation NavigationRaycast GetCurrentPath autonomous"
+            b" SWAT command hooks GiveCollectEvidenceCommand GiveRestrainCommand"
+            b" GiveReportTargetCommand adminVerified survey idle "
             b" AddMovementInput K2_ProjectPointToNavigation SphereTraceSingle"
             b" GiveOpenDoorCommand BaseActivity:SetLocation",
             "dlls/main.dll": b"fixture",

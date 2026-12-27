@@ -31,6 +31,7 @@ local function live(entry, manager, side)
         or not life.channel.connected
         or orders.inMenu(side)
         or not orders.orderHooks
+        or orders.callbackFault
         or c.bStopDecisionMaking ~= false
         or #manager.QueuedSwatCommandMap ~= 0
         or #manager.ClearingQueue ~= 0
@@ -175,6 +176,7 @@ local function scout(t, entry, now, heading)
     if not point then
         if leg == "sampling" then return true end
         entry.npc.nextApproach = now + 5
+        telemetry.autonomy("no reachable destination / officer " .. t.id, true)
         return finish(t, "survey paused")
     end
     local p = t.pawn:K2_GetActorLocation()
@@ -184,7 +186,12 @@ local function scout(t, entry, now, heading)
     t.episode, t.stall, t.moved, t.displacement, t.gain = nil, nil, nil, nil, nil
     t.nextSide, t.pending, t.waited = nil, nil, nil
     t.crossing = point.next ~= nil
-    if move(t, point, now, "explore") then return true end
+    if move(t, point, now, "explore") then
+        telemetry.autonomy(nil)
+        telemetry.autonomy("exploration started", true)
+        return true
+    end
+    telemetry.autonomy("navigation rejected / officer " .. t.id, true)
     if orders.trips[t.side] ~= t then return false end
     HFWork("obstruct " .. now .. " " .. leg)
     t.leg, t.goal = nil, nil
@@ -272,10 +279,11 @@ local function detour(job, pair, now)
     end
 end
 
-local function choose(job, team, _, now)
+local function choose(job, team, player, now)
     if not HFWork or orders.mode == "player-directed" then return end
     if job.detour and detour(job, job.detour, now) then return true end
     if orders.mode ~= "autonomous" then return end
+    if helpers.groundSpeed(player) > 180 then return end
     local selected = {}
     for _, o in pairs(team) do
         local side = o.side or o.controller:GetTeam()
@@ -289,9 +297,10 @@ local function choose(job, team, _, now)
             and o.state == "available"
             and not o.kind
             and not o.disabled
-            and not o.npc.work
+            and (not o.npc.work or o.npc.work == "travel")
             and now >= (o.npc.nextApproach or 0)
             and o.controller:IsActivelyMovingOnPath() == false
+            and player:GetDistanceTo(o.pawn) <= 1200
             and not (o.npc.condition and o.npc.condition.injured)
             and (
                 not other
@@ -305,7 +314,17 @@ local function choose(job, team, _, now)
     local active = false
     for side = 1, 2 do
         local o = selected[side]
-        if o and start(life.previous[o.id], job.manager, nil, now, "explore") then active = true end
+        if o then
+            local ok, started = pcall(start, life.previous[o.id], job.manager, nil, now, "explore")
+            if ok and started then
+                active = true
+            else
+                o.npc.nextApproach = now + 5
+                if not ok then
+                    telemetry.autonomy("movement unavailable / officer " .. o.id, true)
+                end
+            end
+        end
     end
     return active
 end
@@ -380,13 +399,15 @@ local function advance(t, seen, manager, now, player, scanError)
         return finish(t, "native replacement", true)
     end
     for _, other in pairs(seen) do
-        if
-            other.npc.officerKind == "squad"
-            and other.stage ~= "inactive"
-            and other.stage ~= "calm"
-        then
+        if other.npc.officerKind == "squad" and (other.stage == "combat" or other.contact) then
             return finish(t, "squad engaged", true)
         end
+    end
+    if
+        t.purpose == "explore"
+        and (helpers.groundSpeed(player) > 180 or player:GetDistanceTo(t.pawn) > 1200)
+    then
+        return finish(t, "regrouping", true)
     end
     if t.door then
         if player:IsDeadOrUnconscious() ~= false then return finish(t, "door interrupted") end
@@ -441,6 +462,7 @@ local function advance(t, seen, manager, now, player, scanError)
         if t.gain > 15 then
             Access:visit(t.id, Access.position(t.pawn), now, false)
             if t.purpose == "explore" then
+                telemetry.autonomy("exploration destination reached", true)
                 telemetry.route(t, "arrived", now) --@debug
                 HFWork("vacate 0 " .. t.leg)
                 if HFHealth then t.checkVisit = t.revisit and t.episode end --@debug

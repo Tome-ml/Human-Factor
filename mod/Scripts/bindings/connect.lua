@@ -26,6 +26,9 @@ local function shadowPoll()
         end
     end
     if not valid or not metrics.ready then
+        telemetry.autonomy(
+            metrics.ready and "adaptive frame unavailable" or "native submission unavailable"
+        )
         --@debug
         if HFHealth then
             local reason = not metrics.ready and "submission"

@@ -217,7 +217,37 @@ def timeline(recording):
                 yield row
 
 
+def check_autonomy(executable):
+    with TemporaryDirectory() as root:
+        path = Path(root) / "Test 東京" / "HumanFactor" / "autonomy.txt"
+
+        def check(expected):
+            actual = subprocess.check_output([executable, "--config-test", root], text=True)
+            assert actual == expected, (actual, expected)
+
+        check("autonomous/missing")
+        assert path.parent.is_dir() and not path.exists()
+        check("autonomous/missing")
+        for value, expected in (
+            (b"autonomous", "autonomous/valid"),
+            (b"\xef\xbb\xbfassisted\r\n", "assisted/valid"),
+            (b"player-directed", "player-directed/valid"),
+            (b" \n", "player-directed/empty"),
+            (b"", "player-directed/empty"),
+            (b"wrong", "player-directed/invalid"),
+            (b"x" * 32, "player-directed/invalid"),
+        ):
+            path.write_bytes(value)
+            check(expected)
+            assert path.read_bytes() == value
+        path.unlink()
+        path.mkdir()
+        check("player-directed/unreadable")
+
+
 def compare(executable, recording):
+    if not recording:
+        check_autonomy(executable)
     rows = timeline(recording) if recording else fixtures()
     with subprocess.Popen(
         [executable], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1
