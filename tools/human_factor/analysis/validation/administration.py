@@ -224,7 +224,7 @@ def navigation(rows, admin, metrics):
     delays, places = [], Counter()
     mode = None
     coverage, revisits, interrupted, preempted, gains = {}, set(), set(), set(), {}
-    fireteams, distances = Counter(), []
+    fireteams, farthest = Counter(), None
     queries = failed = unknown = 0
     for row in rows:
         event, session = row["event"], row["session"]
@@ -300,8 +300,9 @@ def navigation(rows, admin, metrics):
             if row.get("responsibility") == "explore" and key in goals and key not in arrivals:
                 if state == "arrived" and key not in interrupted:
                     arrivals.add(key)
-                    if finite(row.get("playerDistanceCm")) and row["playerDistanceCm"] >= 0:
-                        distances.append(row["playerDistanceCm"])
+                    distance = row.get("playerDistanceCm")
+                    if finite(distance) and distance >= 0:
+                        farthest = distance if farthest is None else max(farthest, distance)
                     if row.get("revisit") is True:
                         revisits.add(key)
                 elif state in (
@@ -448,6 +449,7 @@ def navigation(rows, admin, metrics):
             "landmark",
         )
     ]
+    located = places.total()
     recovery = dict(
         nativeStalls=len(native),
         nativeProgress=sum("progress" in t or "afterRefresh" in t for t in native),
@@ -466,9 +468,9 @@ def navigation(rows, admin, metrics):
         matchedOrders=len(tracked),
         completedOrders=sum(order in completed for order in tracked),
         preempted=sum(bool(t.get("preempted")) for t in stalls.values()),
-        locatedStalls=places.total(),
-        repeatedLocations=places.total() - len(places),
-        repeatedRate=1 - len(places) / places.total() if places else None,
+        locatedStalls=located,
+        repeatedLocations=located - len(places),
+        repeatedRate=1 - len(places) / located if places else None,
     )
     tasks = admin.summarize(metrics.errors)
     tasks["abandoned"] = sum(
@@ -495,7 +497,7 @@ def navigation(rows, admin, metrics):
             revisited=len(revisits),
             coverage=coverage,
             fireteams=dict(fireteams),
-            farthestArrivalCm=max(distances, default=None),
+            farthestArrivalCm=farthest,
             measuredRevisits=len(gains),
             addedCoverage=sum(gains.values()),
         ),

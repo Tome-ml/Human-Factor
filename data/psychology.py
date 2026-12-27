@@ -1,11 +1,12 @@
-# Valence sensitivity, arousal sensitivity and recovery half-life (seconds)
+# The first two values set sensitivity to valence and arousal
+# The last sets recovery half life in seconds
 PROFILE_TRAITS = {
     "steady": (0.7, 0.7, 30),
     "default": (),
     "sensitive": (1.3, 1.3, 90),
 }
 
-# The deltas adjust valence and arousal before appraisal
+# Valence and arousal changes before appraisal
 EFFECTS = {
     ("damage", "Yell"): ("social pressure", -0.10, 0.15),
     ("damage", "Suppression"): ("sustained threat", -0.20, 0.25),
@@ -45,7 +46,7 @@ DEMAND = {"suspicious": 0.06, "alert": 0.12, "combat": 0.58}
 
 TRAINING = {"professional": .30, "tactical": .24}
 
-# Pairs adjust initial control and uncertainty
+# Initial control and uncertainty offsets
 CONTEXT = {
     "suspect": {
         "common": (0, 0), "sneaky": (0, 0.04), "cowardly": (-0.06, 0.05),
@@ -58,7 +59,7 @@ CONTEXT = {
     },
 }
 
-# Display names don't uniquely identify Core assets
+# Core assets can share display names
 CORE_NAMES = {
     "civilian_scared": "common civilian", "civilian_noncompliant": "hostile civilian",
     "civilian_prisoner": "hostage civilian", "suspect_common": "standard suspect",

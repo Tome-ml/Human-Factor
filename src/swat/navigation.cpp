@@ -2,14 +2,14 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <sstream>
+#include <istream>
 #include <utility>
 
 namespace hf {
-void Navigation::remove(std::string key) {
-    nodes.erase(key);
+void Navigation::remove(decltype(nodes)::iterator old) {
     for (auto &[_, node] : nodes)
-        node.paths.erase(key);
+        node.paths.erase(old->first);
+    nodes.erase(old);
 }
 
 int Navigation::estimate(const std::string &start, const std::string &goal, double now) const {
@@ -19,7 +19,7 @@ int Navigation::estimate(const std::string &start, const std::string &goal, doub
     const auto &origin = it->second;
     if (origin.blocked(goal, now))
         return -70;
-    if (origin.destination == goal && now - origin.served < 50)
+    if (start == goal || (origin.destination == goal && now - origin.served < 50))
         return 30;
     if (!nodes.contains(goal))
         return 0;
@@ -33,11 +33,9 @@ int Navigation::estimate(const std::string &start, const std::string &goal, doub
     bool delayed = false;
     for (size_t i = 0; i < count; ++i) {
         auto [key, depth] = queue[i];
-        if (*key == goal)
-            return 30 - depth * 4;
         if (depth >= 5)
             continue;
-        const auto &node = nodes.at(*key);
+        const auto &node = i == 0 ? origin : nodes.at(*key);
         for (const auto &[cell, edge] : node.paths) {
             if (node.blocked(cell, now)) {
                 if (cell == goal)
@@ -46,6 +44,8 @@ int Navigation::estimate(const std::string &start, const std::string &goal, doub
             }
             if (now - edge >= 50 || count == queue.size())
                 continue;
+            if (cell == goal)
+                return 30 - (depth + 1) * 4;
             auto seen = [&](const Step &step) { return *step.cell == cell; };
             if (std::none_of(queue.begin(), queue.begin() + count, seen))
                 queue[count++] = {&cell, depth + 1};
@@ -71,7 +71,7 @@ std::string Navigation::update(const std::string &op, double now, std::istream &
         for (auto it = nodes.begin(); it != nodes.end();) {
             auto old = it++;
             if (now - old->second.seen > 120)
-                remove(old->first);
+                remove(old);
             else
                 std::erase_if(old->second.avoid, [now](const auto &e) { return e.second <= now; });
         }
@@ -79,27 +79,29 @@ std::string Navigation::update(const std::string &op, double now, std::istream &
     if (op == "visit") {
         int id, waiting;
         RoutePosition p{};
-        if (!(in >> id >> p.cell >> p.x >> p.y >> p.z >> waiting) || p.cell == "-") {
-            if (in)
-                tracks.erase(id);
+        if (!(in >> id >> p.cell >> p.x >> p.y >> p.z >> waiting) || id <= 0)
+            return {};
+        if (p.cell == "-") {
+            tracks.erase(id);
             return {};
         }
         if (!std::isfinite(p.x) || !std::isfinite(p.y) || !std::isfinite(p.z))
             return {};
-        if (!nodes.contains(p.cell) && nodes.size() >= 128) {
+        auto node = nodes.find(p.cell);
+        if (node == nodes.end() && nodes.size() >= 128) {
             auto oldest = std::min_element(nodes.begin(), nodes.end(), [](auto &a, auto &b) {
                 return a.second.seen < b.second.seen;
             });
-            remove(oldest->first);
+            remove(oldest);
         }
-        auto &here = nodes[p.cell];
+        auto &here = node == nodes.end() ? nodes[p.cell] : node->second;
         here.seen = now;
         if (waiting)
             here.review = now + 4;
-        auto it = tracks.find(id);
-        if (it != tracks.end() && it->second.cell != p.cell) {
+        auto [it, inserted] = tracks.try_emplace(id);
+        auto &old = it->second;
+        if (!inserted && old.cell != p.cell) {
             relocated[id] = now;
-            const auto &old = it->second;
             double x = p.x - old.x, y = p.y - old.y, z = p.z - old.z;
             if (now > old.at && now - old.at <= 2 && std::abs(z) < 90 &&
                 x * x + y * y + z * z <= 350 * 350) {
@@ -109,7 +111,7 @@ std::string Navigation::update(const std::string &op, double now, std::istream &
             }
         }
         p.at = now;
-        tracks[id] = std::move(p);
+        old = std::move(p);
     } else if (op == "passage") {
         std::string from, to;
         if (!(in >> from >> to) || from == to)
@@ -136,7 +138,7 @@ std::string Navigation::update(const std::string &op, double now, std::istream &
         if (auto it = nodes.find(from); it != nodes.end() && from != to) {
             auto &node = it->second;
             if (op == "served") {
-                // Officers can complete tasks from a neighboring cell
+                // Officers can finish tasks from adjacent cells
                 node.destination = to;
                 node.served = now;
                 node.avoid.erase(to);

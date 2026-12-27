@@ -195,6 +195,8 @@ def tune_exports(
         raise ValueError(f"{asset}: unrecognized Blueprint input for build 155543")
     total = 0
     missing = []
+    if readings is None:
+        readings = {}
     for name, changes in MAPPED[asset].items():
         if name == "CollisionCylinder" and "collision" not in options:
             verification.record(audit, name + ".CapsuleRadius", DISABLED, export=name)
@@ -238,7 +240,7 @@ def tune_exports(
             captured = None
             if schemas is not None:
                 info.update(schema.declaration(layout, chain, objects, field, kind + "Property"))
-                captured = (readings or {}).get((path, info["declaringClass"], field))
+                captured = readings.get((path, info["declaringClass"], field))
             if prop is not None:
                 base = serialization.scalar(prop, kind)
                 info["evidence"] = "serialized"
@@ -274,7 +276,7 @@ def tune_exports(
             if prop is None:
                 schema.insert(data, layout, field, kind + "Property", value)
                 method = "inserted override"
-            elif value == base or (kind == "Float" and single(base) == value):
+            elif value == base:
                 method = "equivalent"
             else:
                 prop["Value"] = value

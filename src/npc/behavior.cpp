@@ -39,23 +39,8 @@ Proposal Mind::propose(const Emotion &e, double now) const {
     if (protected_actor || observation_only || unavailable(stage))
         return p;
     auto &traits = character.traits();
-    auto d = intent && role != "swat" ? current(now, e) : Decision{};
-    if (role == "suspect" && eligible == true && now <= valid_until &&
-        (stage == "combat" || (stage == "alert" && now <= contact))) {
-        auto t = task(now, e);
-        double reserve = (practice - .5) * .10 + (traits.agency - .5) * .06;
-        p.combat_timing = true;
-        p.turn = std::max(-20, nearest(100 * reserve - 20 * (1 - t.motor_stability)));
-        p.settle = std::min(38, nearest(36 * t.latency_cost - 120 * reserve));
-        p.tracking = -nearest(18 * (1 - t.attention_stability));
-        if (weapon_skill >= 0) {
-            double load =
-                .55 * t.load + .25 * (1 - t.attention_stability) + .20 * (1 - e.composure());
-            load = unit(load * (1 + .2 * d.self_preservation));
-            p.cone = nearest(60 * load * load * (1 - .5 * weapon_skill));
-        }
-    }
-    double calm = e.composure(), strength = 0;
+    const bool officer = role == "swat";
+    double strength = 0;
     int seq = intent ? intent->seq : 0;
     if (intent) {
         double dt = now - intent->time;
@@ -65,13 +50,33 @@ Proposal Mind::propose(const Emotion &e, double now) const {
         if (strength < .05)
             strength = 0;
     }
-    const auto a = role == "swat" ? appraisal(now, e) : d.appraisal;
-    if (role == "swat") {
+    p.active = officer || strength > 0;
+    p.combat_timing = role == "suspect" && eligible == true && now <= valid_until &&
+                      (stage == "combat" || (stage == "alert" && now <= contact));
+    if (!p.active && !p.combat_timing)
+        return p;
+    const double calm = e.composure();
+    const auto d = intent && !officer ? current(now, e) : Decision{};
+    if (p.combat_timing) {
+        auto t = task(now, e);
+        double reserve = (practice - .5) * .10 + (traits.agency - .5) * .06;
+        p.turn = std::max(-20, nearest(100 * reserve - 20 * (1 - t.motor_stability)));
+        p.settle = std::min(38, nearest(36 * t.latency_cost - 120 * reserve));
+        p.tracking = -nearest(18 * (1 - t.attention_stability));
+        if (weapon_skill >= 0) {
+            double load = .55 * t.load + .25 * (1 - t.attention_stability) + .20 * (1 - calm);
+            load = unit(load * (1 + .2 * d.self_preservation));
+            p.cone = nearest(60 * load * load * (1 - .5 * weapon_skill));
+        }
+    }
+    if (!p.active)
+        return p;
+    const auto a = officer ? appraisal(now, e) : d.appraisal;
+    if (officer) {
         int yield = nearest(8 + 10 * traits.affiliation);
         if (strength)
             yield += nearest(4 * intent->decision.hesitation * calm * strength);
         p.pace = std::min(19, yield);
-        p.active = true;
         double values[] = {traits.affiliation - e.distress * (1 - resilience), traits.agency,
                            traits.caution};
         int i = 0;
@@ -82,9 +87,6 @@ Proposal Mind::propose(const Emotion &e, double now) const {
             ++i;
         }
     } else {
-        if (!strength)
-            return p;
-        p.active = true;
         p.seq = seq;
         double restraint = std::max({d.self_preservation, d.avoidance, d.withdrawal, d.hesitation});
         double factor = calm * (1 - restraint) * (.5 + .5 * a.control), b = bias * strength;
@@ -196,11 +198,10 @@ void Mind::append_frame(string &out, int actor, double now, const Emotion &e) co
         std::format_to(line, "\nR {} {} {} {} {}", actor, p.seq, p.turn, p.settle, p.tracking);
 }
 
-void Mind::evidence(const Json &row, double now) {
-    const auto &e = text(row, "event");
-    int seq = index(row, "seq"), proposal = index(row, "proposalSeq");
+void Mind::evidence(const Json &row, const string &e, double now, bool attempt,
+                    const string &pause) {
     if (e == "responseEnd" || e == "restoration") {
-        auto it = temporary.find(proposal);
+        auto it = temporary.find(index(row, "proposalSeq"));
         if (it == temporary.end() || it->second != text(row, "field")) {
             lasting = true;
             return;
@@ -214,20 +215,20 @@ void Mind::evidence(const Json &row, double now) {
         return;
     }
     if (e == "cleanBaseline") {
+        const auto &quiet = field(row, "quietSeconds");
         if (!lasting && influenced && temporary.empty() && restored != past &&
-            now - restored >= 7.9999 && stage == "calm" && eligible == true &&
-            field(row, "quietSeconds").is_number() && row["quietSeconds"] >= 8) {
+            now - restored >= 7.9999 && stage == "calm" && eligible == true && quiet.is_number() &&
+            quiet >= 8) {
             influenced = false;
             restored = past;
             forecasts.clear();
         }
         return;
     }
-    const auto &t = tables();
-    bool attempt = has(t["attempts"], e);
     if (attempt && field(row, "unchanged") == true && field(row, "confirmed") == false)
         return;
     if (attempt || adjusted(row) || (e == "character" && field(row, "influenced") == true)) {
+        int proposal = index(row, "proposalSeq");
         const auto &key = text(row, "action");
         if (key == "face")
             face = proposal ? proposal : -1;
@@ -254,17 +255,19 @@ void Mind::evidence(const Json &row, double now) {
         });
         return;
     }
-    std::erase_if(forecasts, [&](auto &entry) {
-        return now - entry.second.issued > entry.second.window + 1e-6;
-    });
     if (stage == "inactive" || stage == "unknown" || protected_actor) {
         forecasts.clear();
         return;
     }
+    std::erase_if(forecasts, [&](auto &entry) {
+        return now - entry.second.issued > entry.second.window + 1e-6;
+    });
     if (stage == "surrendered" && e != "nativeResponse") {
         std::erase_if(forecasts, [](auto &entry) { return entry.first != response; });
         return;
     }
+    const auto &t = tables();
+    int seq = index(row, "seq");
     auto issue = [&](const string &key, double window = 90, double base = -1.) {
         auto [it, inserted] = forecasts.try_emplace(key, seq, now, window, base);
 #ifdef HF_DEVELOPMENT
@@ -274,15 +277,15 @@ void Mind::evidence(const Json &row, double now) {
             it->second.uncertainty = prior.uncertainty();
             evidence_log.push_back({{"target", key},
                                     {"issued", seq},
-                                    {"prediction", prior.probability()},
+                                    {"prediction", it->second.prediction},
                                     {"eligible", eligible == true}});
         }
 #endif
     };
-    auto resolve = [&](const string &target, bool outcome) {
-        auto node = forecasts.extract(target);
-        if (!node)
+    auto resolve = [&](decltype(forecasts)::iterator it, bool outcome) {
+        if (it == forecasts.end())
             return;
+        auto node = forecasts.extract(it);
         const auto &key = node.key();
         auto &f = node.mapped();
         if (f.seq >= seq || now <= f.issued || now - f.issued > f.window + 1e-6) {
@@ -321,48 +324,50 @@ void Mind::evidence(const Json &row, double now) {
                        {"uncertaintyAfter", after.uncertainty()},
                        {"outcome", outcome},
                        {"posterior", after.probability()}};
+        learned_at = now;
         evidence_log.push_back(attribution);
 #endif
     };
     bool active = field(row, "eligible") == true;
     if (e == "earlyResponse") {
         const int cue = index(row, "cueSeq");
-        for (auto &[key, f] : forecasts)
-            if (f.window == 1 && f.seq == cue) {
-                if (!influenced && active && now - f.issued >= .2499 && now - f.issued <= 1.0001 &&
-                    field(row, "hesitating").is_boolean())
-                    resolve(key, row["hesitating"]);
-                else {
+        auto it = std::ranges::find_if(forecasts, [cue](const auto &entry) {
+            return entry.second.window == 1 && entry.second.seq == cue;
+        });
+        if (it == forecasts.end())
+            return;
+        double elapsed = now - it->second.issued;
+        const auto &hesitating = field(row, "hesitating");
+        if (!influenced && active && elapsed >= .2499 && elapsed <= 1.0001 &&
+            hesitating.is_boolean())
+            resolve(it, hesitating);
+        else {
 #ifdef HF_DEVELOPMENT
-                    evidence_log.push_back(
-                        {{"target", key},
-                         {"forecastSeq", f.seq},
-                         {"rejected",
-                          influenced ? "contaminated" : "ineligible or late response"}});
+            evidence_log.push_back(
+                {{"target", it->first},
+                 {"forecastSeq", cue},
+                 {"rejected", influenced ? "contaminated" : "ineligible or late response"}});
 #endif
-                    forecasts.erase(key);
-                }
-                return;
-            }
+            forecasts.erase(it);
+        }
         return;
     }
-    if (t["targets"].contains(e) && !influenced && active &&
-        field(row, "hesitating").is_boolean()) {
-        string key = pause_key(row);
-        forecasts.erase(key);
-        issue(key, 1);
+    if (!influenced && active && !pause.empty()) {
+        forecasts.erase(pause);
+        issue(pause, 1);
     }
-    bool npc = t["contexts"].contains(role);
+    const bool npc = t["contexts"].contains(role);
     auto anticipate = [&] {
         if (npc && !influenced && anchor > 0)
             issue(direction, 6, anchor);
     };
     if (e == "character" || e == "shadowTick") {
+        bool demand_active = e == "shadowTick" && t["demand"].contains(stage);
         if (e == "character")
             forecasts.clear();
-        else if (!t["demand"].contains(stage) ||
-                 (forecasts.contains(direction) && now - forecasts.at(direction).issued > 6))
-            forecasts.erase(direction);
+        else if (auto it = forecasts.find(direction);
+                 it != forecasts.end() && (!demand_active || now - it->second.issued > 6))
+            forecasts.erase(it);
         if (npc) {
             issue(player);
             if (!influenced)
@@ -370,7 +375,7 @@ void Mind::evidence(const Json &row, double now) {
         }
         issue(witness);
         issue(expression);
-        if (e == "shadowTick" && t["demand"].contains(stage))
+        if (demand_active)
             anticipate();
     } else if (e == "encounter") {
         anticipate();
@@ -381,36 +386,41 @@ void Mind::evidence(const Json &row, double now) {
         if (it == forecasts.end())
             return;
         auto &f = it->second;
+        auto reported = row.find("stage");
+        const auto *level = reported == row.end() ? &stage : reported->get_ptr<const string *>();
+        const auto &before = field(row, "previousStress");
         if (text(row, "stressSource") == "native" && anchor >= 0 && anchor != f.anchor &&
-            field(row, "previousStress") == f.anchor &&
-            t["demand"].contains(row.contains("stage") ? text(row, "stage") : stage) && active &&
-            now > f.issued && now - f.issued <= f.window)
-            resolve(direction, anchor > f.anchor);
+            before.is_number() && before == f.anchor && level && t["demand"].contains(*level) &&
+            active && now > f.issued && now - f.issued <= f.window)
+            resolve(it, anchor > f.anchor);
         else if (anchor != f.anchor || !active)
-            forecasts.erase(direction);
+            forecasts.erase(it);
     } else if (e == "hesitationChoice") {
-        if (influenced || !active || index(row, "episode") <= action ||
-            !field(row, "stationary").is_boolean())
+        int episode = index(row, "episode");
+        auto &stopped = field(row, "stationary");
+        if (influenced || !active || episode <= action || !stopped.is_boolean())
             return;
-        action = index(row, "episode");
-        resolve(freeze, row["stationary"]);
+        action = episode;
+        resolve(forecasts.find(freeze), stopped);
         issue(freeze);
     } else if (e == "playerNoise") {
-        if (field(row, "localPlayer") == true && field(row, "aggressive").is_boolean()) {
-            resolve(player, row["aggressive"]);
+        auto &aggressive = field(row, "aggressive");
+        if (field(row, "localPlayer") == true && aggressive.is_boolean()) {
+            resolve(forecasts.find(player), aggressive);
             issue(player);
         }
     } else if (e == "socialSignal" || e == "nativeResponse") {
         const auto &cue = text(row, "expression");
-        bool observed = e == "socialSignal" && t["expressions"].contains(cue);
+        const auto &label = field(t["expressions"], cue);
+        bool observed = e == "socialSignal" && label.is_boolean();
         if (!observed && cue != "flight" && cue != "cooperation")
             return;
         if (e == "socialSignal") {
             auto &key = observed ? expression : witness;
-            resolve(key, observed ? t["expressions"][cue].get<bool>() : cue == "flight");
+            resolve(forecasts.find(key), observed ? label.get<bool>() : cue == "flight");
             issue(key);
         } else if (!influenced && field(row, "influenced") == false)
-            resolve(response, cue == "flight");
+            resolve(forecasts.find(response), cue == "flight");
     } else if (e == "settled" || e == "resumed") {
         forecasts.erase(direction);
         forecasts.erase(response);
@@ -434,9 +444,9 @@ void Mind::evidence(const Json &row, double now) {
             if (auto it = forecasts.find(key); it != forecasts.end()) {
                 double base = it->second.anchor;
                 if (std::abs(value - base) <= 1e-5)
-                    forecasts.erase(key);
+                    forecasts.erase(it);
                 else
-                    resolve(key, value > base);
+                    resolve(it, value > base);
             }
             if (value > 0)
                 issue(key, 30, value);

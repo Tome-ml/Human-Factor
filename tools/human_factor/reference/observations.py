@@ -26,14 +26,20 @@ def index_tick(row):
     return sample
 
 
+def valid_session(value):
+    return (
+        isinstance(value, str)
+        and len(value) <= 64
+        and re.fullmatch(r"[0-9]+-[0-9]+-[0-9]+", value) is not None
+    )
+
+
 def valid_header(row):
     return (
         isinstance(row, dict)
         and isinstance(row.get("event"), str)
         and bool(row["event"])
-        and isinstance(row.get("session"), str)
-        and len(row["session"]) <= 64
-        and re.fullmatch(r"[0-9]+-[0-9]+-[0-9]+", row["session"])
+        and valid_session(row.get("session"))
         and valid_index(row.get("seq"))
         and (row.get("role") is None or isinstance(row["role"], str))
     )
@@ -55,7 +61,7 @@ def reading(value):
 
 
 class ObservationClock:
-    """UTC fallback ends at the first game timestamp."""
+    """UTC applies until the first game timestamp"""
 
     def __init__(self):
         self.now = self.game = None
@@ -91,13 +97,15 @@ def translate(row, observed=None):
     if not isinstance(kind, str) or not isinstance(reason, str):
         return None
     effect = EFFECTS.get((kind, reason))
+    if not effect:
+        return None
     native = timestamp(row.get("eventTime"))
     when = observed if observed is not None else row.get("gameSeconds")
     if not reading(when):
         when = native if native is not None else timestamp(row.get("utc"))
     elif native is not None and (utc := timestamp(row.get("utc"))) is not None:
         when += native - utc
-    if effect and when is not None:
+    if when is not None:
         return Experience(when, *effect)
 
 
@@ -107,8 +115,8 @@ def native_context(role, native):
     path = native.get("asset")
     if not isinstance(path, str) or native.get("source") not in ("GetAIArchetype", "Archetype"):
         return None
-    package, _, leaf = path.casefold().rpartition(".")
-    if package.split(" ")[-1] != "/game/blueprints/ai/archetypes/core/" + leaf:
+    package, _, leaf = path.strip(" \n\r\t").casefold().rpartition(".")
+    if package.rpartition(" ")[-1] != "/game/blueprints/ai/archetypes/core/" + leaf:
         return None
     prefix = role + "_"
     name = native.get("name")

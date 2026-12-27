@@ -11,29 +11,25 @@ local function valid(actor, pawn)
         and helpers.same(actor:GetWorld(), pawn:GetWorld())
 end
 
+local function reportDoor(now, x, y, z, radius)
+    HFWork(string.format("door %s %.17g %.17g %.17g %.17g", now, x, y, z, radius))
+end
+
+local function doorState(actor)
+    if actor:IsValid() then return actor.OpenCloseAmount, actor:IsLocked() end
+end
+
 local function changes(now)
     local watched = orders.doors
     if not watched or not now then return end
     for _ = 1, math.min(2, #watched) do
         local item = table.remove(watched, 1)
-        local actor = item.actor
-        local ok, amount, locked = pcall(function()
-            if actor:IsValid() then return actor.OpenCloseAmount, actor:IsLocked() end
-        end)
+        local ok, amount, locked = pcall(doorState, item.actor)
         if ok and helpers.finite(amount) then
             if amount ~= item.amount or locked ~= item.locked then
                 item.amount, item.locked = amount, locked
                 local p = item.hit
-                HFWork(
-                    string.format(
-                        "door %s %.17g %.17g %.17g %.17g",
-                        now,
-                        p.X,
-                        p.Y,
-                        p.Z,
-                        item.radius
-                    )
-                )
+                reportDoor(now, p.X, p.Y, p.Z, item.radius)
             end
             watched[#watched + 1] = item
         end
@@ -133,8 +129,7 @@ local function request(t, door, now, live)
     t.purpose, t.door, t.since, t.episode, t.amount = "door", a, now, nil, a.OpenCloseAmount
     t.origin, t.destination =
         { X = origin.X, Y = origin.Y, Z = origin.Z }, { X = hit.X, Y = hit.Y, Z = hit.Z }
-    telemetry.route(t,"door command attempted",now,"ordinary door") --@debug
-    -- The squad manager positions and animates the officers
+    telemetry.route(t, "door command attempted", now, "ordinary door") --@debug
     m:GiveOpenDoorCommand(a, t.side, t.destination)
     return "door requested"
 end
@@ -175,7 +170,7 @@ local function observe(t, seen, now)
             then
                 if not t.operator then
                     t.operator, t.toggle = id, activity
-                    telemetry.route(t,"door activity observed",now,"ordinary door") --@debug
+                    telemetry.route(t, "door activity observed", now, "ordinary door") --@debug
                 end
             elseif not helpers.same(activity, c:GetFallinActivity()) then
                 return "door interrupted"
@@ -211,18 +206,7 @@ end
 local function doorChanged(pawn, center, now)
     if not HFWork or not center or orders.mode ~= "autonomous" then return end
     local radius = helpers.attempt(Access.dimensions, pawn)
-    if radius then
-        HFWork(
-            string.format(
-                "door %s %.17g %.17g %.17g %.17g",
-                now,
-                center.x,
-                center.y,
-                center.z,
-                radius
-            )
-        )
-    end
+    if radius then reportDoor(now, center.x, center.y, center.z, radius) end
 end
 
 local function sample(npc, pawn, path, now)
@@ -236,14 +220,15 @@ local function sample(npc, pawn, path, now)
     if HFWork then Access:visit(npc.id, p, now, pending) end
     local previous = npc.passage
     if pending then
-        if not previous or previous.key ~= door:GetAddress() then
-            npc.passage = { key = door:GetAddress(), from = p, center = Access.position(door) }
+        local key = door:GetAddress()
+        if not previous or previous.key ~= key then
+            npc.passage = { key = key, from = p, center = Access.position(door) }
             doorChanged(pawn, npc.passage.center, now)
-            telemetry.navigation(npc,"door wait") --@debug
+            telemetry.navigation(npc, "door wait") --@debug
         end
         npc.passage.at = now
     elseif previous then
-        -- Clearing PendingDoor doesn't prove the officer crossed
+        -- PendingDoor can clear before crossing
         local a, b = previous.from, previous.center
         if
             not b
@@ -257,7 +242,13 @@ local function sample(npc, pawn, path, now)
             npc.passage = nil
             if HFWork then HFWork("passage " .. now .. " " .. a.cell .. " " .. p.cell) end
             doorChanged(pawn, b, now)
-            telemetry.navigation(npc,"passed door vicinity",',"from":"'..a.cell..'","to":"'..p.cell..'"') --@debug
+            --@debug
+            telemetry.navigation(
+                npc,
+                "passed door vicinity",
+                ",\"from\":\"" .. a.cell .. "\",\"to\":\"" .. p.cell .. "\""
+            )
+            --@end
         end
     end
     return pending, p

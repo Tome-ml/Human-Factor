@@ -81,7 +81,6 @@ def checkout():
     if not (ROOT / ".git").exists():
         if not (ROOT / "pyproject.toml").is_file():
             raise ValueError("Expected the Human Factor source root")
-        # Remote builds require a trusted commit
         sha = None
         names = [p.name for p in ROOT.iterdir() if p.is_file()]
         for folder in ("src", "mod", "data", "tools", "tests", ".github"):
@@ -237,12 +236,11 @@ def cached_assets(root, vanilla, inputs, *, private=True):
 
 def assets(args, root, vanilla, repak, editor, maps, version, inputs):
     audit = None
-    private = not args.review
-    repeat = args.review is not None
+    private = args.review is None
     if not args.clean:
         try:
             audit = cached_assets(root, vanilla, inputs, private=private)
-            if repeat and audit.get("cleanRebuild") != audit["sha256"]:
+            if not private and audit.get("cleanRebuild") != audit["sha256"]:
                 raise ValueError("A release needs two independent asset builds")
             print("Reusing verified package", audit["sha256"])
         except (FileNotFoundError, ValueError, KeyError, TypeError) as exc:
@@ -273,7 +271,7 @@ def assets(args, root, vanilla, repak, editor, maps, version, inputs):
             manifest = candidate / "verified.json"
             try:
                 first = generate(candidate / PACKAGE, manifest)
-                if args.clean or repeat:
+                if args.clean or not private:
                     other = generate(candidate / "repeat.pak", candidate / "repeat.json")
                     confirm_rebuild(manifest, first, other, full=True)
                 audit = cached_assets(candidate, vanilla, inputs, private=private)
@@ -322,12 +320,7 @@ def build(args, tmp):
         ):
             raise ValueError("Distribution does not match this checkout or configuration")
         release.verify_checksum(target, record["archive"])
-        native = tmp
-        with zipfile.ZipFile(target) as z:
-            for name in release.MOD_FILES:
-                path = tmp / "mod" / name
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_bytes(z.read(release.MOD + name))
+        native = target
     else:
         CACHE.mkdir(parents=True, exist_ok=True)
         native, meta = runtime(args, sha, dirty, config, tmp, source)
@@ -348,14 +341,18 @@ def build(args, tmp):
     if not review:
         print("Private build. Redistribution has not been approved.")
     files = release.assemble(
-        native, loader, package.read_bytes(), legal, development=args.development
+        native,
+        loader,
+        package.read_bytes(),
+        legal,
+        development=args.development,
+        manifest=meta,
+        from_archive=args.verify,
     )
     distribution.dependencies(game, files)
     hashes = release.file_hashes(files)
-    if hashes[release.PAK] != audit["sha256"] or meta["sha256"] != {
-        k: hashes[release.MOD + k] for k in release.MOD_FILES
-    }:
-        raise ValueError("Runtime or package changed during assembly")
+    if hashes[release.PAK] != audit["sha256"]:
+        raise ValueError("Package changed during assembly")
     print("[6/6] Verifying distribution")
     if checkout() != (sha, dirty) or acquire.inspect_semblance(source.root) != source:
         raise ValueError("Checkout or Semblance changed during build. Retry.")
@@ -368,7 +365,7 @@ def build(args, tmp):
         record = dict(
             runtime=meta, sourceChanges=dirty, files=hashes, archive=digest, private=review is None
         )
-        receipt.write_text(json.dumps(record, indent=2), encoding="utf-8")
+        acquire.write_changed(receipt, json.dumps(record, indent=2))
     origin = f"Commit {sha}" if sha else f"Source SHA-256 {dirty}"
     if sha and dirty:
         origin += " (modified)"

@@ -124,7 +124,7 @@ function Tasks:discover(kind, key, cell, now, reserved)
     if not t and self.size >= 96 then
         local oldest
         for _, item in pairs(self.entries) do
-            -- Evicting pending commands risks sending them twice
+            -- Eviction can duplicate pending commands
             if
                 item.closed
                 and (item.tries == 0 or item.state == "completed")
@@ -165,11 +165,14 @@ function Tasks:discover(kind, key, cell, now, reserved)
     return t
 end
 
+local kinds = { "restrain", "report", "collect" }
+
 function Tasks:observe(api, actor, person, reserved, now)
     local key = api.key(actor)
-    local restraint = self.entries["restrain/" .. key]
-    for _, kind in ipairs({ "restrain", "report", "collect" }) do
+    local restraint
+    for _, kind in ipairs(kinds) do
         local old = self.entries[kind .. "/" .. key]
+        if kind == "restrain" then restraint = old end
         if
             old
             and not old.order
@@ -204,6 +207,11 @@ function Tasks:expire(now)
     end
 end
 
+function Tasks.release(t)
+    t.previous, t.lastOwner = t.order, t.owner
+    t.order, t.owner, t.sample, t.obstructed = nil, nil, nil, nil
+end
+
 function Tasks:interrupt(t, reason, now, retry)
     if t.owner then
         self.emit(
@@ -216,7 +224,7 @@ function Tasks:interrupt(t, reason, now, retry)
                 .. ",\"reason\":\""
                 .. reason
                 .. "\",\"selectedTeam\":"
-                .. tostring(not t.external)
+                .. tostring(not t.external and not t.handoff)
         )
         self:state(t, "interrupted", reason)
     end
@@ -224,9 +232,8 @@ function Tasks:interrupt(t, reason, now, retry)
         "adminUnverified",
         t.fields .. ",\"orderSeq\":" .. t.order .. ",\"reason\":\"" .. reason .. "\""
     )
-    t.previous, t.lastOwner, t.order, t.owner, t.sample = t.order, t.owner, nil, nil, nil
     t.ready = (reason == "obstructed" and t.obstructed or now) + 4 * 2 ^ t.tries
-    t.obstructed = nil
+    Tasks.release(t)
     if not retry or t.tries >= 3 or t.failures >= 2 then
         self:state(t, "unavailable", reason)
     else
@@ -237,7 +244,7 @@ end
 function Tasks:complete(t, now, owner)
     if t.closed and t.state ~= "cancelled" and t.state ~= "expired" then return end
     local order = t.order or t.previous
-    if order and not t.dispatchFailed then
+    if order and t.dispatched then
         self.emit(
             t.order and "adminVerified" or "adminLateVerified",
             t.fields
@@ -255,19 +262,30 @@ function Tasks:complete(t, now, owner)
     self:state(t, "completed", "verified")
 end
 
-local function ready(task, now)
-    return not task.closed and not task.order and task.state ~= "unavailable" and now >= task.ready
+function Tasks.ready(t, officer, now)
+    return not t.closed
+        and not t.order
+        and t.state ~= "unavailable"
+        and now >= t.ready
+        and (not t.partial or (t.partial[officer.id] or 0) <= now)
 end
 
 function Tasks:select(job, options, preference, now)
-    -- Each synchronous route query blocks the game thread
+    -- Synchronous queries block the game thread
     for _ = 1, 3 do
         local pair, both, learned = self:choose(options, preference, job.priority, now)
         if not pair then return end
         if pair.pathLength then return pair, both, learned end
         local task = pair.task
         local ok, length = pcall(Access.route, pair.officer, pair.actor, task.cell, now)
-        if HFHealth then self.emit("adminRouteCheck",task.fields..',"known":'..tostring(ok and length ~= nil)) end --@debug
+        --@debug
+        if HFHealth then
+            self.emit(
+                "adminRouteCheck",
+                task.fields .. ",\"known\":" .. tostring(ok and length ~= nil)
+            )
+        end
+        --@end
         if not ok or length == nil then
             if not self.pathUnavailable then
                 self.pathUnavailable = true
@@ -279,10 +297,12 @@ function Tasks:select(job, options, preference, now)
             if not job.automatic then return pair, both, learned end
             return
         elseif type(length) == "number" and (not job.automatic or length <= 650) then
-            if not task.opportunity then
+            --@debug
+            if HFHealth and not task.opportunity then
                 task.opportunity = now
-                if HFHealth then self.emit("adminEligible",task.fields..',"officer":'..pair.officer.id) end --@debug
+                self.emit("adminEligible", task.fields .. ",\"officer\":" .. pair.officer.id)
             end
+            --@end
             pair.pathLength = length
             if length <= pair.range then return pair, both, learned end
             pair.cost = pair.cost + length - pair.range
@@ -306,27 +326,17 @@ function Tasks:select(job, options, preference, now)
                     .. reason
                     .. "\""
             )
-            for i, v in ipairs(options) do
-                if pair == v then
-                    table.remove(options, i)
-                    break
-                end
-            end
         end
     end
-    local checked = {}
-    for _, pair in ipairs(options) do
-        if pair.pathLength then checked[#checked + 1] = pair end
-    end
-    return self:choose(checked, preference, job.priority, now)
+    return self:choose(options, preference, job.priority, now, true)
 end
 
 --@reference
-function Tasks:choose(options, preference, explicit, now)
+function Tasks:choose(options, preference, explicit, now, checkedOnly)
     local groups = {}
     for _, pair in ipairs(options) do
         local t = pair.task
-        if ready(t, now) then
+        if (not checkedOnly or pair.pathLength) and Tasks.ready(t, pair.officer, now) then
             local group = t.kind == "collect" and "evidence" or "people"
             local best = groups[group]
             local score = pair.cost - math.min(480, (now - t.created) * 14)

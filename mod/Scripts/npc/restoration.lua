@@ -61,42 +61,46 @@ local function checkPose(npc, pawn)
     npc.pose = nil
 end
 
+local function clearMarker(key, marker)
+    if ModRef:GetSharedVariable(key) == marker then ModRef:SetSharedVariable(key, nil) end
+end
+
 local function restoreLimit(target, key, cower, npc)
-    local saved = ModRef:GetSharedVariable(key)
-    if not saved then return true end
-    if saved:sub(1, 1) == "?" then return false end
-    local before, cap, marker = saved:match("^(%S+) (%S+) ?(%a*)$")
-    if not before or (marker ~= "" and marker ~= "MaxAcceleration") then return false end
-    before, cap = tonumber(before), tonumber(cap)
-    local field = cower and "CivilianCowerActivityDuration"
-        or marker == "MaxAcceleration" and marker
-        or "MaxWalkSpeed"
     local change = npc and (cower and edits.cowers or edits.limits)[npc]
-    local result = "unavailable"
-    if
-        target:IsValid()
-        and not target:HasAnyFlags(helpers.templates)
-        and before
-        and target[field] == cap
-    then
+    local saved = ModRef:GetSharedVariable(key)
+    local field, before, cap
+    if change then
+        field, before, cap = change.field, change.base, change.value
+    else
+        if saved == nil then return true end
+        if type(saved) ~= "string" then return false end
+        local old, value, marker = saved:match("^(%S+) (%S+) ?(%a*)$")
+        if marker ~= "" and (cower or marker ~= "MaxAcceleration") then return false end
+        before, cap = tonumber(old), tonumber(value)
+        if not helpers.finite(before) or not helpers.finite(cap) then return false end
+        field = cower and "CivilianCowerActivityDuration"
+            or marker == "MaxAcceleration" and marker
+            or "MaxWalkSpeed"
+    end
+    local result, observed = "unavailable"
+    if change and change.marker ~= saved then
+        result = "owner changed"
+    elseif target and target:IsValid() and not target:HasAnyFlags(helpers.templates) then
         local pawn = cower and target or movementOwner(target)
         local prefix = cower and "HumanFactor.Cower." or "HumanFactor.Pace."
         if pawn and pawn:IsValid() and prefix .. helpers.pawnKey(pawn) == key then
-            if change then change.held = helpers.elapsed(change) end
-            target[field] = before
-            result = target[field] == before and "restored" or "readback failed"
-        end
-    elseif target:IsValid() and target[field] ~= cap then
-        result = "native override"
-        if npc then
-            if cower then
-                npc.cowerRetired = true
-            else
-                npc.paceRetired = true
+            observed = target[field]
+            if observed == cap then
+                if change then change.held = helpers.elapsed(change) end
+                target[field] = before
+                observed = target[field]
+                result = observed == before and "restored" or "readback failed"
+            elseif helpers.finite(observed) then
+                result = "native override"
             end
         end
     end
-    if npc then
+    if change then
         if result ~= "restored" then npc.lasting = true end
         telemetry.emit(
             "restoration",
@@ -106,25 +110,15 @@ local function restoreLimit(target, key, cower, npc)
                 field,
                 result,
                 helpers.number(before),
-                helpers.number(target:IsValid() and target[field])
-            ) .. (change and persistence(change) or "")
+                helpers.number(observed)
+            ) .. persistence(change)
         )
     end
-    if result == "readback failed" or result == "unavailable" then
-        if change then
-            change.failed = (change.failed or 0) + 1
-            if change.failed >= 2 then
-                if cower then
-                    npc.cowerRetired = true
-                else
-                    npc.paceRetired = true
-                end
-                return true
-            end
-        end
-        return false
+    if result == "unavailable" or result == "readback failed" then return false end
+    if result ~= "owner changed" then clearMarker(key, saved) end
+    if npc and result ~= "restored" then
+        npc[cower and "cowerRetired" or "paceRetired"] = true
     end
-    ModRef:SetSharedVariable(key, nil)
     return true
 end
 
@@ -135,23 +129,21 @@ local function releaseLimit(npc, cower)
     local label = cower and "restore cower" or "restore pace"
     if
         not change.shadow
-        and not telemetry.readField(
-            label,
-            restoreLimit,
-            change.move or change.pawn,
-            change.key,
-            cower,
-            npc
-        )
+        and not telemetry.readField(label, restoreLimit, change.object, change.key, cower, npc)
     then
-        return
+        if not change.retried then
+            change.retried = true
+            return
+        end
+        npc[cower and "cowerRetired" or "paceRetired"] = true
+        npc.lasting = true
     end
     changes[npc] = nil
-    if not cower then npc.paceText = nil end --@debug
 end
 
 return {
     checkPose = checkPose,
+    clearMarker = clearMarker,
     movementOwner = movementOwner,
     persistence = persistence,
     releaseLimit = releaseLimit,

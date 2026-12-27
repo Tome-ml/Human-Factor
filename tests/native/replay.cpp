@@ -31,6 +31,10 @@ int main(int argc, char **argv) {
         if (!report.contains("trace=writing") || !report.contains("cost=0.250"))
             return 15;
         health.publish(dir, true);
+        health.mark("writeFailure local state");
+        report = health.inspection();
+        if (report.contains("trace=write failed") || !report.contains("writeFailures=2"))
+            return 16;
         return 0;
     }
 #endif
@@ -63,10 +67,12 @@ int main(int argc, char **argv) {
     if (work.evaluate("route 4 a d") != "30" || work.evaluate("route 54 a d") != "0")
         return 5;
     work.evaluate("visit 4 10 c 370 0 0 0");
-    if (work.evaluate("route 4 b c") != "26")
+    if (work.evaluate("route 4 b c") != "26" || work.evaluate("route 4 a c") != "22" ||
+        work.evaluate("route 4 c c") != "30")
         return 5;
     work.evaluate("visit 5 10 c 370 0 0 1");
-    if (work.evaluate("avoid 6 d b c d") != "yes" || !work.evaluate("avoid 10 d b c d").empty())
+    if (work.evaluate("route 6 c c") != "-70" || work.evaluate("avoid 6 d b c d") != "yes" ||
+        !work.evaluate("avoid 10 d b c d").empty())
         return 5;
     work.evaluate("block 4 a b");
     if (work.evaluate("route 5 a b") != "-70" || work.evaluate("route 25 a b") != "26")
@@ -88,6 +94,11 @@ int main(int argc, char **argv) {
         return 9;
     if (work.evaluate("route 2 a b") != "0")
         return 9;
+    work.evaluate("observe 1 1 0 0 blocked 1");
+    work.evaluate("visit 1 0 a 0 0 0 0");
+    work.evaluate("visit 2 0 b 180 0 0 0");
+    if (work.evaluate("survey 2 1 0 0 0 35") != "probe 0 1 0 140 0")
+        return 16;
     std::string line;
     bool empty = true;
     while (std::getline(std::cin, line)) {
@@ -103,16 +114,25 @@ int main(int argc, char **argv) {
         }
 #endif
         if (runtime.dirty()) {
+            auto saved = runtime.save();
             hf::Runtime copy;
-            copy.restore(runtime.save());
-            if (runtime.save() != copy.save())
+            copy.restore(saved);
+            if (saved != copy.save())
                 return 2;
             runtime.saved();
         }
-        hf::Json sample = {{"frame", runtime.frame()}};
+        auto frame = runtime.frame();
+        bool packed = frame.contains("\nC ");
+        hf::Json sample = {{"frame", std::move(frame)}};
+        std::string complete;
+        double now = row.at("gameSeconds");
         for (auto &[actor, m] : runtime.minds()) {
-            double now = row.at("gameSeconds");
-            auto t = m.task(now, m.character.emotion_at(now));
+            auto emotion = m.character.emotion_at(now);
+            if (packed) {
+                m.append_frame(complete, actor, now, emotion);
+                complete += '\n';
+            }
+            auto t = m.task(now, emotion);
             sample["actors"][std::to_string(actor)] = {m.mission,
                                                        m.accepted,
                                                        m.origin,
@@ -126,6 +146,8 @@ int main(int argc, char **argv) {
                                                        t.latency_cost,
                                                        m.weapon_skill};
         }
+        if (packed)
+            sample["complete"] = std::move(complete);
         std::cout << sample.dump() << '\n';
     }
     if (empty)

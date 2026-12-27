@@ -7,29 +7,23 @@ local activityStatus = { [0] = "uninitialized", "initialized", "started", "pause
 local function trailing(pawn, other, officers)
     if not other:IsValid() then return false end
     local priority = officers[other:GetAddress()]
-    if
-        not priority
-        or helpers.same(pawn, other)
-        or pawn:IsSameSquad(other) ~= true
-        or pawn:HasLineOfSightToCharacter(other) ~= true
-    then
+    if not priority or helpers.same(pawn, other) or pawn:IsSameSquad(other) ~= true then
         return false
     end
     local p, q = pawn:K2_GetActorLocation(), other:K2_GetActorLocation()
-    local v, u = pawn:GetVelocity(), other:GetVelocity()
     local dx, dy = q.X - p.X, q.Y - p.Y
-    local dist, speed = dx * dx + dy * dy, v.X * v.X + v.Y * v.Y
-    local forward = dx * v.X + dy * v.Y
+    local dist = dx * dx + dy * dy
     local range = (priority == "player" or priority == "stalled" or priority == "waiting") and 205
         or 160
-    if
-        dist >= range * range
-        or math.abs(q.Z - p.Z) >= 75
-        or speed <= 25 * 25
-        or forward <= 0
-        or forward * forward <= dist * speed * 0.7
-        or forward <= dx * u.X + dy * u.Y
-    then
+    if dist >= range * range or math.abs(q.Z - p.Z) >= 75 then return false end
+    local v = pawn:GetVelocity()
+    local speed = v.X * v.X + v.Y * v.Y
+    local forward = dx * v.X + dy * v.Y
+    if speed <= 25 * 25 or forward <= 0 or forward * forward <= dist * speed * 0.7 then
+        return false
+    end
+    local u = other:GetVelocity()
+    if forward <= dx * u.X + dy * u.Y or pawn:HasLineOfSightToCharacter(other) ~= true then
         return false
     end
     if priority == "player" then return "player spacing" end
@@ -39,18 +33,16 @@ local function trailing(pawn, other, officers)
     return v.X * u.X + v.Y * u.Y > 0 and "spacing"
 end
 
-local function monitorMove(npc, now, position, phase, queued, stopped, controller, idle)
+local function moveGoal(controller, activity, idle)
+    local v = idle and activity.LastRequestedLocation or controller:GetImmediateMoveDestination()
+    local x, y, z = v.X, v.Y, v.Z
+    if helpers.finite(x) and helpers.finite(y) and helpers.finite(z) then
+        return { X = x, Y = y, Z = z }
+    end
+end
+
+local function monitorMove(npc, now, position, phase, queued, stopped, goal, idle)
     local prior = npc.watch
-    local goal = (idle or stopped >= 0.5 or orders.intents[controller:GetTeam()] or npc.recovery)
-            and helpers.attempt(function()
-                local v = idle and npc.activity.LastRequestedLocation
-                    or controller:GetImmediateMoveDestination()
-                local x, y, z = v.X, v.Y, v.Z
-                if helpers.finite(x) and helpers.finite(y) and helpers.finite(z) then
-                    return { X = x, Y = y, Z = z }
-                end
-            end)
-        or nil
     local sameStep = prior
         and prior.idle == idle
         and prior.phase == phase
@@ -67,8 +59,10 @@ local function monitorMove(npc, now, position, phase, queued, stopped, controlle
                 and prior.goal
                 and (goal.X - prior.goal.X) ^ 2 + (goal.Y - prior.goal.Y) ^ 2 + (goal.Z - prior.goal.Z) ^ 2 <= 15 * 15
         )
-    -- Pacing back and forth resets the stationary timer
-    local remaining = goal and math.sqrt((goal.X - x) ^ 2 + (goal.Y - y) ^ 2 + (goal.Z - z) ^ 2)
+    -- Pacing resets the stationary timer
+    local remaining = goal
+        and (not sameSegment or moved)
+        and math.sqrt((goal.X - x) ^ 2 + (goal.Y - y) ^ 2 + (goal.Z - z) ^ 2)
     if
         not sameSegment
         or moved
@@ -180,6 +174,7 @@ local function teammate(controller, pawn, npc, now)
         return false
     end
     npc.activity = activity
+    local intent = next(orders.intents) and orders.intents[controller:GetTeam()]
     local purpose
     if helpers.same(activity, controller:GetFallinActivity()) then
         purpose = "formation"
@@ -197,7 +192,7 @@ local function teammate(controller, pawn, npc, now)
         )
     then
         purpose = "move"
-    elseif orders.intents[controller:GetTeam()] or next(orders.trips) then
+    elseif intent or next(orders.trips) then
         purpose = helpers.attempt(teamActivity, controller, activity)
     end
     if not purpose then
@@ -241,7 +236,7 @@ local function teammate(controller, pawn, npc, now)
             and controller:IsFindingAnyPath() == true
     local move = controller:GetMoveStatus()
     local idle = move == 0
-        and (admin or orders.intents[controller:GetTeam()] or purpose == "door")
+        and (admin or intent or purpose == "door")
         and activity.SetLocation
         and activity.AllowLocationOverride
         and controller:IsActivelyMovingOnPath() == false
@@ -273,7 +268,11 @@ local function teammate(controller, pawn, npc, now)
     if stopped >= 5 and (helpers.attempt(helpers.groundSpeed, pawn) or 0) > 25 then
         npc.watch = nil
     end
-    if monitorMove(npc, now, position, phase, queued, stopped, controller, idle) then
+    local goal
+    if idle or stopped >= 0.5 or intent or npc.recovery then
+        goal = helpers.attempt(moveGoal, controller, activity, idle)
+    end
+    if monitorMove(npc, now, position, phase, queued, stopped, goal, idle) then
         npc.task = npc.task .. " / possible stall" --@debug
         return "stalled"
     end

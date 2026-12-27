@@ -186,7 +186,7 @@ if scenario == "navigation" then
     do
         local work, query = env.HFWork, nav.FindPathToLocationSynchronously
         for shift = 0, 1 do
-            local sweeps, result = 0
+            local sweeps, walks, result = 0, 0
             env.HFWork = function(request)
                 if request:match("^survey ") then return "probe 0 0 140 0 90" end
                 if request:match("^observe ") then
@@ -195,7 +195,16 @@ if scenario == "navigation" then
                 return ""
             end
             nav.FindPathToLocationSynchronously = function(_, _, _, goal)
-                return route({ X = goal.X + shift, Y = goal.Y, Z = goal.Z })
+                local path = route({ X = goal.X + shift, Y = goal.Y, Z = goal.Z })
+                local last = path.PathPoints.ForEach
+                function path.PathPoints:ForEach(visit)
+                    walks = walks + 1
+                    for i = 1, 15 * shift do
+                        if visit(i, { get = returns(goal) }) then return end
+                    end
+                    last(self, visit)
+                end
+                return path
             end
             loaded["swat/access"].survey(entry, 1, {
                 SphereTraceSingle = function(_, _, _, q, r)
@@ -204,6 +213,7 @@ if scenario == "navigation" then
                 end,
             }, nil, seen)
             assert(sweeps == 1 + shift and result == (shift == 0 and "open" or "blocked"))
+            assert(walks == 1 + shift)
         end
         env.HFWork, nav.FindPathToLocationSynchronously = work, query
     end
@@ -247,6 +257,21 @@ if scenario == "navigation" then
     assert(not orders.trips[1] and moves == 0)
     HFWork("reset 0")
     member.nextApproach, blocked = nil, false
+    do
+        local move, interrupted = c.MoveToLocation, false
+        c.MoveToLocation = function()
+            command(1, 103, "Cancel")
+            interrupted = true
+            return 8
+        end
+        assert(explore(75))
+        for t = 1, 4 do
+            update(75 + t * 0.5)
+        end
+        assert(interrupted and not orders.trips[1] and stops == 0)
+        c.MoveToLocation = move
+        HFWork("reset 0")
+    end
     assert(explore(75))
     for t = 1, 4 do
         update(75 + t * 0.5)
@@ -857,7 +882,6 @@ if scenario == "navigation" then
     end
     checkDoorways()
 
-    -- Reaching the side branch requires backtracking along the corridor
     HFWork("reset 0")
     member.work, member.nextApproach, destination = nil, nil, nil
     at = { X = 0, Y = 0, Z = 90 }
@@ -1074,7 +1098,7 @@ if scenario == "navigation" then
         manager.GiveReportTargetCommand = yes
         session.previous[61] = { pawn = person, npc = { role = "civilian", protected = false } }
         local view = { pawn = pawn, visible = { item, person }, status = "ok" }
-        session.sightCache[c:GetAddress()] = view
+        session.sightCache = { [c:GetAddress()] = view }
         session.gameSeconds, at, destination = 310, { X = 0, Y = 0, Z = 90 }, nil
         orders.coordinator = nil
         local function collect(flags)
@@ -1119,7 +1143,7 @@ if scenario == "navigation" then
         emit("snapshot")
         assert(recommendation() == "evidence" and not next(session.channel.incoming.states))
         routing.cancel()
-        session.previous[61], session.sightCache = nil, {}
+        session.previous[61], session.sightCache = nil, nil
     end
     checkRecommendations()
     orders.coordinator = nil
@@ -1238,6 +1262,7 @@ local function officer(id, x)
             GetReportTargetActivity = none,
             GetFallinActivity = none,
         }
+    c.Pawn, p.Controller = p, c
     p.GetDistanceTo = function(_, other) return math.abs(other:K2_GetActorLocation().X - x) end
     p.bIsWaiting, p.IsPlayingCarryAnims = false, no
     local function empty() return { IsValid = no } end
@@ -1326,6 +1351,7 @@ local visible, adaptive, reason = { person, item }, true, nil
 local api = {
     inWorld = function(p) return p and not p.lost end,
     same = same,
+    possesses = function(c, p) return c.Pawn == p and p.Controller == c end,
     attempt = attempt,
     emit = emit,
     number = tostring,
@@ -1540,39 +1566,37 @@ b.controller.CurrentActivity = nil
 a.npc.work = nil
 person.IsArrested, item.EvidenceComponent.IsEvidenceCollected = no, no
 visible = { person, item }
-system = Assistance.new(api)
-job = system:start({
-    team = 5,
-    manager = manager,
-    automatic = true,
-    free = { true, true },
-    persistent = false,
-    priority = "people",
-})
-local function gold(t)
-    return system:step(seen, 1, t, a.pawn, { assistance = {}, seq = seq })
-end
-gold(520)
-assert(assigned[1] == person and not assigned[2])
-own(a, person)
-gold(521)
-gold(522)
-assert(job.task.owner == 1 and assigned[2] == item and job.wing.task.side == 2)
-person.IsArrested = yes
-gold(523)
-assert(system.job.task.kind == "collect" and not system.job.wing)
-system:stop("player command")
-assert(not system.job)
-for side = 1, 2 do
-    assigned, person.IsArrested, a.controller.CurrentActivity = {}, no, nil
+local function startGold()
     system = Assistance.new(api)
     job = system:start({
         team = 5,
         manager = manager,
         automatic = true,
         free = { true, true },
+        persistent = false,
         priority = "people",
     })
+end
+local function gold(t)
+    return system:step(seen, 1, t, a.pawn, { assistance = {}, seq = seq })
+end
+startGold()
+gold(520)
+assert(assigned[1] == person and not assigned[2])
+own(a, person)
+gold(521)
+gold(522)
+assert(job.task.owner == 1 and assigned[2] == item and job.wing.task.side == 2)
+own(a, person)
+person.IsArrested = yes
+gold(523)
+assert(system.job.task.kind == "collect" and not system.job.wing)
+assert(job.completed == 1 and a.npc.duty.completed == 0)
+system:stop("player command")
+assert(not system.job)
+for side = 1, 2 do
+    assigned, person.IsArrested, a.controller.CurrentActivity = {}, no, nil
+    startGold()
     local t = 530 + side * 10
     gold(t)
     own(a, person)
@@ -1581,8 +1605,9 @@ for side = 1, 2 do
     local tasks = { job.task, job.wing.task }
     local other = tasks[3 - side]
     local order = assert(other.order)
+    tasks[side].obstructed = t
     system:interrupt(side)
-    assert(tasks[side].closed and not tasks[side].order)
+    assert(tasks[side].closed and not tasks[side].order and not tasks[side].obstructed)
     assert(system.job.team == 3 - side and system.job.task == other and not system.job.wing)
     assert(not other.closed and other.order == order)
     system:interrupt(5)
@@ -1591,6 +1616,10 @@ end
 assigned, visible, a.controller.CurrentActivity = {}, { person }, nil
 system = Assistance.new(api)
 job = start(system)
+a.controller.Pawn = nil
+tick(598)
+assert(not job.task and not assigned[1])
+a.controller.Pawn = a.pawn
 tick(600)
 local stuck = own(a, person)
 a.npc.work = "working"
@@ -1599,4 +1628,15 @@ for t = 601, 735 do
 end
 assert(not job.task and assigned[1] == person and a.controller.CurrentActivity == stuck)
 assert(system.tasks.entries["restrain/3"].state == "deferred")
+a.controller.CurrentActivity = nil
+system = Assistance.new(api)
+job = start(system)
+manager.GiveRestrainCommand = function() system:interrupt(1) end
+tick(740)
+assert(not system.job and not job.task and not job.actor)
+local late, observed = events.adminLateVerified, events.adminObservedComplete or 0
+person.IsArrested, person.HasBeenReported = yes, yes
+start(system)
+tick(742)
+assert(events.adminLateVerified == late and events.adminObservedComplete == observed + 1)
 print("Scheduling, ownership, recovery, conditions and access checks passed")

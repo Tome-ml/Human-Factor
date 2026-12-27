@@ -26,7 +26,7 @@ using namespace hf;
 using Lua = RC::LuaMadeSimple::Lua;
 namespace fs = std::filesystem;
 
-// Build 155543 doesn't expose the cone scale through reflection
+// Build 155543 does not expose cone scale via reflection
 static int combatLayout(const Lua &lua) {
     bool supported = false;
 #ifdef _WIN32
@@ -34,7 +34,7 @@ static int combatLayout(const Lua &lua) {
     if (image) {
         auto dos = reinterpret_cast<const IMAGE_DOS_HEADER *>(image);
         auto nt = reinterpret_cast<const IMAGE_NT_HEADERS64 *>(image + dos->e_lfanew);
-        // These ranges cover cone initialization, scaling and randomization
+        // These ranges cover initial cone scaling and randomization
         supported = nt->FileHeader.TimeDateStamp == 0xfcc93679u &&
                     nt->OptionalHeader.SizeOfImage == 0x9722000 &&
                     crc({image + 0x4cf675c, 20}) == 0xd038d5a0u &&
@@ -57,7 +57,7 @@ class Mod final : public RC::CppUserModBase {
     std::chrono::steady_clock::time_point retry_after{};
     Runtime runtime;
     Coordination work;
-    fs::path directory;
+    fs::path directory, preferences;
     std::mutex queue;
     string pending, errors;
     std::atomic_bool ready = false;
@@ -68,13 +68,17 @@ class Mod final : public RC::CppUserModBase {
     Health::Clock::time_point hud_start;
     static int report(const Lua &lua) {
         std::lock_guard guard(callbacks);
-        if (!current || !lua.is_string())
-            return 0;
-        auto stage = string(lua.get_string());
-        if (stage == "hudStart")
-            current->hud_start = Health::Clock::now();
-        else
-            current->health.mark(stage, 1, stage == "hud" ? elapsed(current->hud_start) : 0);
+        try {
+            if (!current || !lua.is_string())
+                return 0;
+            auto stage = lua.get_string();
+            if (stage == "hudStart")
+                current->hud_start = Health::Clock::now();
+            else
+                current->health.mark(stage, 1, stage == "hud" ? elapsed(current->hud_start) : 0);
+        } catch (...) {
+            current->error("Health report unavailable");
+        }
         return 0;
     }
     static double elapsed(Health::Clock::time_point start) {
@@ -82,13 +86,16 @@ class Mod final : public RC::CppUserModBase {
     }
     string records;
 #endif
-    void error(const char *what) {
-        std::lock_guard lock(queue);
-        if (failures >= 12)
-            return;
-        ++failures;
-        errors += string(what) + "\n";
-        ready = true;
+    void error(std::string_view what) noexcept {
+        try {
+            std::lock_guard lock(queue);
+            if (failures >= 12)
+                return;
+            ++failures;
+            errors.append(what).push_back('\n');
+            ready = true;
+        } catch (...) {
+        }
     }
 
     // Disk writes can stall Lua callbacks
@@ -124,17 +131,17 @@ class Mod final : public RC::CppUserModBase {
 #endif
             if (data.empty())
                 return;
-            auto tmp = directory / "preferences.tmp", target = directory / "preferences.cbor";
+            auto tmp = directory / "preferences.tmp";
             std::ofstream out(tmp, std::ios::binary);
             out.exceptions(std::ios::badbit | std::ios::failbit);
             out.write(data.data(), data.size());
             out.close();
 #ifdef _WIN32
-            if (!MoveFileExW(tmp.c_str(), target.c_str(),
+            if (!MoveFileExW(tmp.c_str(), preferences.c_str(),
                              MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
                 throw std::runtime_error("Unable to replace preferences");
 #else
-            fs::rename(tmp, target);
+            fs::rename(tmp, preferences);
 #endif
         } catch (...) {
 #ifdef HF_DEVELOPMENT
@@ -155,13 +162,18 @@ class Mod final : public RC::CppUserModBase {
         if (directory.empty())
             return;
         auto path = directory / "preferences.cbor";
-        if (!fs::exists(path))
-            return;
-        if (fs::file_size(path) > 8192)
-            throw std::runtime_error("preference size");
-        std::ifstream stream(path, std::ios::binary);
-        string data(std::istreambuf_iterator<char>(stream), {});
-        runtime.restore(data);
+        if (fs::exists(path)) {
+            auto size = fs::file_size(path);
+            if (size > Runtime::max_preference_bytes)
+                throw std::runtime_error("preference size");
+            std::ifstream stream(path, std::ios::binary);
+            string data(static_cast<size_t>(size), '\0');
+            if (!stream.read(data.data(), static_cast<std::streamsize>(size)) ||
+                stream.peek() != std::char_traits<char>::eof() || stream.bad())
+                throw std::runtime_error("incomplete preferences");
+            runtime.restore(data);
+        }
+        preferences = std::move(path);
     }
 
     static int submit(const Lua &lua) {
@@ -179,14 +191,14 @@ class Mod final : public RC::CppUserModBase {
             if (!lua.is_string())
                 throw std::invalid_argument("sample");
             auto line = lua.get_string();
-            if (line.size() > 262144)
+            if (line.size() > Runtime::max_sample_bytes)
                 throw std::length_error("sample");
             auto event = Json::parse(line);
             const auto &kind = text(event, "event");
             if (kind == "runtimeError") {
                 auto operation = text(event, "operation").substr(0, 80);
                 operation.resize(std::min(operation.size(), operation.find_first_of("\r\n")));
-                mod.error(("Unverified game interface " + operation).c_str());
+                mod.error("Unverified game interface " + operation);
             }
             if (!mod.runtime.observe(event))
                 throw std::invalid_argument("invalid or stale sample");
@@ -195,7 +207,7 @@ class Mod final : public RC::CppUserModBase {
             mod.health.mark("submitted", 1, elapsed(start));
             start = Health::Clock::now();
 #endif
-            if (mod.runtime.dirty()) {
+            if (!mod.preferences.empty() && mod.runtime.dirty()) {
                 auto saved = mod.runtime.save();
                 std::lock_guard lock(mod.queue);
                 mod.pending = std::move(saved);
@@ -222,13 +234,17 @@ class Mod final : public RC::CppUserModBase {
                         mod.health.mark("confirmed");
                 }
                 auto record = event.dump();
-                std::lock_guard lock(mod.queue);
-                if (mod.records.size() + record.size() + 1 <= 4194304)
-                    mod.records.append(record).push_back('\n');
-                else
+                bool dropped;
+                {
+                    std::lock_guard lock(mod.queue);
+                    dropped = mod.records.size() + record.size() + 1 > 4194304;
+                    if (!dropped)
+                        mod.records.append(record).push_back('\n');
+                    mod.ready = true;
+                }
+                if (dropped)
                     mod.health.mark("dropped queue full");
                 mod.health.mark("telemetry", 1, elapsed(start));
-                mod.ready = true;
             } catch (...) {
                 mod.health.mark("dropped serialization");
                 mod.error("Telemetry unavailable");
@@ -253,7 +269,7 @@ class Mod final : public RC::CppUserModBase {
         auto &mod = *current;
         try {
 #ifdef HF_DEVELOPMENT
-            // Separate HUD requests leave more frame space for actors
+            // Separate HUD requests reserve frame space for actors
             if (lua.is_integer()) {
                 auto id = lua.get_integer();
                 if (id < 0 || id > INT32_MAX)
@@ -289,7 +305,7 @@ class Mod final : public RC::CppUserModBase {
         try {
             if (!lua.is_string())
                 throw std::invalid_argument("task");
-            lua.set_string(current->work.evaluate(string(lua.get_string())));
+            lua.set_string(current->work.evaluate(lua.get_string()));
         } catch (...) {
             current->error("Scheduling unavailable");
             lua.set_string("", 0);
@@ -301,11 +317,13 @@ public:
     Mod() {
         ModName = STR("HumanFactor");
         ModAuthors = STR("Tome.ml");
-        ModVersion = STR("0.1.0");
+        ModVersion = STR("0.1.1");
         try {
 #ifdef _WIN32
 #ifdef HF_DEVELOPMENT
             health.stats["pid"] = GetCurrentProcessId();
+            health.stats["version"] = HF_VERSION;
+            health.stats["semblanceVersion"] = HF_SEMBLANCE_VERSION;
 #endif
             wchar_t buffer[32768];
             auto length = GetEnvironmentVariableW(L"LOCALAPPDATA", buffer, 32768);
@@ -313,7 +331,8 @@ public:
                 directory = fs::path(buffer) / "Tome.ml" / "HumanFactor";
 #endif
             if (!directory.empty()) {
-                std::ifstream file(directory / "autonomy.txt", std::ios::binary);
+                auto config = directory / "autonomy.txt";
+                std::ifstream file(config, std::ios::binary);
                 if (file) {
                     char settings[32];
                     file.read(settings, sizeof settings);
@@ -323,7 +342,7 @@ public:
                         error("Invalid autonomy.txt, using player-directed");
                 } else {
                     std::error_code ec;
-                    if (fs::exists(directory / "autonomy.txt", ec) || ec) {
+                    if (fs::exists(config, ec) || ec) {
                         work.configure("player-directed");
                         error("Unreadable autonomy.txt, using player-directed");
                     }
@@ -335,7 +354,7 @@ public:
 #endif
             load();
         } catch (...) {
-            error("Incompatible or malformed preferences ignored");
+            error("Preferences unavailable, changes will stay in memory");
         }
         register_on_lua_start(+[](CppUserModBase *mod, Lua &, Lua &main, Lua &, Lua *) {
             main.register_function("HFSubmit", submit);

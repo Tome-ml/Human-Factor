@@ -1,8 +1,12 @@
 local Access = require("swat/access")
 local Crew = {}
 
+local function read(pawn, method)
+    return pawn[method](pawn)
+end
+
 local function sample(pawn, method)
-    local ok, result = pcall(function() return pawn[method](pawn) end)
+    local ok, result = pcall(read, pawn, method)
     if ok then return result end
 end
 
@@ -40,15 +44,6 @@ function Crew.observe(entry, now, snapshot, sources, emit)
         or injury and "injured"
         or upright and injury == false and "stable"
         or "unknown"
-    npc.condition = {
-        health = health,
-        maximum = maximum,
-        state = state,
-        injured = injury,
-        unavailable = down or health == 0,
-        upright = upright,
-        down = down,
-    }
     if
         previous
         and previous.health == health
@@ -59,6 +54,15 @@ function Crew.observe(entry, now, snapshot, sources, emit)
     then
         return
     end
+    npc.condition = {
+        health = health,
+        maximum = maximum,
+        state = state,
+        injured = injury,
+        unavailable = down or health == 0,
+        upright = upright,
+        down = down,
+    }
     local known = not snapshot and previous
     local comparable = known and health and previous.health and previous.maximum == maximum
     local fell = known and previous.upright and down
@@ -87,9 +91,9 @@ function Crew.observe(entry, now, snapshot, sources, emit)
     )
     if not decline and not recovery then return end
     if not npc.protected then npc.requiredSeq = seq end
-    -- Witnesses see falls but can't read health values
+    if not fell or npc.protected or npc.influenced then return end
     local address = pawn:GetAddress()
-    if fell and not npc.protected and not npc.influenced and not sources[address] then
+    if not sources[address] then
         npc.serial = (npc.serial or 0) + 1
         sources[address] = {
             id = npc.id,
@@ -190,18 +194,17 @@ function Crew.scan(api, job, seen, address, now)
             local kind, target, a =
                 activity(api, entry, reports, job.automatic and (selected or job.autonomous))
             if kind == "unknown" then return nil end
-            if not kind and reports[pawn:GetAddress()] ~= nil then kind = "occupied" end
+            if not kind and n > 0 and reports[pawn:GetAddress()] ~= nil then
+                kind = "occupied"
+            end
             local role = npc.duty
-                or {
-                    state = "unknown",
-                    experience = {},
-                    completed = 0,
-                    interrupted = 0,
-                    load = 0,
-                    time = now,
-                }
-            npc.duty = role
-            role.load = role.load * 0.5 ^ ((now - role.time) / 35)
+            if not role then
+                role = { experience = {}, completed = 0, load = 0 }
+                role.interrupted = 0 --@debug
+                npc.duty = role
+            elseif role.time ~= now then
+                role.load = role.load * 0.5 ^ ((now - role.time) / 35)
+            end
             role.time = now
             local o = {
                 id = id,
@@ -230,11 +233,11 @@ function Crew.scan(api, job, seen, address, now)
                 o.point = Access.position(pawn)
                 job.map:visit(id, o.point, now, npc.passage and npc.passage.at == now)
                 team[id] = o
-                o.state = o.disabled and "unavailable"
-                    or Crew.available(api, entry, job.manager, membership)
-                role.state = o.disabled and "unavailable" or kind or o.state
+                o.state = Crew.available(api, entry, job.manager, membership)
                 if o.state == "available" and not kind then ready = true end
                 --@debug
+                role.state = o.disabled and "unavailable" or kind or o.state
+                role.specialty = nil
                 if o.scores then
                     role.specialty = "report"
                     for _, k in ipairs({ "collect", "restrain" }) do
@@ -249,8 +252,8 @@ function Crew.scan(api, job, seen, address, now)
                         hold = kind or o.state
                     end
                 end
-            else
-                role.state = "other team"
+            else --@debug
+                role.state, role.specialty = "other team", nil --@debug
             end
         end
     end

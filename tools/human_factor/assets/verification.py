@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 from collections import Counter
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -53,7 +54,7 @@ def asset_record(audit, path, digest, method):
 
 def serialized(item):
     if item:
-        # Callers have already verified the bytes or typed exports
+        # Callers already verified the bytes or typed exports
         for prop in item["properties"]:
             if prop["status"] in (PENDING, SAME):
                 prop["serialized"] = prop["requested"]
@@ -68,23 +69,23 @@ def source_id():
     h = hashlib.sha256()
     for name, path in sorted(builder_sources().items()):
         h.update(name.encode() + b"\0")
-        # Local checkouts and CI wheels may use different line endings
         h.update(path.read_bytes().replace(b"\r\n", b"\n"))
     return h.hexdigest()
 
 
 def summary(audit):
     configs = audit["configs"]
-    properties = [prop for group in configs + audit["assets"] for prop in group["properties"]]
-    statuses = Counter(p["status"] for p in properties)
     missions = {key for group in configs for key in group.get("sections", {}).values()}
-    omissions = sum(
-        not p["required"] and p["status"] in (MISSING, INHERITED, SKIP, UNSUPPORTED, FAILED)
-        for p in properties
-    )
-    failures = sum(
-        p["required"] and p["status"] not in (APPLIED, SAME, PENDING) for p in properties
-    )
+    statuses = Counter()
+    omissions = failures = 0
+    for group in configs + audit["assets"]:
+        for prop in group["properties"]:
+            status = prop["status"]
+            statuses[status] += 1
+            if prop["required"]:
+                failures += status not in (APPLIED, SAME, PENDING)
+            elif status in (MISSING, INHERITED, SKIP, UNSUPPORTED, FAILED):
+                omissions += 1
     return dict(
         difficulties=len(configs),
         missions=len(missions),
@@ -120,10 +121,15 @@ def confirm_rebuild(manifest, first, repeated, *, full=False):
     save_receipt(manifest, first)
 
 
-def save_receipt(path, audit):
+def save_receipt(path, audit, *, replace=True):
     audit["summary"] = summary(audit)
     print(audit["status"], json.dumps(audit["summary"]))
     with TemporaryDirectory(dir=path.parent) as folder:
         tmp = Path(folder) / "receipt.json"
         tmp.write_text(json.dumps(audit, allow_nan=False, separators=(",", ":")), encoding="utf-8")
-        tmp.replace(path)
+        if replace:
+            tmp.replace(path)
+        elif os.name == "nt":
+            tmp.rename(path)
+        else:
+            path.hardlink_to(tmp)

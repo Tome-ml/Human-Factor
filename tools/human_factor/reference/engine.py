@@ -6,7 +6,7 @@ from .learning import work_outcome
 from .observations import index_tick
 from .preferences import (
     TEAMS,
-    load_preferences,
+    open_preferences,
     save_preferences,
     score_priority,
     score_stack,
@@ -27,10 +27,13 @@ def run(
     stream=None,
     seed=None,
 ):
-    memory = path.with_name("semblance-preferences.json")
-    preferences, recent, assistance = load_preferences(memory, retention)
+    memory, (preferences, recent, assistance) = open_preferences(
+        path.with_name("semblance-preferences.json"), retention
+    )
 
     def persist():
+        if memory is None:
+            return "unsaved"
         try:
             save_preferences(memory, token, preferences, recent, assistance)
             return "saved"
@@ -38,7 +41,7 @@ def run(
             print(f"Semblance | preferences in memory only: {error}", flush=True)
             return "unsaved"
 
-    if not memory.exists():
+    if memory is not None and not memory.exists():
         persist()
     output = path.with_name("semblance-shadow.txt")
     state = Session(profiles, seed)
@@ -152,45 +155,35 @@ def trace(log, state, row, actor, experience, decision, prediction, launched, se
     ):
         return
     emotion = mind.character.emotion_at(observed)
-    log.write(
-        json.dumps(
-            dict(
-                session=session,
-                seq=seq,
-                utc=row.get("utc"),
-                id=actor,
-                role=mind.role,
-                profile=mind.profile,
-                mission=mind.mission.key if mind.mission else None,
-                world=mind.world,
-                stage=mind.stage,
-                source=event,
-                experience=experience.label if experience else None,
-                nativeContext=mind.context,
-                valence=emotion.valence,
-                arousal=emotion.arousal,
-                learning=dict(update=prediction),
-                **(
-                    dict(
-                        demand=mind.demand,
-                        pressure=mind.pressure,
-                        distress=emotion.distress,
-                        composure=emotion.composure,
-                    )
-                    if event == "shadowTick"
-                    else {}
-                ),
-                eligible=mind.eligible,
-                observedSeconds=observed,
-                gameSeconds=row.get("gameSeconds"),
-                **(
-                    dict(practice=mind.practice, resilience=mind.resilience, traitSeed=seed)
-                    if event == "character"
-                    else {}
-                ),
-                **({"decision": decision} if decision else {}),
-            ),
-            separators=(",", ":"),
-        )
-        + "\n"
+    sample = dict(
+        session=session,
+        seq=seq,
+        utc=row.get("utc"),
+        id=actor,
+        role=mind.role,
+        profile=mind.profile,
+        mission=mind.mission.key if mind.mission else None,
+        world=mind.world,
+        stage=mind.stage,
+        source=event,
+        experience=experience.label if experience else None,
+        nativeContext=mind.context,
+        valence=emotion.valence,
+        arousal=emotion.arousal,
+        learning=dict(update=prediction),
     )
+    if event == "shadowTick":
+        sample.update(
+            demand=mind.demand,
+            pressure=mind.pressure,
+            distress=emotion.distress,
+            composure=emotion.composure,
+        )
+    sample.update(
+        eligible=mind.eligible, observedSeconds=observed, gameSeconds=row.get("gameSeconds")
+    )
+    if event == "character":
+        sample.update(practice=mind.practice, resilience=mind.resilience, traitSeed=seed)
+    if decision:
+        sample["decision"] = decision
+    log.write(json.dumps(sample, separators=(",", ":")) + "\n")

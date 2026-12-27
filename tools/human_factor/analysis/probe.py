@@ -76,10 +76,12 @@ end)
             check=True,
         )
         maps = list(ue.glob("ReadyOrNot-5.3.*-30afe5ff.usmap"))
-        if (
-            len(maps) != 1
-            or b"Mappings Generation Completed Successfully!" not in (ue / "UE4SS.log").read_bytes()
-        ):
+        generated = False
+        if len(maps) == 1:
+            marker = b"Mappings Generation Completed Successfully!"
+            with (ue / "UE4SS.log").open("rb") as log:
+                generated = any(marker in line for line in log)
+        if not generated:
             raise ValueError("UE4SS did not generate a Ready or Not UE 5.3 USMAP")
         shutil.copyfile(maps[0], output)
 

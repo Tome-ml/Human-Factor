@@ -27,8 +27,8 @@ static Personality variation(const string &id, const string &role, const string 
 }
 
 Mind::Mind(string id, string kind)
-    : role(kind), profile(tables()["order"][crc(id) % tables()["order"].size()]),
-      character(id, variation(id, kind, profile, tolerance), true, 96) {
+    : role(std::move(kind)), profile(tables()["order"][crc(id) % tables()["order"].size()]),
+      character(id, variation(id, role, profile, tolerance), true, 96) {
     Random r("background/" + id);
     practice = r.beta(3, role == "swat" ? 2 : 3);
     resilience = r.beta(3, 3);
@@ -44,10 +44,10 @@ static string normalize(string s) {
     return s;
 }
 
-static const Json &resolve(string path) {
+static const Json &resolve(const string &world) {
     auto &data = tables();
     static const Json none;
-    path = normalize(path);
+    auto path = normalize(world);
     if (path.starts_with("world "))
         path.erase(0, 6);
     auto split = path.find('.');
@@ -78,7 +78,7 @@ static string context(const string &role, const Json &native) {
     string path = normalize(text(native, "asset"));
     string leaf = path.substr(path.rfind('.') + 1);
     if (!leaf.starts_with(role + "_") ||
-        path.substr(path.rfind(' ') + 1) !=
+        std::string_view(path).substr(path.rfind(' ') + 1) !=
             "/game/blueprints/ai/archetypes/core/" + leaf + "." + leaf)
         return {};
     string key = leaf.substr(role.size() + 1);
@@ -97,20 +97,20 @@ void Mind::identify(const Json &row, double now) {
     protected_actor = field(row, "protected") == true;
     observation_only =
         role == "swat" && row.contains("officerKind") && text(row, "officerKind") != "squad";
-    string key = context(role, field(row, "nativeArchetype"));
+    auto &native = field(row, "nativeArchetype");
+    string key = context(role, native);
     if (archetype != key) {
-        archetype = key;
+        archetype = std::move(key);
         intent.reset();
         previous.reset();
     }
     arrive(row, now);
     weapon_skill = -1.;
-    if (role != "suspect" || key.empty() || key == "noncompliant")
+    if (role != "suspect" || archetype.empty() || archetype == "noncompliant")
         return;
-    auto &native = field(row, "nativeArchetype");
     auto &accuracy = field(native, "Accuracy");
     double skill =
-        .5 + .7 * (practice - .5) + .2 * scene.control + tables()["training"].value(key, 0.);
+        .5 + .7 * (practice - .5) + .2 * scene.control + tables()["training"].value(archetype, 0.);
     if (field(native, "bAccuracyOverride") == true && accuracy.is_number() && accuracy >= 0 &&
         accuracy <= 180)
         skill += .08 * std::max(-1., 1 - accuracy.get<double>() / 3.5);
@@ -147,7 +147,8 @@ double Mind::scene_weight(double now) const {
 
 void Mind::gap(double now) {
     forecasts.clear();
-    distress.clear();
+    for (auto &[_, source] : witnesses)
+        source.distress = 0;
     if (influenced)
         lasting = true;
     travelling = false;
@@ -188,7 +189,7 @@ void Mind::integrate(double now) {
     social *= fade(dt, 25);
 }
 
-void Mind::advance(const Json &row, double now, int actor) {
+void Mind::advance(const Json &row, const string &event, double now, int actor) {
     if (clock != past && clock < valid_until && valid_until < now)
         integrate(valid_until);
     if (now > valid_until) {
@@ -199,11 +200,6 @@ void Mind::advance(const Json &row, double now, int actor) {
         eligible.reset();
     }
     integrate(now);
-    const auto &event = text(row, "event");
-    if (field(row, "eligible").is_boolean())
-        eligible = row["eligible"].get<bool>();
-    else if (event == "character")
-        eligible.reset();
     auto &levels = tables()["demand"];
     if (event == "shadowTick") {
         string key = std::to_string(actor);
@@ -213,9 +209,11 @@ void Mind::advance(const Json &row, double now, int actor) {
             eligible.reset();
         engaged = tick.engaged ? now + 3 : past;
         contact = tick.contact ? now + 3 : past;
-        string next = text(field(row, "stages"), key);
-        if (!levels.contains(next) && next != "calm" && !unavailable(next))
-            next = unavailable(stage) ? stage : "";
+        const auto &reported = text(field(row, "stages"), key);
+        const auto &level = field(levels, reported);
+        std::string_view next = reported;
+        if (level.is_null() && reported != "calm" && !unavailable(reported))
+            next = unavailable(stage) ? std::string_view(stage) : std::string_view{};
         auto &hp = field(field(row, "health"), key);
         injury = hp.is_number() && hp >= 0 && hp <= 1 ? 1 - hp.get<double>() : 0;
         if (stage != next) {
@@ -226,7 +224,7 @@ void Mind::advance(const Json &row, double now, int actor) {
                 eligible = false;
             }
         }
-        demand = levels.value(stage, 0.);
+        demand = level.is_null() ? 0. : level.get<double>();
         if (stage == "alert" || stage == "suspicious")
             demand *= fade(now - since, 18);
         body_demand = demand;
@@ -246,7 +244,7 @@ void Mind::advance(const Json &row, double now, int actor) {
                 std::tie(place, place_pressure) = character.context(here, now, body_demand);
             else
                 place = place_pressure = 0;
-            if (travelling && !tick.moving && levels.contains(stage))
+            if (travelling && !tick.moving && !level.is_null())
                 interrupted = now;
             if (unavailable(stage) || now - interrupted > 35)
                 interrupted = past;
@@ -254,17 +252,24 @@ void Mind::advance(const Json &row, double now, int actor) {
         }
         valid_until = now + 3;
         if (stage == "combat" || tick.exposed)
-            origin = std::max({origin, updates[direction], updates[key_stress]});
-    } else if (event == "settled") {
+            origin = std::max({origin, update_seq(direction), update_seq(key_stress)});
+        return;
+    }
+    if (auto &active = field(row, "eligible"); active.is_boolean())
+        eligible = active.get<bool>();
+    else if (event == "character")
+        eligible.reset();
+    if (event == "settled") {
         contact = past;
         stage = "surrendered";
         demand = body_demand = 0;
     } else if (event == "character" || event == "change" || event == "encounter") {
-        string next = text(row, "stage");
-        if ((levels.contains(next) || unavailable(next) || next == "calm") && next != stage) {
+        const auto &next = text(row, "stage");
+        const auto &level = field(levels, next);
+        if (next != stage && (!level.is_null() || unavailable(next) || next == "calm")) {
             stage = next;
             since = now;
-            demand = body_demand = levels.value(stage, 0.);
+            demand = body_demand = level.is_null() ? 0. : level.get<double>();
             valid_until = now + 3;
             if (unavailable(stage)) {
                 contact = past;
@@ -285,7 +290,12 @@ void Mind::advance(const Json &row, double now, int actor) {
     }
 }
 
-void Mind::remember(int seq, double now, Decision d) {
+int Mind::update_seq(const string &key) const {
+    auto it = updates.find(key);
+    return it == updates.end() ? 0 : it->second;
+}
+
+void Mind::remember(int seq, double now, const Decision &d, int evidence) {
 #ifdef HF_DEVELOPMENT
     gain = d.appraisal.gain();
     result = d.emotion.arousal;
@@ -293,18 +303,21 @@ void Mind::remember(int seq, double now, Decision d) {
 #endif
     previous = intent;
     intent = Intent{seq, now, d};
-    origin = 0;
+    origin = evidence;
 }
 
-string Mind::pause_key(const Json &row) {
-    auto &targets = field(tables()["targets"], text(row, "event"));
-    auto &hesitating = field(row, "hesitating");
-    return targets.is_array() && hesitating.is_boolean()
-               ? targets[hesitating == true ? 1 : 0].get<string>()
-               : "";
+static const string &pause_key(const Json &row, const string &name) {
+    static const string empty;
+    const auto &hesitating = field(row, "hesitating");
+    if (!hesitating.is_boolean())
+        return empty;
+    const auto &targets = field(tables()["targets"], name);
+    return targets.is_array() ? targets[hesitating == true ? 1 : 0].get_ref<const string &>()
+                              : empty;
 }
 
-void Mind::receive(const Json &row, double now, const string &source) {
+void Mind::receive(const Json &row, double now, const string &source, int episode,
+                   const string &pause) {
     const auto &cue = text(row, "expression");
     auto &pair = tables()["social"][cue];
     const auto &kind = pair[0].get_ref<const string &>();
@@ -323,32 +336,32 @@ void Mind::receive(const Json &row, double now, const string &source) {
 #ifdef HF_DEVELOPMENT
     double before = character.emotion_at(now).arousal;
 #endif
-    auto result = character.receive({now, source + "/" + std::to_string(episodes[source]), source,
-                                     character.id(), type, amount},
-                                    true, prior);
+    auto result = character.receive(
+        {now, source + "/" + std::to_string(episode), source, character.id(), type, amount}, true,
+        prior);
     if (!result)
         return;
 #ifdef HF_DEVELOPMENT
     recovered = before;
+    social_cue = cue;
 #endif
     double w = character.memory().back().weight;
     double sign = kind == "alarm" ? 1 : kind == "ambiguity" ? .5 : -1;
     social += w * (sign - social);
     strain = 0;
-    auto key = pause_key(row);
-    pause_prior = key.empty() ? 0 : character.expectation(key).influence();
+    pause_prior = pause.empty() ? 0 : character.expectation(pause).influence();
     social_prior = prior ? prior->influence() : 0;
     bias = prior ? 2 * prior->probability() - 1 : 0;
     if (sign < 0)
         pressure *= 1 - w;
     else
         pressure += (1 - pressure) * w * sign * .25;
-    remember(index(row, "seq"), now, *result);
-    origin = std::max({prior ? updates[target] : 0, updates[freeze], updates[key]});
+    int linked = std::max({prior ? update_seq(target) : 0, update_seq(freeze), update_seq(pause)});
+    remember(index(row, "seq"), now, *result, linked);
 }
 
-void Mind::respond(const Json &row, double now, const Json &effect) {
-    const auto &cue = text(row, "event");
+void Mind::respond(const Json &row, double now, const Json &effect, const string &cue,
+                   const string &pause) {
     const auto &label = effect[0].get_ref<const string &>();
     if (cue == "moraleHistory" && !history.insert(text(row, "reasonKey")).second)
         return;
@@ -389,33 +402,32 @@ void Mind::respond(const Json &row, double now, const Json &effect) {
         scale =
             std::min(remaining / intensity, scale * (1 + w * scene.uncertainty * (1 - resilience)));
     remaining = std::max(0., remaining - intensity * scale);
-    string target = text(tables()["stress"], cue);
-    if (cue == "visualContact" && field(row, "localPlayer") == true)
-        target = player;
+    const auto &stimulus = text(tables()["stress"], cue);
+    const auto &target =
+        cue == "visualContact" && field(row, "localPlayer") == true ? player : stimulus;
     std::optional<Expectation> prior;
     if (!target.empty())
         prior = character.expectation(target);
-    if ((tables()["stress"].contains(cue) || cue == "encounter") &&
-        (!prior || !prior->observations)) {
+    int source = update_seq(target);
+    if ((!stimulus.empty() || cue == "encounter") && (!prior || !prior->observations)) {
         auto trend = character.expectation(direction);
         if (trend.observations) {
-            target = direction;
+            source = update_seq(direction);
             prior = trend;
         }
     }
     stationary = character.expectation(freeze).influence();
     if (cue == "separation" || cue == "reunion")
         scale *= (.45 + character.traits().affiliation) * (1 - .25 * practice);
-    auto key = pause_key(row);
-    pause_prior = key.empty() ? 0 : character.expectation(key).influence();
+    pause_prior = pause.empty() ? 0 : character.expectation(pause).influence();
     strain = prior ? prior->influence() : 0;
     bias = prior ? 2 * prior->probability() - 1 : 0;
     social_prior = 0;
-    int linked = std::max({updates[freeze], updates[target], updates[key]});
+    int linked = std::max({update_seq(freeze), source, update_seq(pause)});
     if (cue != "moraleHistory" && !has(tables()["condition"], cue) && cue != "settled" &&
         cue != "resumed" && cue != "separation" && cue != "reunion") {
         auto forecast = character.expectation(response);
-        linked = std::max(linked, updates[response]);
+        linked = std::max(linked, update_seq(response));
         strain += .25 * (1 - std::abs(strain)) * forecast.influence();
         if (!prior || !prior->observations) {
             bias = 2 * forecast.probability() - 1;
@@ -424,7 +436,7 @@ void Mind::respond(const Json &row, double now, const Json &effect) {
                 double decay = fade(now - witnessed_at, 30);
                 bias = (other.probability() - .5) * decay;
                 social_prior = other.influence() * decay;
-                linked = std::max(linked, updates[last_witness]);
+                linked = std::max(linked, update_seq(last_witness));
             }
         }
     }
@@ -442,8 +454,7 @@ void Mind::respond(const Json &row, double now, const Json &effect) {
 #endif
     pressure +=
         (1 - pressure) * std::max({0., -e.valence, e.arousal}) * (1 - .5 * d.appraisal.familiarity);
-    remember(index(row, "seq"), now, d);
-    origin = linked;
+    remember(index(row, "seq"), now, d, linked);
 }
 
 void Mind::event(const Json &row, double now, int actor, const string &sender) {
@@ -459,50 +470,55 @@ void Mind::event(const Json &row, double now, int actor, const string &sender) {
             return;
         identify(row, now);
     }
-    bool encounter = t["encounters"].contains(name);
+    const auto &effect = field(t["encounters"], name);
+    const bool encounter = !effect.is_null();
     if ((stage == "inactive" || stage == "unknown") &&
         (name == "playerNoise" || name == "socialSignal" || name == "moraleHistory" ||
          name == "nativeResponse" || name == "earlyResponse" || name == "hesitationChoice" ||
          (encounter && name != "settled" && name != "resumed")))
         return;
+    int episode = 0;
     if (name == "socialSignal") {
-        auto cue = text(row, "expression");
-        int episode = index(row, "episode");
+        const auto &cue = text(row, "expression");
+        episode = index(row, "episode");
         if (field(row, "influenced") != false || sender.empty() || sender == character.id() ||
-            text(row, "sense") != "sight" || episode <= episodes[sender] ||
-            !t["social"].contains(cue))
+            text(row, "sense") != "sight" || !episode || !t["social"].contains(cue))
+            return;
+        auto &source = witnesses[sender];
+        if (episode <= source.episode)
             return;
         if (cue == "settledFace") {
-            if (!distress.contains(sender) || distress[sender] != index(row, "priorEpisode"))
+            if (!source.distress || source.distress != index(row, "priorEpisode"))
                 return;
-            distress.erase(sender);
+            source.distress = 0;
         } else if (cue == "afraidFace" || cue == "distressFace")
-            distress[sender] = episode;
-        episodes[sender] = episode;
+            source.distress = episode;
+        source.episode = episode;
     } else if (encounter) {
         auto [it, inserted] = cues.try_emplace(name, now);
         if (!inserted && it->second == now)
             return;
         it->second = now;
-    } else if (name == "encounter" && !t["onsets"].contains(text(row, "stage")))
-        return;
-    if (name == "nativeResponse" || name == "hesitationChoice") {
-        if (field(row, "eligible").is_boolean())
-            eligible = row["eligible"].get<bool>();
-    } else if (!has(t["attempts"], name) && name != "playerNoise" && name != "restoration" &&
-               name != "responseEnd" && name != "cleanBaseline")
-        advance(row, now, actor);
-    if (name == "socialSignal")
-        receive(row, now, sender);
-    else if (encounter)
-        respond(row, now, t["encounters"][name]);
-    else if (name == "encounter")
-        respond(row, now, t["onsets"][text(row, "stage")]);
-    else if (name == "moraleHistory" && text(row, "kind") == "damage") {
-        const auto &effect = field(t["effects"], text(row, "reasonKey"));
-        if (!effect.is_null())
-            respond(row, now, effect);
     }
-    evidence(row, now);
+    const Json *stimulus = &effect;
+    if (name == "encounter") {
+        stimulus = &field(t["onsets"], text(row, "stage"));
+        if (stimulus->is_null())
+            return;
+    } else if (name == "moraleHistory" && text(row, "kind") == "damage")
+        stimulus = &field(t["effects"], text(row, "reasonKey"));
+    const bool attempt = name != "shadowTick" && has(t["attempts"], name);
+    if (name == "nativeResponse" || name == "hesitationChoice") {
+        if (auto &active = field(row, "eligible"); active.is_boolean())
+            eligible = active.get<bool>();
+    } else if (!attempt && name != "playerNoise" && name != "restoration" &&
+               name != "responseEnd" && name != "cleanBaseline")
+        advance(row, name, now, actor);
+    const auto &pause = pause_key(row, name);
+    if (name == "socialSignal")
+        receive(row, now, sender, episode, pause);
+    else if (!stimulus->is_null())
+        respond(row, now, *stimulus, name, pause);
+    evidence(row, name, now, attempt, pause);
 }
 } // namespace hf

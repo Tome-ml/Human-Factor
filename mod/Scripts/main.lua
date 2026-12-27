@@ -1,4 +1,3 @@
--- UE4SS resolves slash-separated module names from Scripts
 local modules = {
     "core/session",
     "npc/tuning",
@@ -28,12 +27,14 @@ local modules = {
     "core/lifecycle",
     "swat/commands",
     "core/bridge",
+    "ui/cinematic",
+    "ui/technical",
     "ui/inspector",
     "ui/controls",
     "core/polling",
 }
 
--- UE4SS keeps cached modules when the mod reloads
+-- UE4SS caches modules across reloads
 if package and package.loaded then
     for _, name in ipairs(modules) do
         package.loaded[name] = nil

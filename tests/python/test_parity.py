@@ -1,20 +1,28 @@
-"""Run matched mission streams through the installed Python reference and the native runtime."""
+"""Compare native mission replay with the installed Python reference"""
 
 import argparse
 import json
 import math
 import subprocess
 from contextlib import redirect_stdout
+from copy import deepcopy
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest import TestCase
 
 from human_factor.data.missions import SCENARIOS
 from semblance import PreferenceLearner
 
 from human_factor.reference import bridge, learning, observations
 from human_factor.reference.behavior import task_performance
-from human_factor.reference.preferences import STYLES, recommendations, score_priority, score_stack
+from human_factor.reference.preferences import (
+    PRIORITIES,
+    STYLES,
+    recommendations,
+    score_priority,
+    score_stack,
+)
 from human_factor.reference.session import Session
 
 
@@ -108,6 +116,24 @@ def fixtures(*, malformed=True):
                 stage="combat",
                 eligible=True,
             )
+        if malformed and number == 0:
+            emit("character", 1, eligible=True, stage="alert", stress=1)
+            for before, stage in ((True, "alert"), (1, [])):
+                emit("shadowTick", stages={"1": "alert"}, eligibleIds=[1])
+                emit(
+                    "change",
+                    1,
+                    previousStress=before,
+                    stress=2,
+                    stressSource="native",
+                    stage=stage,
+                    eligible=True,
+                )
+                emit("change", 1, stress=1, stage="alert", eligible=True)
+            emit("character", 1, stage="calm", controllerChanged=True)
+            signal = dict(sender=2, influenced=False, sense="sight")
+            emit("socialSignal", 1, episode=3, expression="afraidFace", **signal)
+            emit("socialSignal", 1, episode=4, expression="settledFace", priorEpisode=3, **signal)
         cone = emit(
             "responseProposal",
             2,
@@ -134,42 +160,26 @@ def fixtures(*, malformed=True):
         emit("change", 2, eligible=True, stage="calm")
         emit("shadowTick", stages={"1": "calm", "2": "calm"}, eligibleIds=[1, 2])
         emit("settled", 1)
+
+        def report(order, target, *, duplicate=False, wrong_type=False):
+            fields = dict(
+                kind="report", orderSeq=order, officer=3, selectedTeam=True, observedOwner=3
+            )
+            emit("adminDispatched", targetId=target, **fields)
+            if duplicate:
+                emit("adminDispatched", targetId=target, **fields)
+            emit("adminOwner", targetId=float(target) if wrong_type else target, **fields)
+            emit("adminVerified", targetId=target, **fields)
+
         order = emit("adminOrder", kind="report", targetId=18, doneBefore=False)
         second = emit("adminOrder", kind="collect", targetId=19, doneBefore=False)
         emit("adminDispatched", kind="collect", orderSeq=second, targetId=19)
-        for event in ("adminDispatched", "adminOwner", "adminVerified"):
-            emit(
-                event,
-                kind="report",
-                orderSeq=order,
-                targetId=18,
-                officer=3,
-                selectedTeam=True,
-                observedOwner=3,
-            )
+        report(order, 18)
         emit("adminUnverified", orderSeq=second, targetId=19)
         order = emit("adminOrder", kind="report", targetId=1, doneBefore=False)
-        for event in ("adminDispatched", "adminOwner", "adminVerified"):
-            emit(
-                event,
-                kind="report",
-                orderSeq=order,
-                targetId=1.0 if malformed and event == "adminOwner" else 1,
-                officer=3,
-                selectedTeam=True,
-                observedOwner=3,
-            )
+        report(order, 1, wrong_type=malformed)
         order = emit("adminOrder", kind="report", targetId=2, doneBefore=False)
-        for event in ("adminDispatched", "adminDispatched", "adminOwner", "adminVerified"):
-            emit(
-                event,
-                kind="report",
-                orderSeq=order,
-                targetId=2,
-                officer=3,
-                selectedTeam=True,
-                observedOwner=3,
-            )
+        report(order, 2, duplicate=True)
         emit("reactionAttempt", 1, action="face", proposalSeq=11)
         emit("expressionEnd", 1, proposalSeq=11, censored=False, endReason="neutral after request")
         emit("lost", 1)
@@ -197,47 +207,97 @@ def fixtures(*, malformed=True):
 
 
 def timeline(recording):
-    # The DLL needs game seconds even for UTC-only recordings
+    # The DLL requires game time even for UTC recordings
     session = Session(tuple(observations.PROFILES))
     with recording.open(encoding="utf-8") as stream:
         for line in stream:
             row = json.loads(line)
             if session.accept(row):
-                yield row | {"gameSeconds": session.clock.now}
+                row["gameSeconds"] = session.clock.now
+                yield row
 
 
 def compare(executable, recording):
-    rows = list(timeline(recording)) if recording else fixtures()
-    result = subprocess.run(
-        [executable],
-        input="".join(json.dumps(r) + "\n" for r in rows),
-        stdout=subprocess.PIPE,
-        text=True,
-        check=True,
-    )
+    rows = timeline(recording) if recording else fixtures()
+    with subprocess.Popen(
+        [executable], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1
+    ) as runtime:
+        count, checks, body = compare_rows(runtime, rows)
+        runtime.stdin.close()
+        if runtime.stdout.readline():
+            raise AssertionError("Extra native response")
+    if runtime.returncode:
+        raise subprocess.CalledProcessError(runtime.returncode, runtime.args)
+    if not recording:
+        assert f"P red left {len(SCENARIOS)} " in body
+        assert f"L blue people {len(SCENARIOS)} " in body
+    print(f"{count} matched rows, {checks} character frames")
+
+
+def check_frame(sample, prefix, frames):
+    actual = sample["frame"]
+    complete = "".join(frames.values())
+    if len(prefix) + len(complete) <= 65400:
+        assert actual == prefix + complete, (actual, prefix + complete)
+        return
+
+    # Compare every actor even when the bridge rotates a subset through the frame
+    assert sample["complete"] == complete
+    sent = [line.partition(" ")[0] for line in actual.splitlines()[1:] if line[:1].isdigit()]
+    omitted = frames.keys() - set(sent)
+    assert sent and omitted and len(sent) + len(omitted) == len(frames)
+    payload = prefix + "".join(frames[actor] for actor in sent)
+    assert actual == payload + f"C {len(sent)} {len(frames)}\n"
+    assert len(actual) <= 65400
+    assert len(payload) + min(len(frames[k]) for k in omitted) + len("C 512 512\n\0") > 65400
+
+
+class PackedFrame(TestCase):
+    def test_rotation_preserves_complete_actor_records(self):
+        prefix = "1-1-1 8\n"
+        frames = {str(i): f"{i} alert\nH {i} 7".ljust(127) + "\n" for i in range(1, 513)}
+        complete = "".join(frames.values())
+        frame = prefix + complete[256:] + "C 510 512\n"
+        check_frame(dict(frame=frame, complete=complete), prefix, frames)
+        for broken in (frame.replace("H 3 ", "H 2 "), frame.replace("C 510", "C 509")):
+            with self.assertRaises(AssertionError):
+                check_frame(dict(frame=broken, complete=complete), prefix, frames)
+        with self.assertRaises(AssertionError):
+            check_frame(dict(frame=frame, complete=complete[128:]), prefix, frames)
+
+
+def compare_rows(runtime, rows):
     state = Session(tuple(observations.PROFILES))
     preferences = PreferenceLearner(STYLES, retention=1.0)
-    assistance = PreferenceLearner(("people", "evidence"), retention=learning.RETENTION)
+    assistance = PreferenceLearner(PRIORITIES, retention=learning.RETENTION)
     recent = {}
-    checks = 0
-    for row, output in zip(rows, result.stdout.splitlines(), strict=True):
+    count = checks = 0
+    body = ""
+    for count, row in enumerate(rows, 1):
+        runtime.stdin.write(json.dumps(row) + "\n")
+        output = runtime.stdout.readline()
+        if not output:
+            raise AssertionError(f"Missing native response at row {count}")
         sample = json.loads(output)
         assert state.accept(row)
+        if row["event"] == "shadowTick":
+            row = observations.index_tick(row)
         if row["event"] == "commandChoice":
             score_stack(row, preferences, recent)
         elif row["event"] == "adminChoice":
             score_priority(row, assistance)
         else:
-            event = learning.work_outcome(state, row, StringIO())
+            event = learning.work_outcome(state, row)
             if event:
                 targets, sender = state.targets(event)
                 for actor in targets:
-                    state.actors[actor].process(event, state.clock.now, actor, sender)
-        frames = []
+                    mind = state.actors[actor]
+                    mind.process(event, state.clock.now, actor, sender, details=False)
+        frames = {}
         assert set(sample.get("actors", {})) == set(map(str, state.actors))
         for actor, mind in sorted(state.actors.items()):
             checks += 1
-            frames.append(bridge.frame(mind, actor, state.clock.now))
+            frames[str(actor)] = bridge.frame(mind, actor, state.clock.now) + "\n"
             details = sample["actors"][str(actor)]
             task = task_performance(
                 mind, state.clock.now, mind.character.emotion_at(state.clock.now)
@@ -260,17 +320,11 @@ def compare(executable, recording):
                 math.isclose(x, y, abs_tol=2e-12, rel_tol=0)
                 for x, y in zip(details[5:], expected[5:], strict=True)
             ), (checks, actor, details, expected)
-        header, body = sample["frame"].split("\n", 1)
-        assert header == f"{state.name} {state.seq}"
-        team_rows = [line for line in body.splitlines() if line.startswith(("P ", "L "))]
-        assert team_rows == list(recommendations(preferences, assistance))
-        actual = [line for line in body.splitlines() if not line.startswith(("P ", "L "))]
-        expected = "\n".join(frames).splitlines()
-        assert actual == expected, (checks, actual, expected)
-    if not recording:
-        assert f"P red left {len(SCENARIOS)} " in body
-        assert f"L blue people {len(SCENARIOS)} " in body
-    print(f"{len(rows)} matched rows, {checks} character frames")
+        team_rows = recommendations(preferences, assistance)
+        prefix = f"{state.name} {state.seq}\n" + "".join(line + "\n" for line in team_rows)
+        check_frame(sample, prefix, frames)
+        body = sample["frame"].partition("\n")[2]
+    return count, checks, body
 
 
 def diagnostics(executable):
@@ -292,18 +346,14 @@ def diagnostics(executable):
         assert initial["first"] <= initial["last"] and recovered["recovered"]
         assert not health["morale"] and recovered["end"]["reason"] == "map travel"
         rows = fixtures(malformed=False)
-        data = "".join(
-            json.dumps(dict(r, mode="adaptive")) + "\n"
-            for r in rows
-            if r["session"] == rows[0]["session"]
-        )
+        mission = [dict(r, mode="adaptive") for r in rows if r["session"] == rows[0]["session"]]
+        data = "".join(json.dumps(r) + "\n" for r in mission)
         recording = subprocess.check_output([executable, "--record"], input=data, text=True)
-        missing = "".join(
-            json.dumps(dict(json.loads(line), morale=None)) + "\n" for line in data.splitlines()
-        )
+        missing = "".join(json.dumps(dict(r, morale=None)) + "\n" for r in mission)
         replay = subprocess.check_output([executable, "--record"], input=missing, text=True)
-        for original, absent in zip(recording.splitlines(), replay.splitlines(), strict=True):
-            assert dict(json.loads(original), morale=None) == json.loads(absent)
+        captured = [json.loads(line) for line in replay.splitlines()]
+        for original, absent in zip(recording.splitlines(), captured, strict=True):
+            assert dict(json.loads(original), morale=None) == absent
         with TemporaryDirectory() as capture:
             target = Path(capture)
             (target / "human-factor.jsonl").write_text(replay, encoding="utf-8")
@@ -335,7 +385,7 @@ def diagnostics(executable):
                 "integrity",
                 "sufficientEvidence",
             ):
-                altered = [json.loads(line) for line in replay.splitlines()]
+                altered = deepcopy(captured) if failure == "replayAgreement" else captured.copy()
                 if failure == "runtime":
                     last = altered[-1]
                     altered.append(
@@ -347,14 +397,17 @@ def diagnostics(executable):
                         )
                     )
                 elif failure == "continuity":
-                    for row in altered[10:]:
-                        row["gameSeconds"] += 120
+                    for i in range(10, len(altered)):
+                        row = altered[i]
+                        altered[i] = dict(row, gameSeconds=row["gameSeconds"] + 120)
                 elif failure in ("integrity", "sufficientEvidence"):
-                    tick = next(row for row in altered if row.get("diagnostic"))
+                    index = next(i for i, row in enumerate(captured) if row.get("diagnostic"))
                     if failure == "integrity":
-                        tick["diagnostic"] = ["corrupt"]
+                        altered[index] = dict(captured[index], diagnostic=["corrupt"])
                     else:
-                        tick["diagnostic"].popitem()
+                        diagnostic = captured[index]["diagnostic"].copy()
+                        diagnostic.popitem()
+                        altered[index] = dict(captured[index], diagnostic=diagnostic)
                 else:
                     for row in altered:
                         for sample in [row.get("model"), *(row.get("diagnostic") or {}).values()]:

@@ -2,6 +2,7 @@ import json
 import re
 import shutil
 import subprocess
+from io import TextIOWrapper
 from pathlib import Path
 
 from .serialization import (
@@ -147,7 +148,7 @@ def hierarchy(doc, export, schema, objects, parent_package):
                 raise ValueError(f"USMAP/JMAP property count differs for {path}")
             path = entry["super_struct"]
         parent = None
-    if path or not chain or list(chain.values())[-1] != "/Script/CoreUObject.Object":
+    if path or not chain or next(reversed(chain.values())) != "/Script/CoreUObject.Object":
         raise ValueError("Incomplete inherited schema")
     return chain
 
@@ -248,7 +249,7 @@ def default_object(objects, path, entry):
 
 
 def inherited(doc, export, name, kind, chain, objects, parent_package):
-    # Defaults follow TemplateIndex because SuperIndex only tracks class inheritance
+    # SuperIndex tracks classes while TemplateIndex supplies defaults
     trace = []
     while index := package_index(export["TemplateIndex"]):
         path = object_path(doc, index)
@@ -307,37 +308,40 @@ def probe_values(log, identity):
     started = False
     readings = {}
     begin = "[HF-vanilla] " + identity
-    raw = log.read_bytes()
-    encoding = "utf-16" if raw.startswith((b"\xff\xfe", b"\xfe\xff")) else "utf-8-sig"
-    for line in raw.decode(encoding, errors="replace").splitlines():
-        if begin not in line:
-            continue
-        text = line.partition(begin)[2].strip()
-        if text == "begin":
-            started = True
-            readings.clear()
-            continue
-        if not started or not text.startswith("default\t"):
-            continue
-        _, target, owner, field, sample, value = text.split("\t")
-        key = (target, owner, field)
-        samples = readings.setdefault(key, {})
-        number = json.loads(value)
-        if (
-            not sample.isdecimal()
-            or not 1 <= int(sample) <= 60
-            or sample in samples
-            or type(number) not in (int, float, bool)
-        ):
-            raise ValueError(f"Invalid probe sample {field}")
-        samples[sample] = number
+    utf16 = (b"\xff\xfe", b"\xfe\xff")
+    with (
+        log.open("rb") as raw,
+        TextIOWrapper(
+            raw,
+            encoding="utf-16" if raw.peek(2).startswith(utf16) else "utf-8-sig",
+            errors="replace",
+        ) as stream,
+    ):
+        for line in stream:
+            _, marker, text = line.partition(begin)
+            if not marker:
+                continue
+            text = text.strip()
+            if text == "begin":
+                started = True
+                readings.clear()
+                continue
+            if not started or not text.startswith("default\t"):
+                continue
+            _, target, owner, field, sample, value = text.split("\t")
+            samples = readings.setdefault((target, owner, field), {})
+            tick = int(sample) if sample.isdecimal() else 0
+            number = json.loads(value)
+            if not 1 <= tick <= 60 or tick in samples or type(number) not in (int, float, bool):
+                raise ValueError(f"Invalid probe sample {field}")
+            samples[tick] = number
     if not started or not readings:
         raise ValueError("Expected vanilla default samples for the same archive and mapping inputs")
     result = {}
     for key, samples in readings.items():
-        values = list(samples.values())
-        if any(type(v) is not type(values[0]) or v != values[0] for v in values):
+        first = next(iter(samples.values()))
+        if any(type(v) is not type(first) or v != first for v in samples.values()):
             raise ValueError(f"Unstable vanilla default {key}")
         if len(samples) >= 2:
-            result[key] = values[0]
+            result[key] = first
     return result

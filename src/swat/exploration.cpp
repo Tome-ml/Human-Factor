@@ -23,26 +23,25 @@ int Exploration::locate(double x, double y, double z, double radius) {
                 break;
         }
     }
-    // Repeated recentering can push a site through a wall
+    // Recentering can push sites through walls
     if (nearest >= 0)
         return nearest;
     if (sites.size() >= 16384) {
+#ifdef HF_DEVELOPMENT
         if (!capacity)
-            changed = true;
+            invalidate_regions();
         capacity = true;
+#endif
         return blocked;
     }
-    sites.push_back(Site{x, y, z});
-    changed = true;
+    sites.emplace_back(x, y, z);
+    invalidate_regions();
     return static_cast<int>(sites.size()) - 1;
 }
 
 #ifdef HF_DEVELOPMENT
 void Exploration::regions() {
-    if (!changed)
-        return;
-    changed = false;
-    areas.assign(sites.size(), {});
+    areas.resize(sites.size());
     for (auto &s : sites) {
         s.region = -1;
         bool up = false, down = false;
@@ -122,7 +121,7 @@ void Exploration::regions() {
             std::swap(i, j);
         if (!areas[i].indoor())
             continue;
-        // Merging across shared courtyards would combine separate buildings
+        // A shared courtyard does not join buildings
         if (areas[j].indoor()) {
             auto a = root(i), b = root(j);
             areas[std::max(a, b)].building = std::min(a, b);
@@ -145,7 +144,8 @@ void Exploration::regions() {
 }
 
 std::string Exploration::coverage(double now, const Navigation &routes) {
-    regions();
+    if (areas.empty())
+        regions();
     int conflicts = 0, ready = 0, connectors = 0, exterior = 0, uncertain = 0, slopes = 0,
         transitions = 0;
     int total = 0, full = 0, gaps = 0, outside = 0, links = 0, visited = 0, closed = 0, pending = 0,
@@ -188,13 +188,13 @@ std::string Exploration::coverage(double now, const Navigation &routes) {
         << ' ' << buildings << ' ' << surveyed << ' ' << conflicts << ' ' << disagreements << ' '
         << reconciled << ' ' << reopened << ' ' << ready << ' ' << capacity << ' '
         << (buildings && buildings == surveyed);
-    return out.str();
+    return std::move(out).str();
 }
 #endif
 
 bool Exploration::due(const Edge &e, double now, const Navigation &routes) {
     return (e.to == blocked || e.conflict) &&
-           (e.retry <= now || routes.moved(e.obstruction, e.observed));
+           (e.retry <= now || (e.obstruction && routes.moved(e.obstruction, e.observed)));
 }
 
 std::string Exploration::survey(const std::string &op, double now, std::istream &in,
@@ -210,7 +210,7 @@ std::string Exploration::survey(const std::string &op, double now, std::istream 
     };
     double x, y, z, r;
     if (op == "door") {
-        // Opening a door doesn't prove the passage is clear
+        // An open door still needs a clearance check
         if (!point(in, x, y, z, r))
             return {};
         for (auto &s : sites) {
@@ -220,7 +220,7 @@ std::string Exploration::survey(const std::string &op, double now, std::istream 
                 if (e.to == blocked || e.door || e.jamb || (e.threshold && !e.slope) ||
                     e.conflict) {
                     e.defer(e.to >= 0 ? e.to : e.sample, now + 4);
-                    changed = true;
+                    invalidate_regions();
                 }
             }
         }
@@ -239,9 +239,10 @@ std::string Exploration::survey(const std::string &op, double now, std::istream 
             auto &e = sites[i].edges[d];
             if (e.to >= 0 && !e.conflict && sites[e.to].officer == officer) {
                 e.failures = 0;
-                if (!sites[e.to].arrived)
-                    changed = true;
-                sites[e.to].arrived = true;
+                if (!sites[e.to].arrived) {
+                    sites[e.to].arrived = true;
+                    invalidate_regions();
+                }
             }
         }
         for (auto &s : sites)
@@ -291,13 +292,12 @@ std::string Exploration::survey(const std::string &op, double now, std::istream 
                     edge.to = blocked;
                 if (edge.to >= 0)
                     edge.failures = old.failures;
-                // Small elevation changes can add up to a ramp
                 const double rise = edge.to >= 0 ? std::abs(sites[i].z - sites[edge.to].z) : 0;
                 edge.slope = rise > r / 2;
                 edge.door = old.door || result == "passage";
                 edge.threshold = edge.door || result == "threshold" || rise > r;
             } else if (result == "wall" || result == "jamb") {
-                // An offset probe can hit walls beside a clear route
+                // Offset probes can hit walls beside clear paths
                 if (!old.offset())
                     edge.to = wall;
                 edge.door = old.door;
@@ -309,9 +309,10 @@ std::string Exploration::survey(const std::string &op, double now, std::istream 
                 edge.inaccessible = true;
             else if (result != "blocked" && result != "door")
                 return {};
-            if (sites[i].roof != roof)
-                changed = true;
-            sites[i].roof = roof;
+            if (sites[i].roof != roof) {
+                sites[i].roof = roof;
+                invalidate_regions();
+            }
             sites[i].overhead = now + 20;
         }
         if (edge.to >= 0 && old.offset()) {
@@ -342,7 +343,7 @@ std::string Exploration::survey(const std::string &op, double now, std::istream 
             for (auto &back : target.edges)
                 if (back.to == i) {
                     back.defer(i, now + 20);
-                    changed = true;
+                    invalidate_regions();
                 }
         }
         if (edge.to >= 0) {
@@ -353,7 +354,7 @@ std::string Exploration::survey(const std::string &op, double now, std::istream 
                 if (target.approach < 0 || steps < target.approach)
                     target.approach = steps;
             }
-            // Several return paths can share the same bearing
+            // A bearing alone cannot identify the return path
             constexpr int reverse[] = {2, 3, 0, 1, 6, 7, 4, 5};
             auto backToSource = std::find_if(target.edges.begin(), target.edges.end(),
                                              [i](auto &e) { return e.to == i || e.sample == i; });
@@ -369,7 +370,7 @@ std::string Exploration::survey(const std::string &op, double now, std::istream 
             if (backToSource->to == wall) {
                 backToSource->to = blocked;
                 backToSource->retry = now + 4;
-                changed = true;
+                invalidate_regions();
             }
             for (auto &back : target.edges) {
                 if (back.to != i)
@@ -379,7 +380,6 @@ std::string Exploration::survey(const std::string &op, double now, std::istream 
                     back.door = edge.door = back.threshold = edge.threshold = true;
                 }
                 if (edge.threshold != back.threshold) {
-                    // Conflicting surveys don't rule out a crossing
                     edge.conflict = back.conflict = true;
                     edge.failures = std::min(5, (old.conflict ? old.failures : 0) + 1);
                     edge.retry = now + (4 << edge.failures);
@@ -393,8 +393,8 @@ std::string Exploration::survey(const std::string &op, double now, std::istream 
                     back.conflict = false;
                     back.retry = 0;
                     back.failures = 0;
-                    changed = true;
 #ifdef HF_DEVELOPMENT
+                    invalidate_regions();
                     ++reconciled;
 #endif
                 }
@@ -407,11 +407,12 @@ std::string Exploration::survey(const std::string &op, double now, std::istream 
 #ifdef HF_DEVELOPMENT
         if (old.to == blocked && edge.to >= 0)
             ++reopened;
+        if (old.to != edge.to || old.jamb != edge.jamb || old.slope != edge.slope ||
+            old.threshold != edge.threshold || old.conflict != edge.conflict ||
+            old.door != edge.door)
+            invalidate_regions();
 #endif
         sites[i].edges[d] = edge;
-        if (old.to != edge.to || old.jamb != edge.jamb || old.slope != edge.slope ||
-            old.threshold != edge.threshold || old.conflict != edge.conflict)
-            changed = true;
         if (old.door && old.to == blocked && edge.to >= 0)
             return "passable";
         return edge.to != blocked && (old.to == unknown || old.to == blocked) ? "measured" : "ok";
@@ -428,7 +429,7 @@ std::string Exploration::survey(const std::string &op, double now, std::istream 
         return {};
     if (volume && volume != sites[start].volume) {
         sites[start].volume = volume;
-        changed = true;
+        invalidate_regions();
     }
     return plan(start, officer, now, r, heading < 8 ? heading : -1, routes);
 }
@@ -440,14 +441,15 @@ std::string Exploration::plan(int start, int officer, double now, double r, int 
     };
     auto reserve = [&](Site &s) {
         s.officer = officer;
-        s.until = now + 16; // Outlast the 15-second approach timeout
+        s.until = now + 16; // The approach timeout is 15 seconds
     };
     auto &here = sites[start];
     if (occupied(here))
         return {};
-    if (!here.visited)
-        changed = true;
-    here.visited = true;
+    if (!here.visited) {
+        here.visited = true;
+        invalidate_regions();
+    }
     reserve(here);
     auto request = [&](int d, bool probe, int check = -1) {
         constexpr int dx[] = {1, 0, -1, 0, 1, -1, -1, 1}, dy[] = {0, 1, 0, -1, 1, 1, -1, -1};
@@ -462,7 +464,7 @@ std::string Exploration::plan(int start, int officer, double now, double r, int 
                 const auto &other = sites[edge.conflict ? edge.to : edge.sample];
                 out << other.x << ' ' << other.y << ' ' << other.z;
             } else {
-                // Sideways probes can see around corners and onto landings
+                // Side probes can reveal landings around corners
                 int shift = edge.offset();
                 out << origin.x + (4 * dx[d] - shift * dy[d]) * r << ' '
                     << origin.y + (4 * dy[d] + shift * dx[d]) * r << ' ' << origin.z;
@@ -477,7 +479,7 @@ std::string Exploration::plan(int start, int officer, double now, double r, int 
             if (edge.shift)
                 out << ' ' << edge.shift;
         }
-        return out.str();
+        return std::move(out).str();
     };
     for (int d = 0; d < static_cast<int>(here.edges.size()); ++d)
         if (due(here.edges[d], now, routes))
@@ -514,13 +516,15 @@ std::string Exploration::plan(int start, int officer, double now, double r, int 
     for (size_t i = 0; i < queue.size(); ++i) {
         auto [at, first] = queue[i];
         auto &s = sites[at];
-        // Starting in an alcove leaves no record of entry
+        // Starting in an alcove leaves no entry record
         if (first >= 0 && returnLeg < 0 && !s.arrived && !s.volume && s.roof == 1 &&
             std::count_if(
                 s.edges.begin(), s.edges.end(), [](const Edge &e) { return e.to == wall; }) == 7) {
-            for (auto &e : s.edges)
-                if (e.to >= 0 && e.threshold && !e.slope && !e.conflict)
+            for (const auto &e : s.edges)
+                if (e.to >= 0 && e.threshold && !e.slope && !e.conflict) {
                     returnLeg = first;
+                    break;
+                }
         }
         const bool outside = s.roof != 1 && !s.volume;
         if (s.roof == 2 && s.overhead <= now && (retry < 0 || s.overhead < oldest)) {
@@ -536,7 +540,7 @@ std::string Exploration::plan(int start, int officer, double now, double r, int 
         for (int pass = 0; pass < (outside ? 3 : 2); ++pass) {
             for (int d = 0; d < static_cast<int>(s.edges.size()); ++d) {
                 auto &e = s.edges[d];
-                if (e.to == unknown)
+                if (!pass && e.to == unknown)
                     return route(first);
                 if (!pass && due(e, now, routes) && (retry < 0 || e.retry < oldest)) {
                     retry = first;
@@ -557,6 +561,8 @@ std::string Exploration::plan(int start, int officer, double now, double r, int 
                 if (!to.visited) {
                     if (outside && s.approach >= (rank == 2 ? 1 : 16))
                         continue;
+                    if (at == start)
+                        return request(d, false);
                     reserve(to);
                     return route(leg);
                 }

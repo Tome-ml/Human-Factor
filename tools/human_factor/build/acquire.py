@@ -63,17 +63,26 @@ class Source:
 
 def inspect_semblance(root):
     root = root.resolve(strict=True)
-    metadata = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    manifest = (root / "pyproject.toml").read_text(encoding="utf-8")
+    metadata = tomllib.loads(manifest)["project"]
     version = pin()["version"]
     cmake = (root / "CMakeLists.txt").read_text(encoding="utf-8")
+    sdk = re.search(r"(?m)^\s*project\(\s*Semblance\s+VERSION\s+([^\s)]+)", cmake)
+    sdk_version = sdk[1] if sdk else None
+    # The SDK reads the version line as plain text
+    if (
+        sdk_version == "${CMAKE_MATCH_1}"
+        and 'file(STRINGS pyproject.toml package_version REGEX "^version = ")' in cmake
+        and 'if(NOT package_version MATCHES "' in cmake
+        and re.findall(r"(?m)^version = .*$", manifest) == [f'version = "{version}"']
+    ):
+        sdk_version = metadata["version"]
     if (
         metadata["name"] != "tome-ml-semblance"
         or metadata["version"] != version
         or metadata["license"] != "Apache-2.0"
         or metadata.get("license-files") != ["LICENSE"]
-        or not re.search(
-            r"project\(\s*Semblance\s+VERSION\s+" + re.escape(version) + r"[\s)]", cmake
-        )
+        or sdk_version != version
         or not all(
             (root / name).is_file()
             for name in (
@@ -81,16 +90,18 @@ def inspect_semblance(root):
                 "README.md",
                 "src/semblance/__init__.py",
                 "src/semblance/learning/__init__.py",
+                "src/semblance/learning/outcomes.py",
                 "native/include/semblance/semblance.hpp",
                 "native/src/semblance.cpp",
                 "native/src/random.cpp",
                 "native/src/state.cpp",
+                "native/src/outcomes.cpp",
             )
         )
     ):
         raise ValueError(f"Expected Semblance {version} Python sources and native SDK at {root}")
 
-    # These files can change wheels without changing the source digest
+    # The source digest omits these wheel inputs
     for name in ("setup.py", "setup.cfg", "MANIFEST.in"):
         path = root / name
         if path.exists() or path.is_symlink() or path.is_junction():
@@ -325,13 +336,20 @@ def asset_tools(cache, roots, repak, editor):
 
 
 def write_changed(target, data):
-    # MSVC rebuilds the runtime when header timestamps change
+    # Header timestamp changes trigger MSVC rebuilds
     if isinstance(data, str):
         data = data.replace("\n", os.linesep).encode()
-    if target.is_file() and target.read_bytes() == data:
-        return
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_bytes(data)
+    if target.is_file():
+        if target.stat().st_size == len(data) and target.read_bytes() == data:
+            return
+        with tempfile.TemporaryDirectory(dir=target.parent) as folder:
+            replacement = Path(folder) / "replacement"
+            replacement.write_bytes(data)
+            replacement.replace(target)
+    else:
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("xb") as output:
+            output.write(data)
 
 
 def extract_inputs(path, root):
@@ -342,10 +360,11 @@ def extract_inputs(path, root):
             target = root / item
             short = item.partition("/")[2]
             if path.name == "sdk.zip":
-                if not short.startswith(("UE4SS/include/", "deps/first/", "cmake/modules/")):
-                    continue
-                if not short.endswith(
-                    (".h", ".hpp", ".c", ".cmake", "CMakeLists.txt", "Cargo.lock")
+                if not (
+                    short == "cmake/modules/IDEVisibility.cmake"
+                    or short == "deps/first/LuaRaw/CMakeLists.txt"
+                    or short.startswith(("UE4SS/include/", "deps/first/"))
+                    and short.endswith((".h", ".hpp", ".c"))
                 ):
                     continue
                 target = root / "sdk" / short
@@ -357,7 +376,6 @@ def extract_inputs(path, root):
                 "ue4ss/UE4SS.dll",
                 "ue4ss/LICENSE",
                 "ue4ss/Mods/shared/UEHelpers/UEHelpers.lua",
-                "ue4ss/UE4SS-settings.ini",
             }:
                 continue
             if not target.resolve().is_relative_to(root):
@@ -389,7 +407,7 @@ def acquire(cache, root):
         if "CppUserModBase@RC" in name or "@Lua@LuaMadeSimple@RC" in name
     )
     write_changed(root / "ue4ss.def", "LIBRARY UE4SS.dll\nEXPORTS\n" + "\n".join(symbols) + "\n")
-    # GUI.hpp depends on private Unreal headers
+    # The GUI header requires private Unreal headers
     tab = (root / "sdk/UE4SS/include/GUI/GUITab.hpp").read_text(encoding="utf-8")
     write_changed(root / "GUI/GUITab.hpp", tab.replace("#include <GUI/GUI.hpp>", ""))
 

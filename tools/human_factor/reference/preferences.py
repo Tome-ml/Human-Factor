@@ -12,6 +12,10 @@ PRIORITIES = ("people", "evidence")
 
 
 def load_preferences(path, retention):
+    return open_preferences(path, retention)[1]
+
+
+def open_preferences(path, retention):
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         if (
@@ -39,12 +43,13 @@ def load_preferences(path, retention):
             raise ValueError("invalid assistance teams")
         for team, entry in priorities.items():
             assistance.restore(team, "priority", entry)
-        return preferences, recent, assistance
+        return path, (preferences, recent, assistance)
     except FileNotFoundError:
         pass
     except (OSError, ValueError, RecursionError) as error:
-        print(f"Semblance | ignoring {path.name}: {error}", flush=True)
-    return (
+        print(f"Semblance | preferences in memory only: {error}", flush=True)
+        path = None
+    return path, (
         PreferenceLearner(STYLES, retention=1.0 if retention is None else retention),
         {},
         PreferenceLearner(PRIORITIES, retention=RETENTION),
@@ -75,7 +80,7 @@ def save_preferences(path, token, preferences, recent, assistance):
 
 
 def predicted_style(prediction):
-    # STYLES breaks ties, so initial predictions favor split
+    # Initial ties favor split
     return max(STYLES, key=prediction.probabilities.get)
 
 

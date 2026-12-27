@@ -24,6 +24,29 @@ local function perceived(entry, address)
     return entry
 end
 
+local perceptionFields = { "AIPerceptionComponent", "PerceptionComponent", "getter", "component" }
+
+local function ownedPerception(controller, field)
+    local component
+    if field == "getter" then
+        component = controller:GetAIPerceptionComponent()
+    elseif field == "component" then
+        local class = StaticFindObject("/Script/AIModule.AIPerceptionComponent")
+        if class and class:IsValid() then component = controller:GetComponentByClass(class) end
+    else
+        component = controller[field]
+    end
+    if
+        component
+        and component:IsValid()
+        and not component:HasAnyFlags(helpers.templates)
+        and component:IsA("/Script/AIModule.AIPerceptionComponent")
+        and helpers.same(component:GetOwner(), controller)
+    then
+        return component
+    end
+end
+
 local function query(controller, pawn, result)
     local key, address = helpers.worldKey(controller:GetWorld())
     if
@@ -39,60 +62,39 @@ local function query(controller, pawn, result)
     if not controller:IsA("/Script/ReadyOrNot.CyberneticController") then
         return "unsupported controller"
     end
-    result.operation = "bDisableSensePerception"
+    result.operation = "bDisableSensePerception" --@debug
     local disabled = controller.bDisableSensePerception
     if disabled == true then return "disabled" end
     if disabled ~= false then return "flag unavailable" end
 
-    result.operation = "perception component"
-    local function owned(field)
-        local component
-        if field == "getter" then
-            component = controller:GetAIPerceptionComponent()
-        elseif field == "component" then
-            local class = StaticFindObject("/Script/AIModule.AIPerceptionComponent")
-            if class and class:IsValid() then component = controller:GetComponentByClass(class) end
-        else
-            component = controller[field]
-        end
-        if
-            component
-            and component:IsValid()
-            and not component:HasAnyFlags(helpers.templates)
-            and component:IsA("/Script/AIModule.AIPerceptionComponent")
-            and helpers.same(component:GetOwner(), controller)
-        then
-            return component
-        end
-    end
+    result.operation = "perception component" --@debug
     local perception
-    for _, field in ipairs({ "AIPerceptionComponent", "PerceptionComponent", "getter", "component" }) do
-        local ok, value = pcall(owned, field)
+    for _, field in ipairs(perceptionFields) do
+        local ok, value = pcall(ownedPerception, controller, field)
         if ok and value then
             perception = value
             break
         end
+        --@debug
         if not ok then result.error = result.error or (field .. " / " .. tostring(value)) end
+        --@end
     end
     if not perception then return "component unavailable" end
-    result.operation = "sight configuration"
-    local function configured()
+    result.operation = "sight configuration" --@debug
+    local configuredOK, sense = pcall(function()
         return sightClass(perception.DominantSense)
-    end
-    local configuredOK, sense = pcall(configured)
+    end)
     if not configuredOK then
-        result.error, sense = tostring(sense), nil
+        result.error = tostring(sense) --@debug
+        sense = nil
     end
     if not sense then
         local found, configuredSense = pcall(function()
             local config = controller.SightConfig
             if config and config:IsValid() then return sightClass(config.Implementation) end
         end)
-        if found then
-            sense = configuredSense
-        else
-            result.error = tostring(configuredSense)
-        end
+        if found then sense = configuredSense end
+        if not found then result.error = tostring(configuredSense) end --@debug
     end
     if not sense then
         local configs = perception.SensesConfig
@@ -111,11 +113,11 @@ local function query(controller, pawn, result)
     end
     if not sense then return "no visual sense" end
 
-    result.operation = "GetCurrentlyPerceivedActors"
+    result.operation = "GetCurrentlyPerceivedActors" --@debug
     local output, visible = {}, {}
     local returned = perception:GetCurrentlyPerceivedActors(sense, output)
-    assert(returned == nil, "unexpected sight return type " .. type(returned))
-    result.operation = "perceived actors"
+    if returned ~= nil then error("unexpected sight return type " .. type(returned)) end
+    result.operation = "perceived actors" --@debug
     local count, partial = 0, false
     for index, entry in pairs(output) do
         count = count + 1
@@ -128,7 +130,7 @@ local function query(controller, pawn, result)
             visible[#visible + 1] = actor
         else
             partial = true
-            if not ok then result.error = tostring(actor) end
+            if not ok then result.error = tostring(actor) end --@debug
         end
     end
     assert(count == #output, "incomplete sight array")
@@ -143,44 +145,44 @@ local function sightActors(controller, npc)
     if not helpers.same(pawn and pawn:IsValid() and pawn.Controller, controller) then
         return nil, "invalid owner"
     end
-    local result = life.sightCache[key]
+    local cache = life.sightCache
+    local result = cache and cache[key]
     if not result or not helpers.same(result.pawn, pawn) then
-        result = { pawn = pawn, operation = "possession" }
+        result = { pawn = pawn }
+        result.operation = "possession" --@debug
         local ok, status = pcall(query, controller, pawn, result)
-        if ok then
-            result.status = status
-        else
-            result.status, result.error = "failed", tostring(status)
-        end
-        life.sightCache[key] = result
+        result.status = ok and status or "failed"
+        if not ok then result.error = tostring(status) end --@debug
+        if cache then cache[key] = result end
     end
     if HFHealth then telemetry.perception(npc, controller, pawn, result) end --@debug
     return result.visible, result.status
 end
 
--- A tag's timer can reset without another exposure
+local noNoise = {}
+
+-- Tag timers can reset without new exposure
 local function playerNoise(controller, npc, player)
     local tags = controller.ExposedToStimulusTags
-    local current, count, fresh = {}, 0, 0
-    local aggressive
+    local count, fresh = 0, 0
+    local current, aggressive
     tags:ForEach(function(key, value)
         count = count + 1
         local item = value:get()
         if not helpers.same(item.Instigator, player) then return end
         local tag = key:get():ToString()
         if tag == "None" or item.Tag:ToString() ~= tag then return end
+        current = current or {}
         current[tag] = true
-        if
-            npc.noises
-            and not npc.noises[tag]
-            and item.TimeSinceExposed >= 0
-            and item.TimeSinceExposed <= 1
-        then
-            fresh, aggressive = fresh + 1, item.bAggressive
+        if npc.noises and not npc.noises[tag] then
+            local age = item.TimeSinceExposed
+            if age >= 0 and age <= 1 then
+                fresh, aggressive = fresh + 1, item.bAggressive
+            end
         end
     end)
     assert(count == #tags, "incomplete noise map")
-    npc.noises = current
+    npc.noises = current or noNoise
     if fresh == 1 and type(aggressive) == "boolean" then
         telemetry.emit(
             "playerNoise",
@@ -195,7 +197,7 @@ local function playerNoise(controller, npc, player)
     return true
 end
 
--- An intervention would bias the hesitation sample
+-- Interventions bias hesitation samples
 local function watchHesitation(npc)
     if
         npc.role == "swat"
@@ -213,6 +215,12 @@ local function watchHesitation(npc)
     return ",\"eligible\":true,\"hesitating\":" .. tostring(npc.hesitating)
 end
 
+local function sameSquad(observer, source, pawn, actor)
+    if observer.officerKind and observer.officerKind ~= "squad" then return false end
+    if source.officerKind and source.officerKind ~= "squad" then return false end
+    return helpers.same(pawn.SquadManager, actor.SquadManager) and pawn:IsSameSquad(actor)
+end
+
 local function observeExpressions(controller, observer, sources, officers, address, now, player)
     if not helpers.inWorld(controller, address) then return false end
     local pawn = controller.Pawn
@@ -228,9 +236,10 @@ local function observeExpressions(controller, observer, sources, officers, addre
     for i = 1, #visible do
         local actor = visible[1 + (observer.id + i - 1) % #visible]
         if helpers.attempt(helpers.inWorld, actor, address) then
-            if observer.role ~= "swat" and officers[actor:GetAddress()] then contact = true end
+            local id = actor:GetAddress()
+            if observer.role ~= "swat" and officers[id] then contact = true end
             if helpers.same(actor, player) then localContact = true end
-            local source = sources[actor:GetAddress()]
+            local source = sources[id]
             if
                 source
                 and source.id ~= observer.id
@@ -239,14 +248,7 @@ local function observeExpressions(controller, observer, sources, officers, addre
                 and not source.witnesses[observer.id]
                 and (not source.audience or source.audience[observer.id])
             then
-                local squad = helpers.attempt(function()
-                    if observer.officerKind and observer.officerKind ~= "squad" then
-                        return false
-                    end
-                    if source.officerKind and source.officerKind ~= "squad" then return false end
-                    return helpers.same(pawn.SquadManager, actor.SquadManager)
-                        and pawn:IsSameSquad(actor)
-                end)
+                local squad = helpers.attempt(sameSquad, observer, source, pawn, actor)
                 source.witnesses[observer.id] = true
                 observer.baseline = nil
                 local sample = watchHesitation(observer)
@@ -278,13 +280,7 @@ local function observeExpressions(controller, observer, sources, officers, addre
                     "cooperation",
                     "settledFace"
                 )
-                observer.pending = {
-                    first = life.sequence,
-                    last = life.sequence,
-                    time = os.time(),
-                    started = life.gameSeconds,
-                }
-                observer.requiredSeq = life.sequence
+                expressionOps.awaitResponse(observer)
                 observer.fresh = true
             end
         end
@@ -302,14 +298,8 @@ local function observeExpressions(controller, observer, sources, officers, addre
                     tostring(localContact)
                 ) .. watchHesitation(observer)
             )
-            observer.requiredSeq = life.sequence
+            expressionOps.awaitResponse(observer)
             observer.fresh, observer.contactSeen = true, true
-            observer.pending = {
-                first = life.sequence,
-                last = life.sequence,
-                time = os.time(),
-                started = life.gameSeconds,
-            }
         end
         observer.absentSince = nil
     elseif now and observer.contactSeen and next(officers) then
@@ -338,13 +328,7 @@ local function encounter(npc, stage)
             string.format(",\"id\":%d,\"role\":\"%s\",\"stage\":\"%s\"", npc.id, npc.role, stage)
                 .. watchHesitation(npc)
         )
-        npc.requiredSeq = life.sequence
-        npc.pending = {
-            first = life.sequence,
-            last = life.sequence,
-            time = os.time(),
-            started = life.gameSeconds,
-        }
+        expressionOps.awaitResponse(npc)
     end
 end
 

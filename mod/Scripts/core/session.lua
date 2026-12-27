@@ -10,23 +10,29 @@ local life = {
     ids = {},
     previous = {},
     nextId = 0,
-    sightCache = {},
     archetypes = {},
 }
 local channel = {
     adaptive = false,
-    autoToken = ModRef:GetSharedVariable("HumanFactor.AutoToken"), --@debug
+    autoToken = ModRef:GetSharedVariable("HumanFactor.AutoToken"), --@reference
     manualShadow = ModRef:GetSharedVariable("HumanFactor.ManualShadow"), --@debug
 }
 
 function channel.accepts(npc)
     local frame = channel.incoming
     return frame
+        and channel.connected
+        and npc.shadow
         and frame.session == life.session
         and frame.token == channel.connected
         and frame.states[npc.id] == npc.shadow
         and not npc.blocked
         and not npc.manual --@debug
+end
+
+function channel.disconnect()
+    channel.adaptive, channel.connected, channel.incoming = false, nil, nil
+    channel.tick, channel.reportedSession = nil, nil
 end
 
 function channel.mode()

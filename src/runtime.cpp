@@ -2,6 +2,7 @@
 #include "tables.hpp"
 #include <bit>
 #include <format>
+#include <iterator>
 #include <stdexcept>
 #include <vector>
 #include <regex>
@@ -97,6 +98,7 @@ void Runtime::admin(const Json &row, const string &e) {
                                  {"uncertaintyBefore", trial.prior.uncertainty()},
                                  {"uncertaintyAfter", posterior.uncertainty()}});
     mind.attribution = mind.evidence_log.back();
+    mind.learned_at = clock;
     ++learned;
 #endif
 }
@@ -126,6 +128,7 @@ bool Runtime::observe(const Json &row) {
         packed = cursor = next_cursor = 0;
 #ifdef HF_DEVELOPMENT
         learned = proposals = 0;
+        activity.clear();
 #endif
         assignments.clear();
     } else {
@@ -140,6 +143,33 @@ bool Runtime::observe(const Json &row) {
     clock = now;
     seq = n;
     dispatch(row, e);
+#ifdef HF_DEVELOPMENT
+    // Routine frames can crowd out events
+    if (e != "shadowTick" && e != "frameReceived" && e.size() <= 40 &&
+        e.find_first_of("\r\n") == string::npos) {
+        int id = index(row, "id");
+        if (e == "adminOwner" || e == "adminInterrupted")
+            id = index(row, "officer");
+        if (e == "adminVerified")
+            id = index(row, "observedOwner");
+        auto line = std::format("{} {} {}", seq, id, e);
+        for (auto key : {"field", "action", "kind", "operation", "style", "choice", "mode",
+                         "result", "reason", "state", "stage", "expression", "endReason"}) {
+            auto &value = text(row, key);
+            if (!value.empty() && value.size() <= 48 && value.find_first_of("\r\n") == string::npos)
+                line.append(" ").append(value);
+        }
+        auto &after = field(row, "after");
+        auto &value = after.is_number() ? after : field(row, "requested");
+        if (value.is_number())
+            std::format_to(std::back_inserter(line), " {:.4g}", value.get<double>());
+        if (auto &confirmed = field(row, "confirmed"); confirmed.is_boolean())
+            line += confirmed == true ? " confirmed" : " unconfirmed";
+        if (activity.size() == 20)
+            activity.pop_back();
+        activity.push_front(std::move(line));
+    }
+#endif
     return true;
 }
 
@@ -204,7 +234,7 @@ void Runtime::dispatch(const Json &row, const string &e) {
     if (registration && role != "swat" && role != "suspect" && role != "civilian")
         return;
     if (actor == actors.end()) {
-        if (!registration || actors.size() >= 512)
+        if (!registration || actors.size() >= max_actors)
             return;
         actor = actors.try_emplace(id, session + "/" + std::to_string(id), role).first;
     }
@@ -219,10 +249,9 @@ void Runtime::dispatch(const Json &row, const string &e) {
 #ifdef HF_DEVELOPMENT
         learned += mind.accepted;
 #endif
-        for (auto &[_, m] : actors) {
-            m.episodes.erase(mind.character.id());
-            m.distress.erase(mind.character.id());
-        }
+        const auto &source = mind.character.id();
+        for (auto &[_, m] : actors)
+            m.witnesses.erase(source);
         actors.erase(actor);
         return;
     }
@@ -260,10 +289,10 @@ void Runtime::dispatch(const Json &row, const string &e) {
         if (sender == id || witness_source == actors.end())
             return;
         auto &source = witness_source->second;
-        const auto &cue = text(row, "expression");
-        if (!field(row, "expression").is_string() || (source.role == "swat" && cue != "downed"))
+        auto cue = field(row, "expression").get_ptr<const string *>();
+        if (!cue || (source.role == "swat" && *cue != "downed"))
             return;
-        if (source.influenced || (source.face && tables()["expressions"].contains(cue)))
+        if (source.influenced || (source.face && tables()["expressions"].contains(*cue)))
             return;
         return mind.event(row, clock, id, source.character.id());
     }
@@ -279,44 +308,51 @@ void Runtime::dispatch(const Json &row, const string &e) {
 string Runtime::frame() {
     if (!seq)
         return {};
-    string body = session + " " + std::to_string(seq) + "\n";
+    string body = std::format("{} {}\n", session, seq);
     auto recommend = [&](const auto &data, const auto &names, char tag, int threshold) {
+        if (data.empty())
+            return;
         for (auto team : {"red", "blue", "squad"})
             if (auto it = data.find(team); it != data.end()) {
                 auto p = it->second.predict();
                 auto best = std::max_element(p.probabilities.begin(), p.probabilities.end());
                 if (p.evidence >= threshold && *best >= .70)
-                    body +=
-                        std::format("{} {} {} {} {:.8f}\n", tag, team,
-                                    names[best - p.probabilities.begin()], p.observations, *best);
+                    std::format_to(std::back_inserter(body), "{} {} {} {} {:.8f}\n", tag, team,
+                                   names[best - p.probabilities.begin()], p.observations, *best);
             }
     };
     recommend(stacks, styles, 'P', 8);
     recommend(priorities, choices, 'L', 4);
     constexpr size_t limit = 65400;
+    std::array<size_t, max_actors + 1> offsets;
+    size_t count = 0;
+    offsets[0] = body.size();
+    for (const auto &[id, m] : actors) {
+        m.append_frame(body, id, clock, m.character.emotion_at(clock));
+        body += '\n';
+        offsets[++count] = body.size();
+    }
+    if (body.size() <= limit)
+        return body;
+
     struct Record {
         int id, priority;
         size_t offset, bytes;
     };
     std::vector<Record> records;
-    records.reserve(actors.size());
-    const auto header = body.size();
+    records.reserve(count);
     for (const auto &[id, m] : actors) {
-        auto begin = body.size();
-        m.append_frame(body, id, clock, m.character.emotion_at(clock));
-        body += '\n';
+        auto i = records.size();
         int rank = m.role == "swat" || m.stage == "combat" ? 0
                    : !unavailable(m.stage) && m.intent     ? 1
                                                            : 2;
-        records.push_back({id, rank, begin, body.size() - begin});
+        records.push_back({id, rank, offsets[i], offsets[i + 1] - offsets[i]});
     }
-    if (body.size() <= limit)
-        return body;
     if (packed != seq) {
         packed = seq;
         cursor = next_cursor;
     }
-    // Rotation gives low-priority actors space in capped frames
+    // Rotation gives every actor a turn
     auto start = std::lower_bound(records.begin(), records.end(), cursor,
                                   [](auto &a, int id) { return a.id < id; });
     std::rotate(records.begin(), start, records.end());
@@ -326,7 +362,9 @@ string Runtime::frame() {
     next_cursor = records[first % records.size()].id;
     std::stable_sort(records.begin() + first, records.end(),
                      [](auto &a, auto &b) { return a.priority < b.priority; });
-    string output = body.substr(0, header);
+    string output;
+    output.reserve(limit);
+    output.append(body, 0, offsets[0]);
     size_t included = 0;
     for (const auto &record : records) {
         if (output.size() + record.bytes + sizeof("C 512 512\n") > limit)
@@ -334,16 +372,43 @@ string Runtime::frame() {
         output.append(body, record.offset, record.bytes);
         ++included;
     }
-    return output + std::format("C {} {}\n", included, records.size());
+    std::format_to(std::back_inserter(output), "C {} {}\n", included, records.size());
+    return output;
 }
 
 #ifdef HF_DEVELOPMENT
+static bool show_performance(const Mind &m, double now) {
+    return m.role == "suspect" && !m.protected_actor && !m.stage.empty() && !unavailable(m.stage) &&
+           now <= m.valid_until;
+}
+
 string Runtime::inspection(int actor) const {
     int updates = learned;
     for (auto &[_, m] : actors)
         updates += m.accepted;
-    auto data = std::format("session={}\nseq={}\nlearned={}\nproposals={}\n", session, seq, updates,
-                            proposals);
+    constexpr size_t limit = 3200;
+    string data;
+    data.reserve(limit);
+    auto out = std::back_inserter(data);
+    std::format_to(out, "session={}\nseq={}\nlearned={}\nproposals={}\n", session, seq, updates,
+                   proposals);
+    auto append_activity = [&](int max_events) {
+        int i = 0;
+        for (const auto &event : activity) {
+            if (i >= max_events)
+                break;
+            auto size = data.size();
+            std::format_to(out, "event{}={}\n", ++i, event);
+            if (data.size() > limit) {
+                data.resize(size);
+                break;
+            }
+        }
+    };
+    if (!actor) {
+        append_activity(20);
+        return data;
+    }
     auto it = actors.find(actor);
     if (it == actors.end())
         return data;
@@ -353,7 +418,11 @@ string Runtime::inspection(int actor) const {
     auto d = m.intent ? m.current(clock, e) : Decision{};
     auto a = m.intent ? d.appraisal : m.appraisal(clock, e);
     auto &traits = c.traits();
-    data += std::format(
+    auto link = std::ranges::find_if(m.updates,
+                                     [&](const auto &update) { return update.second == m.origin; });
+    int origin = link == m.updates.end() ? 0 : m.origin;
+    std::format_to(
+        out,
         "id={}\nrole={}\nprofile={}\npractice={:.2f}\nresilience={:.2f}\n"
         "agency={:.2f}\naffiliation={:.2f}\ncaution={:.2f}\n"
         "valence={:+.2f}\narousal={:.3f}\nfear={:.2f}\nanger={:.2f}\ndistress={:.2f}\ncalm={:.2f}\n"
@@ -362,35 +431,98 @@ string Runtime::inspection(int actor) const {
         actor, m.role, m.profile, m.practice, m.resilience, traits.agency, traits.affiliation,
         traits.caution, e.valence, e.arousal, e.fear, e.anger, e.distress, e.composure(), a.control,
         a.uncertainty, a.familiarity, a.remembered_adversity, m.pressure, m.social, m.demand,
-        m.origin, m.follow_up);
+        origin, m.follow_up);
+    std::format_to(
+        out,
+        "experiences={}\naccepted={}\npatience={:.3f}\ntolerance={:.3f}\nhalfLife={:.2f}\n"
+        "valenceGain={:.3f}\narousalGain={:.3f}\nsusceptibility={:.3f}\ndanger={:.3f}\n"
+        "bodyDemand={:.3f}\ninjury={:.3f}\nknowledge={:.3f}\noccupation={:.3f}\nplace={:.3f}\n"
+        "placePressure={:.3f}\nbias={:+.3f}\nstrain={:+.3f}\nstationary={:+.3f}\n"
+        "pausePrior={:+.3f}\nsocialPrior={:+.3f}\n",
+        c.experience_count(), m.accepted, m.patience, m.tolerance, traits.half_life,
+        traits.valence_sensitivity, traits.arousal_sensitivity, traits.social_susceptibility,
+        a.danger, m.body_demand, m.injury, m.knowledge, m.occupation, m.place, m.place_pressure,
+        m.bias, m.strain, m.stationary, m.pause_prior, m.social_prior);
+    if (auto &body = c.body())
+        std::format_to(out, "activation={:.3f}\n", body->activation());
+    if (show_performance(m, clock)) {
+        auto t = m.task(clock, e);
+        std::format_to(out, "load={:.3f}\nmotor={:.3f}\nattention={:.3f}\nlatency={:.3f}\n", t.load,
+                       t.motor_stability, t.attention_stability, t.latency_cost);
+    }
     if (m.weapon_skill >= 0)
-        data += std::format("weaponSkill={:.2f}\n", m.weapon_skill);
+        std::format_to(out, "weaponSkill={:.2f}\n", m.weapon_skill);
+    if (m.anchor >= 0 && m.floor >= 0)
+        std::format_to(out, "stressResponse={:.3f}\n", m.stress);
     if (!c.memory().empty()) {
         auto &cue = c.memory().back();
-        data += std::format(
+        std::format_to(
+            out,
             "cue={}\nage={:.1f}\ninput={:+.3f}\ngain={:.3f}\nweight={:.2f}\nsensitivity={:.2f}\n"
             "recovered={:.3f}\nresult={:.3f}\nsaturated={}\nhits={}\nwindow={}\n",
             cue.label, clock - cue.time, cue.arousal, m.gain, cue.weight,
-            c.traits().arousal_sensitivity, m.recovered, m.result, m.result == 1,
+            traits.arousal_sensitivity, m.recovered, m.result, m.result == 1,
             std::popcount(m.saturation), std::min<size_t>(16, c.memory().size()));
+        std::array<std::string_view, 3> recent{};
+        size_t count = 0;
+        bool social = false;
+        for (auto it = c.memory().rbegin(); it != c.memory().rend(); ++it) {
+            if (count == recent.size() || clock - it->time > 30)
+                break;
+            std::string_view label = it->label;
+            if (!it->other_id.empty()) {
+                // Only the latest social cue keeps its native expression
+                if (social)
+                    continue;
+                social = true;
+                label = m.social_cue;
+            }
+            if (label.empty() || std::ranges::find(recent, label) != recent.end())
+                continue;
+            std::format_to(out, "recent{}={} {}\n", char('A' + count), it->time, label);
+            recent[count++] = label;
+        }
     }
     if (m.intent) {
-        data += std::format("cooperate={:.2f}\nhesitate={:.2f}\nwithdraw={:.2f}\n", d.cooperation,
-                            d.hesitation, d.withdrawal);
+        std::format_to(out, "cooperate={:.2f}\nhesitate={:.2f}\nwithdraw={:.2f}\n", d.cooperation,
+                       d.hesitation, d.withdrawal);
+        std::format_to(out, "intent={}\ninitiative={:.3f}\navoidance={:.3f}\npreservation={:.3f}\n",
+                       m.intent->seq, d.initiative, d.avoidance, d.self_preservation);
     }
     if (!m.attribution.empty()) {
         auto &last = m.attribution;
-        auto key = text(last, "target");
-        for (auto &[label, source] : m.updates)
-            if (m.origin && source == m.origin)
-                key = label;
+        const auto &target = text(last, "target");
+        const auto &key = origin ? link->first : target;
         auto belief = c.expectation(key, key == expression || key == witness);
-        data += std::format("expectation={}\nprobability={:.3f}\nspread={:.3f}\nsupport={:.2f}\n"
-                            "last={}\nobservation={}\noutcome={}\nprediction={:.3f}\n",
-                            key, belief.probability(), belief.uncertainty(), belief.support,
-                            text(last, "target"), index(last, "seq"),
-                            field(last, "outcome") == true, last.at("prediction").get<double>());
+        // The latest update may target a different belief
+        std::format_to(out,
+                       "expectation={}\nprobability={:.3f}\nspread={:.3f}\nsupport={:.2f}\n"
+                       "last={}\nobservation={}\noutcome={}\nprediction={:.3f}\n"
+                       "forecast={}\nposterior={:.3f}\nlearnedAt={}\n",
+                       key, belief.probability(), belief.uncertainty(), belief.support, target,
+                       index(last, "seq"), last.at("outcome").get<bool>(),
+                       last.at("prediction").get<double>(), index(last, "forecastSeq"),
+                       last.at("posterior").get<double>(), m.learned_at);
+        std::format_to(
+            out, "witnessed={}\nwasEligible={}\nspreadBefore={:.3f}\nspreadAfter={:.3f}\n",
+            last.at("witnessed").get<bool>(), last.at("eligible").get<bool>(),
+            last.at("uncertaintyBefore").get<double>(), last.at("uncertaintyAfter").get<double>());
     }
+    int count = 0, shown = 0;
+    for (auto &[key, f] : m.forecasts) {
+        if (clock > f.issued + f.window)
+            continue;
+        ++count;
+        auto size = data.size();
+        std::format_to(out, "pending{}={} {:.3f} {:.3f} {:.4f} {}\n", shown + 1, f.seq,
+                       f.prediction, f.uncertainty, f.issued + f.window, key);
+        if (data.size() > limit)
+            data.resize(size);
+        else
+            ++shown;
+    }
+    std::format_to(out, "pendingCount={}\n", count);
+    append_activity(5);
     return data;
 }
 
@@ -413,8 +545,7 @@ Json Mind::sample(int actor, double now, int seq) const {
                  {"experiences", character.experience_count()}};
     if (auto &body = character.body())
         data["activation"] = body->activation();
-    if (role == "suspect" && !protected_actor && stage != "" && !unavailable(stage) &&
-        now <= valid_until) {
+    if (show_performance(*this, now)) {
         auto t = task(now, e);
         data["performance"] = {
             {"load", t.load},
@@ -497,23 +628,28 @@ string Runtime::save() const {
         data["stack"][k] = encode(v);
     for (auto &[k, v] : priorities)
         data["priority"][k] = encode(v);
-    auto blob = Json::to_cbor(data);
-    return string(blob.begin(), blob.end());
+    string blob;
+    Json::to_cbor(data, blob);
+    return blob;
 }
 
 void Runtime::restore(std::string_view raw) {
-    if (raw.empty() || raw.size() > 8192)
+    if (raw.empty() || raw.size() > max_preference_bytes)
         throw std::invalid_argument("preference length");
     auto data = Json::from_cbor(raw.begin(), raw.end());
     if (index(data, "version") != preference_version)
         throw std::invalid_argument("preference version");
-    auto load = [&](string key, size_t count) {
+    auto load = [&](std::string_view key, size_t count) {
         std::map<string, Preferences> result;
-        if (data.contains(key) && !data.at(key).is_object())
+        auto group = data.find(key);
+        if (group == data.end())
+            return result;
+        if (!group->is_object())
             throw std::invalid_argument("preference group");
-        for (auto &[team, bytes] : field(data, key).items()) {
-            auto &binary = bytes.get_binary();
-            auto p = Preferences::restore(string(binary.begin(), binary.end()));
+        for (auto &[team, bytes] : group->items()) {
+            const auto &binary = bytes.get_binary();
+            auto p = Preferences::restore(
+                {reinterpret_cast<const char *>(binary.data()), binary.size()});
             if ((team != "red" && team != "blue" && (count != 3 || team != "squad")) ||
                 p.predict().probabilities.size() != count ||
                 p.discount() != (count == 3 ? 1. : tables()["retention"].get<double>()))

@@ -108,6 +108,60 @@ class Deployment(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Incomplete cooked coverage"):
             verified_package(receipt, package, vanilla, False)
 
+    def test_pack_preserves_existing_receipts(self):
+        from human_factor.assets import builder
+
+        root = Path(self.enterContext(TemporaryDirectory()))
+        output = root / "notes.pak"
+        for inspect, suffix in ((False, ".json"), (True, ".inspect.json")):
+            receipt = output.with_suffix(suffix)
+            receipt.write_bytes(b"original")
+            with self.assertRaises(FileExistsError):
+                builder.build(None, root / "missing", output, inspect=inspect)
+            self.assertEqual(receipt.read_bytes(), b"original")
+        failed = root / "other.failed.json"
+        failed.write_bytes(b"original")
+        with self.assertRaisesRegex(FileNotFoundError, "vanilla archive"):
+            builder.build(None, root / "missing", root / "other.pak")
+        self.assertEqual(failed.read_bytes(), b"original")
+
+    def test_transfer_preserves_late_target_changes(self):
+        target = Path(self.enterContext(TemporaryDirectory())) / "enabled.txt"
+        target.write_bytes(b"original")
+        previous = fingerprint(target)
+        target.write_bytes(b"external")
+        with self.assertRaises(FileExistsError):
+            install.transfer(b"", target, replace=False)
+        with self.assertRaisesRegex(ValueError, "changed during transfer"):
+            install.transfer(b"new", target, previous=previous)
+        self.assertEqual(target.read_bytes(), b"external")
+
+    def test_failed_install_keeps_a_late_file_even_if_its_digest_matches(self):
+        root = Path(self.enterContext(TemporaryDirectory())).resolve()
+        game, backup = root / "game", root / "backup"
+        paks = game / "Content/Paks"
+        paks.mkdir(parents=True)
+        old, package = paks / "HumanFactor-old.pak", paks / install.PACKAGE
+        old.write_bytes(b"old")
+        transfer = install.transfer
+
+        def collide(source, target, *args, **kwargs):
+            if target == package:
+                target.write_bytes(b"new")
+            return transfer(source, target, *args, **kwargs)
+
+        with (
+            patch.object(install, "transfer", collide),
+            self.assertRaisesRegex(ValueError, "Unexpected change"),
+        ):
+            install.commit(game, backup, "native", {old: None, package: b"new"}, None)
+        self.assertEqual(package.read_bytes(), b"new")
+        self.assertEqual(old.read_bytes(), b"old")
+        self.assertTrue((backup / "restore.json").is_file())
+        package.rename(root / "external")
+        install.rollback(game, backup)
+        self.assertFalse(backup.exists())
+
     def test_rollback_preflights_all_targets_and_preserves_untracked_files(self):
         root = Path(self.enterContext(TemporaryDirectory())).resolve()
         game, backup = root / "game", root / "backup"
@@ -146,6 +200,12 @@ class Deployment(unittest.TestCase):
         self.assertEqual(saved.read_bytes(), b"unrelated")
         saved.write_bytes(b"old")
         old.unlink()
+        with (
+            patch.object(install, "transfer"),
+            self.assertRaisesRegex(ValueError, "Restored file differs"),
+        ):
+            install.rollback(game, backup)
+        self.assertEqual(saved.read_bytes(), b"old")
         install.rollback(game, backup)
         self.assertEqual(old.read_bytes(), b"old")
         self.assertFalse(backup.exists())
@@ -242,10 +302,10 @@ class Deployment(unittest.TestCase):
             alive.return_value = False
             transfer = install.transfer
 
-            def fail(source, target, expected=None):
+            def fail(source, target, expected=None, **kwargs):
                 if target == proxy:
                     raise OSError("simulated failure")
-                return transfer(source, target, expected)
+                return transfer(source, target, expected, **kwargs)
 
             with (
                 patch.object(install, "transfer", fail),
@@ -254,7 +314,10 @@ class Deployment(unittest.TestCase):
                 deploy()
             self.assertEqual(link.resolve(), adapter)
             self.assertEqual(previous.read_bytes(), b"previous")
-            deploy()
+            settings = proxy.parent / "ue4ss/UE4SS-settings.ini"
+            settings.write_bytes(b"stock")
+            with patch.object(distribution, "STOCK_SETTINGS", {fingerprint(settings)}):
+                deploy()
             self.assertTrue(verify())
             installed = home / "rollback/installed.json"
             installed.write_bytes(b"changed")
@@ -281,6 +344,7 @@ class Deployment(unittest.TestCase):
             self.assertFalse(previous.exists())
             runtime = proxy.parent / "ue4ss/UE4SS.dll"
             runtime.unlink()
+            settings.unlink()
             with self.assertRaisesRegex(ValueError, "Orphaned"):
                 verify()
             flat = proxy.with_name("UE4SS.dll")
@@ -297,6 +361,8 @@ class Deployment(unittest.TestCase):
             distribution.restore(game)
             self.assertEqual((mods / "HumanFactor/dlls/main.dll").read_bytes(), b"HFSubmit HFWork")
             distribution.restore(game)
+            self.assertEqual(settings.read_bytes(), b"stock")
+            settings.unlink()
             self.assertEqual(previous.read_bytes(), b"previous")
             self.assertEqual(link.resolve(), adapter)
             self.assertEqual(other.read_bytes(), b"preserve")
@@ -305,18 +371,30 @@ class Deployment(unittest.TestCase):
             previous.unlink()
             with self.assertRaisesRegex(ValueError, "not installed"):
                 verify()
-            legacy = release.MOD + "Semblance-NOTICE"
-            files[legacy] = b"previous attribution"
+            legacy = {
+                release.MOD + name: name.encode()
+                for name in ("Semblance-NOTICE", "Semblance-LICENSE", "Runtime-NOTICE")
+            }
+            files.update(legacy)
             receipt.write_text(json.dumps(dict(files=release.file_hashes(files))))
             with patch.object(release, "FILES", set(files)):
                 deploy()
-            del files[legacy]
+            for name in legacy:
+                del files[name]
             receipt.write_text(json.dumps(dict(files=release.file_hashes(files))))
+            edited = mods / "HumanFactor/Runtime-NOTICE"
+            edited.write_bytes(b"edited")
+            with self.assertRaisesRegex(ValueError, "Previous installation changed"):
+                deploy()
+            self.assertEqual(edited.read_bytes(), b"edited")
+            edited.write_bytes(legacy[release.MOD + edited.name])
             deploy()
-            self.assertFalse((game / install.LEGACY_NOTICE).exists())
+            for name in legacy:
+                self.assertFalse((mods / "HumanFactor" / Path(name).name).exists())
             self.assertTrue(verify())
             distribution.restore(game)
-            self.assertEqual((game / install.LEGACY_NOTICE).read_bytes(), b"previous attribution")
+            for name, data in legacy.items():
+                self.assertEqual((mods / "HumanFactor" / Path(name).name).read_bytes(), data)
             distribution.restore(game)
             with self.assertRaisesRegex(ValueError, "not installed"):
                 verify()

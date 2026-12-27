@@ -50,8 +50,13 @@ inline int nearest(double x) {
 inline double fade(double dt, double half) {
     return std::pow(.5, dt / half);
 }
-inline bool has(const Json &a, const Json &k) {
-    return a.is_array() && std::find(a.begin(), a.end(), k) != a.end();
+inline bool has(const Json &values, const string &key) {
+    if (!values.is_array())
+        return false;
+    return std::ranges::any_of(values, [&](const Json &value) {
+        auto s = value.get_ptr<const string *>();
+        return s && *s == key;
+    });
 }
 inline bool unavailable(const string &stage) {
     return stage == "inactive" || stage == "unknown" || stage == "surrendered";
@@ -110,15 +115,19 @@ struct Mind {
     double anchor = -1, floor = -1, remaining = .35, budget = past, threat = past, restored = past;
     std::optional<Intent> intent, previous;
     std::map<string, double> labels, cues;
-    std::map<string, int> episodes, distress, updates;
+    struct Witness {
+        int episode = 0, distress = 0;
+    };
+    std::map<string, Witness> witnesses;
+    std::map<string, int> updates;
     std::map<int, string> temporary;
     std::map<string, Forecast> forecasts;
     std::set<string> history;
 #ifdef HF_DEVELOPMENT
     int evaluated = 0;
-    double recovered = 0, result = 0, gain = 0;
+    double recovered = 0, result = 0, gain = 0, learned_at = 0;
     uint16_t saturation = 0;
-    string follow_up;
+    string follow_up, social_cue;
     Json attribution, evidence_log;
     Json sample(int actor, double now, int seq) const;
 #endif
@@ -127,12 +136,12 @@ struct Mind {
     void identify(const Json &, double);
     void arrive(const Json &, double);
     void integrate(double);
-    void advance(const Json &, double, int);
-    void remember(int, double, Decision);
-    void respond(const Json &, double, const Json &);
-    void receive(const Json &, double, const string &);
-    static string pause_key(const Json &);
-    void evidence(const Json &, double);
+    void advance(const Json &, const string &event, double, int);
+    int update_seq(const string &) const;
+    void remember(int, double, const Decision &, int evidence);
+    void respond(const Json &, double, const Json &effect, const string &cue, const string &pause);
+    void receive(const Json &, double, const string &source, int episode, const string &pause);
+    void evidence(const Json &, const string &event, double, bool attempt, const string &pause);
     void gap(double);
     double scene_weight(double) const;
     Appraisal appraisal(double now, const Emotion &) const;
@@ -143,6 +152,7 @@ struct Mind {
 };
 
 class Runtime {
+    static constexpr auto max_actors = 512u;
     std::map<int, Mind> actors;
     std::deque<string> retired;
     string session;
@@ -166,6 +176,8 @@ class Runtime {
     void admin(const Json &, const string &event);
 
 public:
+    static constexpr auto max_sample_bytes = 262144u;
+    static constexpr auto max_preference_bytes = 8192u;
     bool observe(const Json &row);
     string frame();
     string save() const;
@@ -175,6 +187,7 @@ public:
     const auto &minds() const { return actors; }
 #ifdef HF_DEVELOPMENT
     int learned = 0, proposals = 0;
+    std::deque<string> activity;
     string inspection(int actor) const;
     Json diagnostic() const;
     void annotate(Json &row) const;

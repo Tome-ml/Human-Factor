@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import re
@@ -14,7 +15,15 @@ from human_factor.build import acquire, bundle
 from human_factor.build.acquire import REVISION, download
 from human_factor.build.acquire import RUNTIME as LOADER
 from human_factor.build.pe import validate_mod
-from human_factor.build.release import LICENSES, MOD_FILES, file_hashes, validate_licenses
+from human_factor.build.release import (
+    LICENSES,
+    MOD_FILES,
+    build_settings,
+    cmake_value,
+    file_hashes,
+    read_runtime,
+    validate_licenses,
+)
 
 REPO = "Tome-ml/Human-Factor"
 WORKFLOW = ".github/workflows/ci.yml"
@@ -36,17 +45,13 @@ def identity(sha, configuration, source=None):
         local or re.fullmatch("[a-f0-9]{40}", sha or "")
     ):
         raise ValueError("Expected a full Git commit and Human Factor runtime configuration")
-    info = dict(
+    project = acquire.project()["project"]
+    return dict(
         commit=sha,
         configuration=configuration,
         buildType="Release",
         platform="windows",
         architecture="x64",
-    )
-    project = acquire.project()["project"]
-    model = source.identity if source else dict(acquire.pin())
-    return dict(
-        info,
         project="Human Factor",
         repository=REPO,
         distribution=project["name"],
@@ -55,50 +60,42 @@ def identity(sha, configuration, source=None):
         gameBuild=155543,
         ue4ssRevision=REVISION,
         semblanceLicense="Apache-2.0",
-        semblance=model,
+        semblance=source.identity if source else dict(acquire.pin()),
     )
 
 
 def manifest(build, folder, sha, configuration, source=None):
     info = identity(sha, configuration, source)
     dev = configuration == "development"
-    cache = (build / "CMakeCache.txt").read_text(encoding="utf-8")
-    lines = cache.splitlines()
+    cache, lines = build_settings(build)
     expected = {
-        f"CMAKE_PROJECT_VERSION:STATIC={info['version']}",
-        f"HF_SEMBLANCE_SHA256:INTERNAL={info['semblance']['sha256']}",
-        "HF_DEVELOPMENT:BOOL=" + ("ON" if dev else "OFF"),
-        "CMAKE_GENERATOR_PLATFORM:INTERNAL=x64",
-        "BUILD_TESTING:BOOL=ON",
+        "CMAKE_PROJECT_VERSION:STATIC": info["version"],
+        "HF_SEMBLANCE_SHA256:INTERNAL": info["semblance"]["sha256"],
+        "HF_DEVELOPMENT:BOOL": "ON" if dev else "OFF",
+        "CMAKE_GENERATOR_PLATFORM:INTERNAL": "x64",
+        "BUILD_TESTING:BOOL": "ON",
     }
-    if not expected.issubset(lines):
+    if any(cmake_value(lines, key) != value for key, value in expected.items()):
         raise ValueError(
             "Expected matching Windows x64 CMake build, configuration and Semblance SDK"
         )
     (compiler,) = (build / "CMakeFiles").glob("*/CMakeCXXCompiler.cmake")
     settings = compiler.read_text(encoding="utf-8")
     version = re.search(r'set\(CMAKE_CXX_COMPILER_VERSION "([\d.]+)"', settings)
-    generator = re.search(r"CMAKE_GENERATOR:INTERNAL=(.+)", cache)
-    if not version or not generator or 'set(CMAKE_CXX_COMPILER_ID "MSVC")' not in settings:
+    generator = cmake_value(lines, "CMAKE_GENERATOR:INTERNAL")
+    work = Path(cmake_value(lines, "HF_WORK:PATH"))
+    if not version or 'set(CMAKE_CXX_COMPILER_ID "MSVC")' not in settings:
         raise ValueError("Missing MSVC toolchain metadata")
-    cache_path = next(line.partition("=")[2] for line in lines if line.startswith("HF_CACHE:PATH="))
-    validate_licenses({name: (folder / name).read_bytes() for name in LICENSES}, Path(cache_path))
-    bundle.check((folder / "Scripts/main.lua").read_bytes(), dev)
-    validate_mod(
-        (folder / "dlls/main.dll").read_bytes(),
-        (build.parent / "dependencies/ue4ss/UE4SS.dll").read_bytes(),
-        dev,
-    )
-    for name in MOD_FILES:
-        path = folder / name
-        if path.is_symlink() or (path.stat().st_size == 0) != (name == "enabled.txt"):
-            raise ValueError(f"Unexpected file {name}")
+    files = read_runtime(folder)
+    validate_licenses(files, cache)
+    bundle.check(files["Scripts/main.lua"], dev)
+    validate_mod(files["dlls/main.dll"], (work / "dependencies/ue4ss/UE4SS.dll").read_bytes(), dev)
     return dict(
         info,
         compiler="MSVC " + version[1],
         cmake=compiler.parent.name,
-        generator=generator[1],
-        sha256={name: fingerprint(folder / name) for name in MOD_FILES},
+        generator=generator,
+        sha256=file_hashes(files),
     )
 
 
@@ -191,46 +188,46 @@ def select(sha, configuration):
 
 
 def unpack(path, item, sha, configuration, target, *, cache=None):
+    with path.open("rb") as source:
+        if (
+            os.fstat(source.fileno()).st_size != item["size_in_bytes"]
+            or "sha256:" + hashlib.file_digest(source, "sha256").hexdigest() != item["digest"]
+        ):
+            raise ValueError("GitHub artifact digest or size mismatch")
+        source.seek(0)
+        with zipfile.ZipFile(source) as z:
+            entries = z.infolist()
+            names = sorted(i.filename for i in entries if not i.is_dir())
+            if (
+                names != sorted((*MOD_FILES, MANIFEST))
+                or any(i.file_size > 64 << 20 for i in entries)
+                or any(i.is_dir() and i.filename not in ("Scripts/", "dlls/") for i in entries)
+            ):
+                raise ValueError("Unexpected or missing runtime files")
+            data = json.loads(z.read(MANIFEST))
+            if any(data.get(k) != v for k, v in identity(sha, configuration).items()) or not all(
+                data.get(k) for k in ("compiler", "cmake", "generator")
+            ):
+                raise ValueError("Runtime identity mismatch")
+            files = {name: z.read(name) for name in MOD_FILES}
     if (
-        path.stat().st_size != item["size_in_bytes"]
-        or "sha256:" + fingerprint(path) != item["digest"]
+        files["enabled.txt"]
+        or not files["dlls/main.dll"]
+        or any(not files[k] for k in LICENSES)
+        or data["sha256"] != file_hashes(files)
     ):
-        raise ValueError("GitHub artifact digest or size mismatch")
-    with zipfile.ZipFile(path) as z:
-        entries = z.infolist()
-        names = sorted(i.filename for i in entries if not i.is_dir())
-        if (
-            names != sorted((*MOD_FILES, MANIFEST))
-            or any(i.file_size > 64 << 20 for i in entries)
-            or any(i.is_dir() and i.filename not in ("Scripts/", "dlls/") for i in entries)
-        ):
-            raise ValueError("Unexpected or missing runtime files")
-        data = json.loads(z.read(MANIFEST))
-        if any(data.get(k) != v for k, v in identity(sha, configuration).items()) or not all(
-            data.get(k) for k in ("compiler", "cmake", "generator")
-        ):
-            raise ValueError("Runtime identity mismatch")
-        files = {name: z.read(name) for name in MOD_FILES}
-        if (
-            files["enabled.txt"]
-            or not files["dlls/main.dll"]
-            or any(not files[k] for k in LICENSES)
-            or data["sha256"] != file_hashes(files)
-        ):
-            raise ValueError("Runtime content mismatch")
-        validate_licenses(files, cache or path.parent)
-        bundle.check(files["Scripts/main.lua"], configuration == "development")
-        with zipfile.ZipFile(download(cache or path.parent, LOADER)) as loader:
-            validate_mod(
-                files["dlls/main.dll"],
-                loader.read("ue4ss/UE4SS.dll"),
-                configuration == "development",
-            )
-        for name, blob in files.items():
-            dest = target / name
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(blob)
-        return data
+        raise ValueError("Runtime content mismatch")
+    cache = cache or path.parent
+    development = configuration == "development"
+    validate_licenses(files, cache)
+    bundle.check(files["Scripts/main.lua"], development)
+    with zipfile.ZipFile(download(cache, LOADER)) as loader:
+        validate_mod(files["dlls/main.dll"], loader.read("ue4ss/UE4SS.dll"), development)
+    for name, blob in files.items():
+        dest = target / name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(blob)
+    return data
 
 
 def download_runtime(sha, configuration, cache, target):

@@ -12,7 +12,7 @@ class Image:
         signature, machine, count, size, flags = unpack_from("<4sHH12xHH", data, pe)
         if (
             signature != b"PE\0\0"
-            or size < 128  # PE32+ uses 112 bytes before the export and import entries
+            or size < 128  # Export and import entries start after 112 bytes
             or pe + 24 + size + 40 * count > len(data)
             or machine != 0x8664
             or not flags & 0x2000
@@ -118,7 +118,19 @@ def validate_mod(data, ue, development=False):
         )
     ):
         raise ValueError("Mismatched mod configuration")
-    if not development and any(key in data for key in (b"human-factor.jsonl", b"health.json")):
+    if not development and any(
+        key in data
+        for key in (
+            b"human-factor.jsonl",
+            b"health.json",
+            b"learnedAt=",
+            b"stressResponse=",
+            b"recent{}=",
+            b"pendingCount=",
+            b"experiences=",
+            b"frameCost=",
+        )
+    ):
         raise ValueError("Development output in production mod")
     return imports
 

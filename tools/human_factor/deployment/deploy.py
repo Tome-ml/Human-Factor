@@ -72,13 +72,8 @@ def execute(args):
             win, HOME, incremental=args.incremental, finalize=args.finalize, recheck=args.recheck
         )
         return 2 if result and result["state"] == "issues detected" else 0
-    session = HOME / "session.json"
-    if (
-        command in ("install", "rollback", "junction")
-        and session.exists()
-        and not json.loads(session.read_text()).get("finalized")
-    ):
-        raise ValueError("Resolve the unfinished session with analyze --finalize first")
+    if command in ("install", "rollback", "junction"):
+        install.require_finalized(HOME)
     if (
         command in ("install", "play", "junction")
         and (mod.parent / "HumanFactor/dlls/main.dll").exists()

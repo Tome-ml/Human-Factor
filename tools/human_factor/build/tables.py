@@ -46,11 +46,8 @@ def generate(output):
         "roots": missions.DIRECTORIES,
     }
     encoded = json.dumps(data, separators=(",", ":"), sort_keys=True)
-    chunks = [encoded[i : i + 8000] for i in range(0, len(encoded), 8000)]
-    content = (
-        "constexpr char table_data[] =\n" + "\n".join('R"HF(' + c + ')HF"' for c in chunks) + ";\n"
-    )
-    write_changed(output, content)
+    chunks = (f'R"HF({encoded[i : i + 8000]})HF"' for i in range(0, len(encoded), 8000))
+    write_changed(output, "constexpr char table_data[] =\n" + "\n".join(chunks) + ";\n")
 
 
 if __name__ == "__main__":

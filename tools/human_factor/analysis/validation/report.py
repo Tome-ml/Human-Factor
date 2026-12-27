@@ -363,7 +363,7 @@ def display_recording(r):
         )
         if health.get("state") == "unavailable":
             print("Scans paused", stages.get("unavailable", {}).get("detail", "reason unavailable"))
-        for item in health["transitions"][-4:]:
+        for item in health.get("transitions", [])[-4:]:
             print(utc(item["time"]), item["event"], item["detail"])
     else:
         print("No independent runtime heartbeat in this recording.")
@@ -512,11 +512,12 @@ def display_recording(r):
         print("Recorded exclusions", dict(learning["rejections"]) or "none recorded")
         if learning["unpaired"]:
             print("Updates excluded without a unique earlier forecast", len(learning["unpaired"]))
-        for name, count in sorted(learning["targets"].items()):
-            group = [u for u in learning["updates"] if u["target"] == name]
+        for name, score in learning["scores"].items():
+            delta = score["meanUncertaintyChange"]
+            change = f"{delta:+.3f}" if delta is not None else "unavailable"
             print(
-                f"  {name}  n={count}  mean expectation {fmean(u['prediction'] for u in group):.3f} to {fmean(u['posterior'] for u in group):.3f}  "
-                f"mean uncertainty change {fmean(u['uncertaintyAfter'] - u['uncertaintyBefore'] for u in group):+.3f}"
+                f"  {name}  n={score['n']}  mean expectation {score['meanPrediction']:.3f} "
+                f"to {score['meanPosterior']:.3f}  mean uncertainty change {change}"
             )
         print("\nSOCIAL BEHAVIOR  ", dict(social["counts"]))
         changes = [
@@ -694,7 +695,10 @@ def display_recording(r):
         "\nLEARNING EFFECTIVENESS   Offline A without recall, B with recall, C with recall and learning"
     )
     if offline.get("compared"):
-        ab, bc = (sum(bool(d[k]) for d in offline["differences"]) for k in ("AB", "BC"))
+        ab = bc = 0
+        for difference in offline["differences"]:
+            ab += bool(difference["AB"])
+            bc += bool(difference["BC"])
         print(
             f"{offline['compared']} eligible proposals matched C   A/B {ab} changed   B/C {bc} changed   "
             f"{offline['mismatched']} mismatches excluded"

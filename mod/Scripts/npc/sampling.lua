@@ -1,9 +1,10 @@
 local life = require("core/session")
-local channel = life.channel
+local channel = life.channel --@debug
 local displayState = life.display --@debug
 local helpers = require("core/helpers")
 local telemetry = require("core/telemetry")
 local eligibility = require("npc/eligibility")
+local expressionOps = require("npc/expressions")
 local edits = require("npc/restoration").edits
 
 --@debug
@@ -12,11 +13,13 @@ local interventions = require("npc/interventions")
 local function combatSample(entry)
     local pawn, controller = entry.pawn, entry.controller
     local target = controller.TargetingComponent
-    local view = {}
+    local view, sample = {}, { time = life.gameSeconds }
     local eligible = helpers.attempt(eligibility.freeToAim, controller, pawn)
+    sample.freeToAim = eligible
     if type(eligible) == "boolean" then view[#view + 1] = "\"freeToAim\":" .. tostring(eligible) end
     local function add(key, value)
         if helpers.finite(value) then
+            sample[key] = value
             view[#view + 1] = helpers.quote(key) .. ":" .. helpers.number(value)
         end
     end
@@ -25,7 +28,6 @@ local function combatSample(entry)
     local changes = edits.responses[npc]
     local shot = changes and changes.HFShotConeScale
     local scale = combat and helpers.attempt(function() return combat.HFShotConeScale end)
-    npc.coneRead = scale
     add("coneScale", scale)
     if shot then
         add("coneBase", shot.base)
@@ -54,6 +56,7 @@ local function combatSample(entry)
         add("trackingSeconds", target.TimeTrackingTarget)
         visible = target.bCanSeeTarget
         if type(visible) == "boolean" then
+            sample.visible = visible
             view[#view + 1] = "\"visible\":" .. tostring(visible)
         end
     end
@@ -67,12 +70,14 @@ local function combatSample(entry)
         and weapon:IsA("/Script/ReadyOrNot.BaseWeapon")
         and helpers.same(weapon:GetOwner(), pawn)
     then
-        view[#view + 1] = "\"weapon\":" .. helpers.quote(weapon:GetClass():GetFName():ToString())
-        add("spreadPitch", weapon.SpreadPattern.Pitch)
-        add("spreadYaw", weapon.SpreadPattern.Yaw)
+        sample.weapon = weapon:GetClass():GetFName():ToString()
+        view[#view + 1] = "\"weapon\":" .. helpers.quote(sample.weapon)
+        local spread = weapon.SpreadPattern
+        add("spreadPitch", spread.Pitch)
+        add("spreadYaw", spread.Yaw)
         add("firstShotSpread", weapon.FirstShotSpread)
         add("velocitySpreadMultiplier", weapon.VelocitySpreadMultiplier)
-        -- Sampling cached rays can duplicate shots or miss bursts
+        -- Cached rays can repeat shots or hide bursts
         helpers.attempt(function()
             local now = life.gameSeconds
             if
@@ -120,7 +125,7 @@ local function combatSample(entry)
             end
             add("rangeM", range / 100)
             add("targetSpeed", helpers.groundSpeed(enemy))
-            -- Bone choice and tracking lag affect this angle during movement
+            -- Bone choice and tracking lag can skew aim error
             add(
                 "aimErrorDeg",
                 math.deg(
@@ -128,6 +133,7 @@ local function combatSample(entry)
                 )
             )
             if previous.baseline and npc.lastTrace.baseline then
+                sample.baseRay = true
                 view[#view + 1] = "\"baseRay\":true"
             end
             if
@@ -141,6 +147,7 @@ local function combatSample(entry)
             end
         end)
     end
+    npc.combatSample = sample
     return string.format("\"%d\":{%s}", entry.npc.id, table.concat(view, ","))
 end
 --@end
@@ -193,19 +200,30 @@ local function physicalState(entry, health, snapshot, stage)
     end
     if not cue then return end
     telemetry.emit(cue, string.format(",\"id\":%d,\"role\":\"%s\"", npc.id, npc.role))
-    npc.requiredSeq = life.sequence
     if not npc.fresh and stage ~= "surrendered" then
-        npc.pending = {
-            first = life.sequence,
-            last = life.sequence,
-            time = os.time(),
-            started = life.gameSeconds,
-        }
+        expressionOps.awaitResponse(npc)
+    else
+        npc.requiredSeq = life.sequence
     end
 end
 
+local function gridCell(id, pawn)
+    local position = pawn:K2_GetActorLocation()
+    return string.format(
+        "\"%d\":\"%d/%d/%d\"",
+        id,
+        math.floor(position.X / 600),
+        math.floor(position.Y / 600),
+        math.floor(position.Z / 250)
+    )
+end
+
+local function stunned(pawn)
+    return pawn:IsStunned()
+end
+
 return function(seen, observers, now, snapshot, scanError)
-    local fields = channel.adaptive and ',"mode":"adaptive"' or ',"mode":"shadow"' --@debug
+    local fields = channel.adaptive and ",\"mode\":\"adaptive\"" or ",\"mode\":\"shadow\"" --@debug
     --[[@production
     local fields = ""
     --]]
@@ -226,26 +244,11 @@ return function(seen, observers, now, snapshot, scanError)
             and not entry.npc.protected
             and entry.stage ~= "inactive"
         then
-            local place = helpers.attempt(function()
-                local position = entry.pawn:K2_GetActorLocation()
-                return string.format(
-                    "\"%d\":\"%d/%d/%d\"",
-                    id,
-                    math.floor(position.X / 600),
-                    math.floor(position.Y / 600),
-                    math.floor(position.Z / 250)
-                )
-            end)
+            local place = helpers.attempt(gridCell, id, entry.pawn)
             if place then places[#places + 1] = place end
             if
                 entry.eligible
-                and helpers.attempt(function()
-                    local a = entry.controller.CurrentActivity
-                    return eligibility.travelActivity(entry.controller, entry.pawn, a)
-                        and entry.pawn.bIsMoving == true
-                        and entry.pawn.bIsFleeing == false
-                        and entry.controller:GetMoveStatus() == 3
-                end)
+                and helpers.attempt(eligibility.civilianTravel, entry.controller, entry.pawn)
             then
                 travel[#travel + 1] = id
             end
@@ -256,7 +259,7 @@ return function(seen, observers, now, snapshot, scanError)
         local npc = entry.npc
         local when = npc.exposed
         local sustained = (when and life.gameSeconds and life.gameSeconds - when <= 2)
-            or helpers.attempt(function() return entry.pawn:IsStunned() end) == true
+            or helpers.attempt(stunned, entry.pawn) == true
         if sustained then
             exposed[#exposed + 1] = id
         end
@@ -266,13 +269,14 @@ return function(seen, observers, now, snapshot, scanError)
             engaged[#engaged + 1] = id
         end
         local stage = entry.stage or "unknown"
+        npc.combatSample = nil --@debug
         if
             npc.role == "suspect"
             and not npc.protected
             and (stage == "combat" or stage == "alert")
         then
             if stage == "alert" and npc.inSight == true then contacts[#contacts + 1] = id end
-            combatSamples[#combatSamples+1] = helpers.attempt(combatSample, entry) --@debug
+            combatSamples[#combatSamples + 1] = helpers.attempt(combatSample, entry) --@debug
         end
         helpers.attempt(physicalState, entry, health, snapshot, stage)
         stages[#stages + 1] = string.format("\"%d\":\"%s\"", id, stage)

@@ -14,7 +14,7 @@ from .verification import FAILED, INHERITED, MISSING, PENDING, SAME, SKIP, UNSUP
 
 PRESETS = Path("ReadyOrNot/Content/Blueprints/AI/ActionPresets")
 
-# Unconfirmed enum ordinals require asset mappings
+# Asset mappings resolve unconfirmed enum values
 MAPPED_ACTIONS = {"AP_Rally", "AP_Regroup"}
 # UAssetGUI writes this zero as a signed string
 TIMING_PRIORITIES = {"AP_WorldAction": 100, "AP_Regroup_HostileCiv": "+0"}

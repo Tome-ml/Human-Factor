@@ -1,7 +1,7 @@
 return {
     moraleStep = 0.012,
     moraleBudget = 0.02,
-    -- These MoraleDamageRate bounds cover every difficulty in build 155543
+    -- Bounds span all difficulties in build 155543
     minMoraleRate = 0.70118,
     maxMoraleRate = 1.15115,
     stressStep = 0.01,

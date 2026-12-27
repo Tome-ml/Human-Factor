@@ -1,4 +1,4 @@
-"""Package the production runtime and mod assets."""
+"""Check a runtime build or package the player ZIP"""
 
 import argparse
 import hashlib
@@ -11,10 +11,9 @@ from pathlib import Path
 
 from human_factor.assets import builder
 from human_factor.assets.blueprints import ARCHIVE
-from human_factor.assets.verification import fingerprint
 from human_factor.build import acquire, bundle
 from human_factor.build.acquire import INPUTS, RUNTIME, download, write_changed
-from human_factor.build.notices import notices, runtime_notices
+from human_factor.build.notices import notices, runtime_prefix
 from human_factor.build.pe import validate_mod, verify
 from human_factor.resources import PACKAGE
 
@@ -23,14 +22,13 @@ BIN = "ReadyOrNot/Binaries/Win64/"
 UE = BIN + "ue4ss/"
 MOD = UE + "Mods/HumanFactor/"
 PAK = "ReadyOrNot/Content/Paks/" + PACKAGE
-LICENSES = ("LICENSE", "Semblance-LICENSE", "Runtime-NOTICE")
+LICENSES = ("LICENSE", "NOTICE")
 MOD_FILES = ("dlls/main.dll", "Scripts/main.lua", "enabled.txt", *LICENSES)
 FILES = {
     BIN + "dwmapi.dll",
     UE + "UE4SS.dll",
     UE + "UE4SS-settings.ini",
     UE + "LICENSE",
-    MOD + "NOTICE",
     *(MOD + name for name in MOD_FILES),
     PAK,
 }
@@ -69,11 +67,13 @@ def loader_files(loader):
 
 
 def validate_licenses(licenses, cache):
+    prefix = runtime_prefix(cache)
+    notice = licenses["NOTICE"]
     if (
         licenses["LICENSE"].splitlines() != (ROOT / "LICENSE").read_bytes().splitlines()
-        or hashlib.sha256(licenses["Semblance-LICENSE"].replace(b"\r\n", b"\n")).hexdigest()
+        or not notice.startswith(prefix)
+        or hashlib.sha256(notice[len(prefix) :]).hexdigest()
         != "c24329a2d355103d1c4b73aaba64a6de18cbf82a55c0357fc887373c7e480844"
-        or licenses["Runtime-NOTICE"] != runtime_notices(cache)
     ):
         raise ValueError("Invalid runtime license or attribution")
 
@@ -85,21 +85,55 @@ def distribution_notices(cache, review):
     return b"Private local build. Redistribution has not been approved.\n\n" + legal
 
 
-def assemble(build, loader, pak, legal, *, fixture=False, development=False):
-    files = loader_files(loader)
-    synthetic = fixture and sys.platform != "win32"
-    runtime = {}
+def read_runtime(folder, *, synthetic=False):
+    files = {}
     for name in MOD_FILES:
         if synthetic and name == "dlls/main.dll":
-            runtime[name] = b"synthetic test DLL"
-        else:
-            runtime[name] = (build / "mod" / name).read_bytes()
+            files[name] = b"synthetic test DLL"
+            continue
+        path = folder / name
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f"Unexpected file {name}")
+        files[name] = path.read_bytes()
+        if (not files[name]) != (name == "enabled.txt"):
+            raise ValueError(f"Unexpected file size for {name}")
+    return files
+
+
+def assemble(
+    build,
+    loader,
+    pak,
+    legal,
+    *,
+    fixture=False,
+    development=False,
+    manifest=None,
+    from_archive=False,
+):
+    files = loader_files(loader)
+    synthetic = fixture and sys.platform != "win32"
+    if from_archive:
+        with zipfile.ZipFile(build) as archive:
+            runtime = {name: archive.read(MOD + name) for name in MOD_FILES}
+        runtime["NOTICE"] = runtime["NOTICE"].removesuffix(b"\n\n" + legal)
+    else:
+        runtime = read_runtime(build / "mod", synthetic=synthetic)
+    if manifest is not None and file_hashes(runtime) != manifest["sha256"]:
+        raise ValueError("Runtime changed during assembly")
     validate_licenses(runtime, loader.parent)
     bundle.check(runtime["Scripts/main.lua"], development)
+    version = acquire.project()["project"]["version"]
+    if development and f"DEV  {version}".encode() not in runtime["Scripts/main.lua"]:
+        raise ValueError(f"Expected Human Factor {version} inspector")
     if not synthetic:
         validate_mod(runtime["dlls/main.dll"], files[UE + "UE4SS.dll"], development)
+        if (version + "\0").encode("utf-16-le") not in runtime["dlls/main.dll"]:
+            raise ValueError(f"Expected Human Factor {version} native runtime")
+    runtime["NOTICE"] += b"\n\n" + legal
     files.update({MOD + name: data for name, data in runtime.items()})
-    return files | {MOD + "NOTICE": legal, PAK: pak}
+    files[PAK] = pak
+    return files
 
 
 def file_hashes(files):
@@ -107,18 +141,18 @@ def file_hashes(files):
 
 
 def verify_archive(target, hashes):
-    with zipfile.ZipFile(target) as result:
+    with target.open("rb") as source, zipfile.ZipFile(source) as result:
         if set(hashes) != FILES or result.namelist() != sorted(FILES):
             raise ValueError("Unexpected archive layout")
         for name, digest in hashes.items():
-            # ZIP checks each member's CRC at EOF
             try:
                 with result.open(name) as stream:
                     if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
                         raise ValueError(f"Extraction mismatch {name}")
             except zipfile.BadZipFile as error:
                 raise ValueError(f"Invalid archive member {name}: {error}") from error
-    return fingerprint(target)
+        source.seek(0)
+        return hashlib.file_digest(source, "sha256").hexdigest()
 
 
 def _write_archive(target, files, hashes):
@@ -165,32 +199,49 @@ def _save_archive(target, files, hashes=None):
         digest = _write_archive(candidate, files, hashes)
         if _write_archive(candidate, files, hashes) != digest:
             raise ValueError("Release archive changed between runs")
+        checksum = candidate.with_suffix(".zip.sha256")
+        checksum.write_text(f"{digest}  {target.name}\n", encoding="ascii")
+        verify_checksum(candidate, digest)
         candidate.replace(target)
-    target.with_suffix(".zip.sha256").write_text(f"{digest}  {target.name}\n", encoding="ascii")
+        checksum.replace(target.with_suffix(".zip.sha256"))
     verify_checksum(target, digest)
     return digest
 
 
+def cmake_value(settings, key):
+    values = [line.partition("=")[2] for line in settings if line.startswith(key + "=")]
+    if len(values) != 1 or not values[0]:
+        raise ValueError(f"Expected one value for {key} in CMakeCache.txt")
+    return values[0]
+
+
 def build_settings(build):
     settings = (build / "CMakeCache.txt").read_text(encoding="utf-8").splitlines()
-    cache = next(line.split("=", 1)[1] for line in settings if line.startswith("HF_CACHE:PATH="))
-    return Path(cache), settings
+    return Path(cmake_value(settings, "HF_CACHE:PATH")), settings
 
 
 def check(build):
     cache, settings = build_settings(build)
-    files = assemble(
-        build,
-        download(cache, RUNTIME),
-        b"synthetic test pak",
-        b"test notice",
-        fixture=True,
-        development="HF_DEVELOPMENT:BOOL=ON" in settings,
-    )
+    inputs = download(cache, RUNTIME), b"synthetic test pak", b"test notice"
+    dev = cmake_value(settings, "HF_DEVELOPMENT:BOOL") == "ON"
+    files = assemble(build, *inputs, fixture=True, development=dev)
     with tempfile.TemporaryDirectory(prefix="HF fixture ") as tmp:
+        notice = (build / "mod/NOTICE").read_bytes()
+        if files[MOD + "NOTICE"] != notice + b"\n\ntest notice":
+            raise ValueError("Incomplete distribution notice")
+        for damaged in (notice[1:], notice[:-1]):
+            try:
+                validate_licenses({"LICENSE": files[MOD + "LICENSE"], "NOTICE": damaged}, cache)
+            except ValueError:
+                continue
+            raise ValueError("Damaged runtime notice accepted")
         dest = Path(tmp) / "fixture.zip"
         archive(dest, files)
-        invalid = {MOD + name: b"" for name in (*LICENSES, "NOTICE")}
+        if assemble(dest, *inputs, fixture=True, development=dev, from_archive=True) != files:
+            raise ValueError("Archive differs from assembled inputs")
+        invalid = {MOD + name: b"" for name in LICENSES}
+        invalid[MOD + "Semblance-LICENSE"] = b"obsolete"
+        invalid[MOD + "Runtime-NOTICE"] = b"obsolete"
         invalid.update(
             {
                 BIN + name: b"unexpected"
@@ -234,13 +285,14 @@ def compile_project(source, build, *flags, testing=True):
     else:
         options.append("-DBUILD_TESTING=OFF")
     stamp = build / "configure.json"
+    encoded = json.dumps(options).encode()
     if (
-        not (build / "CMakeCache.txt").exists()
+        not (build / "CMakeCache.txt").is_file()
         or not stamp.is_file()
-        or json.loads(stamp.read_bytes()) != options
+        or stamp.read_bytes() != encoded
     ):
         run("cmake", *options)
-        stamp.write_text(json.dumps(options), encoding="utf-8")
+        write_changed(stamp, encoded)
     run("cmake", "--build", build, "--config", "Release", "--parallel", "3")
     if testing:
         run(
@@ -311,9 +363,9 @@ def approval(path):
 
 def release(build, out):
     cache, settings = build_settings(build)
-    if "HF_DEVELOPMENT:BOOL=OFF" not in settings:
+    if cmake_value(settings, "HF_DEVELOPMENT:BOOL") != "OFF":
         raise ValueError("Player releases require a production runtime")
-    if f"HF_SEMBLANCE_SHA256:INTERNAL={acquire.pin()['sha256']}" not in settings:
+    if cmake_value(settings, "HF_SEMBLANCE_SHA256:INTERNAL") != acquire.pin()["sha256"]:
         raise ValueError("Player releases require the pinned Semblance source")
     pak = builder.pack_mod(acquire.repak_tool(cache), ROOT / "pak")
     files = assemble(build, download(cache, RUNTIME), pak, notices(cache))

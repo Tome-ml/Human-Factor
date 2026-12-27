@@ -58,7 +58,7 @@ def observe_presets(archetype, expected, observed, errors):
 
 
 def confirmed_readback(proposal, attempt, action):
-    """Return None for missing evidence and False for failed checks."""
+    """None means missing evidence and False means failure"""
     if (
         attempt.get("confirmed") is not True
         or attempt.get("callOk") is False
@@ -115,7 +115,7 @@ def confirmed_readback(proposal, attempt, action):
 
 
 class Behavior:
-    def __init__(self, presets):
+    def __init__(self, presets, *, index_sources=True):
         self.presets = presets
         self.observed = {
             name + "." + field: "unobserved" for name, values in presets.items() for field in values
@@ -126,11 +126,13 @@ class Behavior:
         self.worlds = set()
         self.manual_switch = False
         self.native_outcomes = {}
-        self.sources, self.edits = {}, {}
+        self.sources = {} if index_sources else None
+        self.edits = {}
         self.break_at, self.lost = 0, {}
         self.held, self.confirmed_edits, self.attempts = set(), set(), {}
         self.readbacks, self.started = {}, {}
-        self.eligible, self.trials, self.pending, self.proposals, self.recent = {}, {}, {}, {}, {}
+        self.pending = set()
+        self.eligible, self.trials, self.proposals, self.recent = {}, {}, {}, {}
 
     def close_intervals(self, now, metrics):
         if now is not None:
@@ -143,6 +145,8 @@ class Behavior:
         metrics.counts["unclosed temporary edits"] += len(self.pending)
         metrics.counts["unlinked manual cleanup"] += len(self.trials)
         self.break_at = 0
+        self.edits.clear()
+        self.lost.clear()
         self.pending.clear()
         self.trials.clear()
         self.proposals.clear()
@@ -150,16 +154,15 @@ class Behavior:
         self.readbacks.clear()
         self.started.clear()
 
-    def observe(self, row, current_mode, metrics):
+    def index_source(self, row):
         event, current, index = row["event"], row["session"], row["seq"]
         actor = row.get("id")
-        counts, errors = metrics.counts, metrics.errors
         if event in ATTEMPTS or event in ("adminAttempt", "lost"):
             if not (row.get("unchanged") is True and row.get("confirmed") is False):
-                self.edits[current, actor] = index
+                self.edits[actor] = index
         if event == "lost":
-            self.lost[current, actor] = index
-        boundary = max(self.break_at, self.lost.get((current, actor), 0))
+            self.lost[actor] = index
+        boundary = max(self.break_at, self.lost.get(actor, 0))
         clock = row.get("gameSeconds")
         moment = clock if clock is not None else timestamp(row.get("utc"))
         self.sources[current, index] = (
@@ -167,7 +170,7 @@ class Behavior:
             actor,
             moment,
             clock is not None,
-            self.edits.get((current, actor), 0),
+            self.edits.get(actor, 0),
             boundary,
         )
         if event in (
@@ -206,10 +209,17 @@ class Behavior:
                 )
                 if k in row
             }
+
+    def observe(self, row, current_mode, metrics):
+        if self.sources is not None:
+            self.index_source(row)
+        event, actor, index = row["event"], row.get("id"), row["seq"]
+        counts, errors = metrics.counts, metrics.errors
         if event == "character" and self.presets:
             observe_presets(row.get("nativeArchetype"), self.presets, self.observed, errors)
         self.activity(row, current_mode, metrics)
         if event in ("character", "change", "lost"):
+            clock = row.get("gameSeconds")
             for field, link in (("morale", "moraleProposalSeq"), ("stress", "adjustmentSeq")):
                 check = self.readbacks.pop((actor, field), None)
                 if not check or row.get(link) != check[0] or not finite(clock) or clock <= check[1]:
@@ -221,7 +231,9 @@ class Behavior:
                         self.systems[field]["persisted"] += 1
                         metrics.stages["persisted"] += 1
                         metrics.measure("persistenceSeconds", clock - check[1])
-        trial_cleanup = self.manual(row, current_mode, metrics)
+        trial_cleanup = event in ("stressAdjustment", "manualEnd") and self.manual(
+            row, current_mode, metrics
+        )
         if event in ("runtimeError", "staleFrame", "frameRejected"):
             counts[event] += 1
             errors[row.get("operation") or event] += 1
@@ -423,7 +435,7 @@ class Behavior:
             and action not in ("face", "morale", "stress")
             and (readback or row.get("unchanged") is not True)
         ):
-            self.pending[actor, action, row["proposalSeq"]] = now
+            self.pending.add((actor, action, row["proposalSeq"]))
 
     def persistence(self, row, metrics):
         event, current, actor = row["event"], row["session"], row.get("id")
@@ -439,7 +451,7 @@ class Behavior:
                 return
             result = row.get("result") or "unknown"
             if result in ("restored", "revised", "native override", "expired"):
-                del self.pending[token]
+                self.pending.remove(token)
             else:
                 errors["cleanup"] += 1
             if field in ("MaxWalkSpeed", "MaxAcceleration"):
@@ -541,6 +553,8 @@ def proposals(row):
 def effects(rows, behavior):
     table = {name: dict.fromkeys(STEPS, 0) for name in FIELDS}
     for row in rows:
+        if row["event"] not in PROPOSALS:
+            continue
         for name in proposals(row):
             if name in table:
                 table[name]["proposed"] += 1
@@ -561,7 +575,7 @@ def effects(rows, behavior):
 def combat_psychology(rows, native):
     actors, previous, proposals = {}, {}, {}
     baselines, attempts, closures = defaultdict(list), Counter(), Counter()
-    cone, groups = Counter(), defaultdict(list)
+    cone, groups = Counter(), defaultdict(lambda: {False: [], True: []})
     last_seq = None
     sampled = False
     for row in rows:
@@ -618,9 +632,9 @@ def combat_psychology(rows, native):
                 elif stage == "alert" and i in contacts:
                     person["contactSamples"] += 1
                 elif person["samples"] and stage in ("calm", "suspicious") and perf:
-                    person["recovery"].append(dict(time=now, **perf))
+                    person["recovery"].append(dict(perf, time=now))
                 if stage in ("combat", "alert") and (view := combat.get(key)):
-                    person["native"].append(dict(time=now, **view))
+                    person["native"].append(dict(view, time=now))
                     if all(
                         finite(view.get(k))
                         for k in ("aimErrorDeg", "speed", "targetSpeed", "rangeM", "coneScale")
@@ -639,7 +653,7 @@ def combat_psychology(rows, native):
                                 else "still"
                             )
                             group = f"#{i} {view.get('weapon')} {band}-{band + 5}m {motion}"
-                            groups[group, applied].append(view["aimErrorDeg"])
+                            groups[group][applied].append(view["aimErrorDeg"])
                 if "\nK " in sample.get("proposal", ""):
                     try:
                         requested = frame_values(sample["proposal"])
@@ -658,7 +672,7 @@ def combat_psychology(rows, native):
                         )
                     )
                 if perf and (stage == "combat" or (stage == "alert" and i in contacts)):
-                    person["performance"].append(dict(time=now, stage=stage, **perf))
+                    person["performance"].append(dict(perf, time=now, stage=stage))
             previous = active
         if event == "responseProposal" and actor in actors and row.get("combatTiming") is True:
             field = row.get("field")
@@ -707,11 +721,8 @@ def combat_psychology(rows, native):
         persisted=scales(native.held),
     )
     rays = {
-        group: {
-            tag: summary(groups.get((group, flag), []))
-            for tag, flag in (("base", False), ("applied", True))
-        }
-        for group, _ in groups
+        group: {"base": summary(errors[False]), "applied": summary(errors[True])}
+        for group, errors in groups.items()
     }
     return dict(
         actors=actors,

@@ -13,7 +13,7 @@ local metrics = telemetry.metrics
 local edits = restoration.edits
 
 local function release(npc, final)
-    -- Restoration can't retry once we release the actor references
+    -- Final release leaves no chance to retry
     for _ = 1, final and 2 or 1 do
         interventions.clearResponse(npc)
         restoration.releaseLimit(npc, false)
@@ -38,18 +38,37 @@ local function releaseAll(final)
     end
 end
 
-local function applyLimit(changes, npc, target, field, base, value)
-    local key = changes[npc].key
-    ModRef:SetSharedVariable(key, string.format("%.17g %.17g", base, value))
+local function applyLimit(changes, npc, controller, change)
+    change.start, change.held = life.gameSeconds, 0
+    change.shadow = not channel.adaptive
+    if change.shadow then
+        changes[npc] = change
+        return
+    end
+    local target, field = change.object, change.field
+    local base, value, key = change.base, change.value, change.key
+    if not target:IsValid() or target:HasAnyFlags(helpers.templates) then return end
+    local pawn = changes == edits.cowers and target or restoration.movementOwner(target)
+    if
+        not pawn
+        or not helpers.possesses(controller, pawn)
+        or helpers.pawnKey(pawn) ~= npc.key
+        or ModRef:GetSharedVariable(key) ~= nil
+        or target[field] ~= base
+    then
+        return
+    end
+    local marker = string.format("%.17g %.17g", base, value)
+    ModRef:SetSharedVariable(key, marker)
+    change.marker, changes[npc] = marker, change
     local ok = pcall(function() target[field] = value end)
     local after = helpers.attempt(function() return target[field] end)
     if after ~= value or (not ok and after == base) then
-        -- Restoring an unconfirmed write could overwrite an engine update
-        local marker
-        if after ~= base then
-            marker = string.format("?%.17g %.17g %s", base, value, helpers.number(after))
+        -- Rollback could overwrite an engine update
+        if ModRef:GetSharedVariable(key) == marker then
+            local unresolved = after ~= base and ("?" .. marker .. " " .. helpers.number(after))
+            ModRef:SetSharedVariable(key, unresolved or nil)
         end
-        ModRef:SetSharedVariable(key, marker)
         changes[npc] = nil
     end
     return ok, after, ok and after == value
@@ -78,16 +97,15 @@ local function cowerDuration(controller, pawn, npc, now)
     local base = pawn.CivilianCowerActivityDuration
     local active = edits.cowers[npc]
     if active then
-        if base == active.expected then
-            active.held = helpers.elapsed(active)
-        elseif not active.shadow then
-            npc.cowerRetired = true
+        if base ~= (active.shadow and active.base or active.value) then
+            if not active.shadow then npc.cowerRetired = true end
+            return false
         end
-        return helpers.same(active.pawn, pawn)
+        active.held = helpers.elapsed(active)
+        return helpers.same(active.object, pawn)
             and active.decision == state.decision
             and pawn.bIsMoving == false
             and now < active.expires
-            and base == active.expected
     end
     if
         not npc.hesitating
@@ -120,21 +138,18 @@ local function cowerDuration(controller, pawn, npc, now)
             .. state.frameSeq
     )
     if not metrics.ready or frame ~= channel.incoming then return false end
-    local key = "HumanFactor.Cower." .. helpers.pawnKey(pawn)
-    edits.cowers[npc] = {
-        pawn = pawn,
-        key = key,
+    local proposal = life.sequence
+    local ok, after, confirmed = applyLimit(edits.cowers, npc, controller, {
+        object = pawn,
+        field = "CivilianCowerActivityDuration",
+        key = "HumanFactor.Cower." .. npc.key,
+        base = base,
+        value = duration,
         decision = state.decision,
         expires = now + 8,
-        expected = channel.adaptive and duration or base,
-        shadow = not channel.adaptive,
-        proposal = life.sequence,
-        start = life.gameSeconds,
-        held = 0,
-    }
-    if not channel.adaptive then return true end
-    local ok, after, confirmed =
-        applyLimit(edits.cowers, npc, pawn, "CivilianCowerActivityDuration", base, duration)
+        proposal = proposal,
+    })
+    if ok == nil then return not channel.adaptive end
     if confirmed then
         expressionOps.mute(npc, 8, "hesitation")
     else
@@ -146,7 +161,7 @@ local function cowerDuration(controller, pawn, npc, now)
         string.format(
             ",\"id\":%d,\"proposalSeq\":%d,\"action\":\"cowerDuration\",\"callOk\":%s,\"before\":%s,\"after\":%s,\"confirmed\":%s",
             npc.id,
-            life.sequence,
+            proposal,
             tostring(ok),
             helpers.number(base),
             helpers.number(after),
@@ -172,12 +187,7 @@ local function walking(controller, pawn)
         pawn.bMovementLocked ~= false
         or pawn.bIsWaiting ~= false
         or controller:GetActivityQueueCount() ~= 0
-    then
-        return false
-    end
-    -- An active path doesn't guarantee the pawn is moving
-    if
-        controller:GetMoveStatus() ~= 3
+        or controller:GetMoveStatus() ~= 3
         or pawn.bIsMoving ~= true
         or controller:IsMoving() ~= true
     then
@@ -257,7 +267,8 @@ local function modulate(controller, pawn, npc, yielding, now)
     if not helpers.same(controller.CurrentActivity, npc.activity) then return false end
     local episode = npc.activity:GetAddress()
     if limit then
-        if not helpers.same(move, limit.move) or base ~= limit.cap then
+        local expected = limit.shadow and limit.base or limit.value
+        if not helpers.same(move, limit.object) or base ~= expected then
             npc.paceRetired = true
             return false
         end
@@ -267,17 +278,13 @@ local function modulate(controller, pawn, npc, yielding, now)
             limit.persisted = true
             telemetry.emit("paceHeld", ",\"id\":" .. npc.id .. restoration.persistence(limit))
         end
-        return now - limit.since < 2
+        return now - limit.start < 2
     elseif npc.yieldEpisode == episode or now < (npc.yieldUntil or 0) then
         return false
     end
-    -- Sixteenths round-trip exactly through engine floats
+    -- Engine floats store sixteenths exactly
     local cap = math.floor(base * (1 - percent / 100) * 16) / 16
-    local key = "HumanFactor.Pace." .. helpers.pawnKey(pawn)
-    --@debug
-    npc.paceText = string.format("%s  %s -%d%%", context, field, percent)
-    npc.proposal = npc.paceText
-    --@end
+    npc.proposal = string.format("%s  %s -%d%%", context, field, percent) --@debug
     telemetry.emit(
         "paceProposal",
         string.format(
@@ -297,20 +304,18 @@ local function modulate(controller, pawn, npc, yielding, now)
     )
     npc.yieldUntil, npc.yieldEpisode = now + 3, episode
     if not metrics.ready or frame ~= channel.incoming then return false end
-    edits.limits[npc] = {
-        move = move,
-        since = now,
-        key = key,
-        cap = channel.adaptive and cap or base,
+    local proposal = life.sequence
+    local ok, after, confirmed = applyLimit(edits.limits, npc, controller, {
+        object = move,
+        field = field,
+        key = "HumanFactor.Pace." .. npc.key,
+        base = base,
+        value = cap,
         context = context,
         episode = episode,
-        shadow = not channel.adaptive,
-        proposal = life.sequence,
-        start = life.gameSeconds,
-        held = 0,
-    }
-    if not channel.adaptive then return true end
-    local ok, after, confirmed = applyLimit(edits.limits, npc, move, field, base, cap)
+        proposal = proposal,
+    })
+    if ok == nil then return not channel.adaptive end
     if not confirmed then npc.paceRetired = true end
     telemetry.interventionResult(npc, field, ok, base, after, confirmed)
     telemetry.emit(
@@ -318,7 +323,7 @@ local function modulate(controller, pawn, npc, yielding, now)
         string.format(
             ",\"id\":%d,\"proposalSeq\":%d,\"after\":%s,\"callOk\":%s,\"confirmed\":%s",
             npc.id,
-            life.sequence,
+            proposal,
             helpers.number(after),
             tostring(ok),
             tostring(confirmed)

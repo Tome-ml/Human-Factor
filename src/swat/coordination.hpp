@@ -1,9 +1,10 @@
 #pragma once
 #include "exploration.hpp"
 #include "navigation.hpp"
+#include <string_view>
 
 namespace hf {
-// Requests carry values because Unreal objects require game-thread access
+// Unreal object access requires the game thread
 class Coordination {
     Navigation routes;
     Exploration exploration;
@@ -15,6 +16,6 @@ class Coordination {
 
 public:
     bool configure(std::string value);
-    std::string evaluate(const std::string &request);
+    std::string evaluate(std::string_view request);
 };
 } // namespace hf

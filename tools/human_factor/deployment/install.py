@@ -1,3 +1,4 @@
+import hashlib
 import json
 import os
 import re
@@ -30,15 +31,29 @@ def conflicts(paks, package=None):
     return sorted(candidates)
 
 
-def transfer(source, target, expected=None):
+def source_digest(source):
+    return hashlib.sha256(source).hexdigest() if isinstance(source, bytes) else digest(source)
+
+
+def transfer(source, target, expected=None, *, replace=True, previous=None):
     target.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=target.parent) as folder:
         copy = Path(folder) / "replacement"
-        shutil.copyfile(source, copy)
+        if isinstance(source, bytes):
+            copy.write_bytes(source)
+        else:
+            shutil.copyfile(source, copy)
         copied = digest(copy)
-        if copied != digest(source) or expected is not None and copied != expected:
+        if copied != source_digest(source) or expected is not None and copied != expected:
             raise ValueError(f"Copy failed for {target}")
-        copy.replace(target)
+        if previous is not None and current_digest(target) != previous:
+            raise ValueError(f"Target changed during transfer: {target}")
+        if replace:
+            copy.replace(target)
+        elif os.name == "nt":
+            copy.rename(target)
+        else:
+            target.hardlink_to(copy)
         return copied
 
 
@@ -49,7 +64,10 @@ def managed(root, path):
 
 
 LEGACY = {f"Scripts/HF_{name}.lua" for name in ("Access", "Assistance", "Crew", "Tasks")}
-LEGACY_NOTICE = Path("Binaries/Win64/ue4ss/Mods/HumanFactor/Semblance-NOTICE")
+LEGACY_NOTICES = {
+    Path("Binaries/Win64/ue4ss/Mods/HumanFactor") / name
+    for name in ("Semblance-NOTICE", "Semblance-LICENSE", "Runtime-NOTICE")
+}
 
 
 def linked(path):
@@ -179,11 +197,11 @@ def upgrade_slot(game, backup, old, mod, mode):
     if mode == "managed":
         expected.update(mod / name for name in RUNTIME)
     _, installed = verified_changes(game, backup, mode)
-    for path in installed:
-        if path in expected:
-            expected.remove(path)
-        elif mode != "managed" or path not in {mod / name for name in LEGACY}:
-            raise ValueError(f"Unrecognized managed path {path}")
+    legacy = {mod / name for name in LEGACY} if mode == "managed" else set()
+    unexpected = installed.keys() - expected - legacy
+    if unexpected:
+        raise ValueError(f"Unrecognized managed path {min(unexpected)}")
+    expected.difference_update(installed)
     if any(path.exists() for path in expected) or package in expected:
         raise ValueError("Untracked files in the previous installation")
     return managed(backup, backup / "next")
@@ -225,6 +243,12 @@ def managed_package(game, path):
     )
 
 
+def require_finalized(home):
+    session = home / "session.json"
+    if session.exists() and not json.loads(session.read_bytes()).get("finalized"):
+        raise ValueError("Finalize the previous session with human-factor analyze --finalize first")
+
+
 def current_backup(home):
     backup = managed(home, home / "rollback")
     while backup.exists() and (backup / "next").exists():
@@ -232,7 +256,7 @@ def current_backup(home):
     return backup
 
 
-def rollback(game, backup, *, distribution=None):
+def rollback(game, backup, *, distribution=None, applied=None):
     managed(backup.parent, backup)
     manifest = managed(backup, backup / "restore.json")
     record = json.loads(manifest.read_text(encoding="utf-8"))
@@ -267,7 +291,7 @@ def rollback(game, backup, *, distribution=None):
         path = managed(game, game / name)
         saved = managed(backup, backup / name)
         flat = distribution and path == game / "Binaries/Win64/UE4SS.dll" and before and not after
-        notice = distribution and path == game / LEGACY_NOTICE
+        notice = distribution and path.relative_to(game) in LEGACY_NOTICES
         if path in targets or not (
             path in runtime or managed_package(game, path) or flat or notice
         ):
@@ -280,9 +304,12 @@ def rollback(game, backup, *, distribution=None):
             tracked.add(saved)
         if current == before:
             continue
-        if current != after:
+        if current != after and not (distribution and current is None):
             raise ValueError(f"Changed since installation, refusing to overwrite {name}")
-        restore.append((path, saved, before, after))
+        # A matching file can appear before the installer writes it
+        if applied is not None and path not in applied:
+            continue
+        restore.append((path, saved, before, current))
     if game / "Content/Paks" / PACKAGE not in targets or distribution and not runtime <= targets:
         raise ValueError("Backup is missing the installed package")
     for entry in backup.rglob("*"):
@@ -290,13 +317,21 @@ def rollback(game, backup, *, distribution=None):
             raise ValueError(f"Unexpected backup entry {entry}")
     if destination:
         link_directory(mod, Path(destination))
-    for path, saved, before, after in restore:
-        if current_digest(path) != after:
+    for path, saved, before, expected in restore:
+        if current_digest(path) != expected:
             raise ValueError(f"Target changed during rollback: {path}")
         if before:
-            transfer(saved, path, before)
+            transfer(saved, path, before, replace=expected is not None, previous=expected)
         else:
             path.unlink()
+    for name, before, _ in record["changes"]:
+        path = managed(game, game / name)
+        if current_digest(path) != before:
+            if applied is not None and path not in applied:
+                raise ValueError(
+                    f"Unexpected change to {path}. Review the backup before retrying rollback."
+                )
+            raise ValueError(f"Restored file differs from backup: {name}")
     for entry in tracked - {manifest}:
         entry.unlink(missing_ok=True)
     manifest.unlink()
@@ -354,7 +389,7 @@ def commit(
         for path, source in sources.items():
             name = str(path.relative_to(game))
             before = transfer(path, Path(tmp) / name) if path.is_file() else None
-            after = digest(source) if source else None
+            after = source_digest(source) if source is not None else None
             if distribution and after != distribution.get(path):
                 raise ValueError(f"File differs from distribution manifest: {path}")
             changes.append((name, before, after))
@@ -365,20 +400,22 @@ def commit(
             record["receipt"] = transfer(receipt, Path(tmp) / "installed.json")
         (Path(tmp) / "restore.json").write_text(json.dumps(record), encoding="utf-8")
         Path(tmp).rename(backup)
+    applied = set()
     try:
         if junction_target:
             if mod.resolve(strict=True) != junction_target:
                 raise ValueError("Development link changed")
             unlink_directory(mod)
-        for (target, source), (_, before, after) in zip(sources.items(), changes):
+        for (target, source), (_, before, after) in zip(sources.items(), changes, strict=True):
             if current_digest(target) != before:
                 raise ValueError(f"Target changed during installation: {target}")
             if before == after:
                 continue
-            if source:
-                transfer(source, target, after)
+            if source is not None:
+                transfer(source, target, after, replace=before is not None, previous=before)
             else:
                 target.unlink()
+            applied.add(target)
         for name, _, after in changes:
             path = game / name
             if current_digest(path) != after:
@@ -391,6 +428,6 @@ def commit(
         ):
             raise ValueError("Installed package differs from receipt")
     except BaseException:
-        rollback(game, backup, distribution=distribution)
+        rollback(game, backup, distribution=distribution, applied=applied)
         raise
     print("Installed and verified", PACKAGE, mode, "Backup", backup)

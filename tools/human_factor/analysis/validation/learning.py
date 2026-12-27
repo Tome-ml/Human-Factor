@@ -10,6 +10,12 @@ from human_factor.reference import observations
 
 from .report import finite, summary
 
+NEUTRAL = Expectation()
+
+
+def matches_estimate(value, expected):
+    return finite(value) and abs(value - expected) <= 1e-8
+
 
 def valid_model(row):
     if not isinstance(row.get("source"), str):
@@ -64,6 +70,18 @@ def valid_model(row):
     )
 
 
+def _witnessed(actor, row):
+    return (
+        row.get("influenced") is False
+        and row.get("sense") == "sight"
+        and observations.valid_index(row.get("sender"))
+        and row["sender"] != actor
+        and observations.valid_index(row.get("episode"))
+        and isinstance(row.get("expression"), str)
+        and row["expression"] in SOCIAL
+    )
+
+
 def native_outcome(actor, raw, target, start, origin, prior):
     outcome = None
     cue = raw.get("expression")
@@ -75,12 +93,14 @@ def native_outcome(actor, raw, target, start, origin, prior):
         and raw.get("influenced") is not False
     ):
         return None
+    if raw["event"] == "socialSignal" and not _witnessed(actor, raw):
+        return None
     if raw["event"] == "socialSignal" and target == learn.EXPRESSION:
         outcome = learn.EXPRESSIONS.get(cue)
     elif (raw["event"] == "socialSignal" and target == learn.WITNESS) or (
         raw["event"] == "nativeResponse" and target == learn.RESPONSE
     ):
-        if cue in ("flight", "cooperation") and not raw.get("influenced"):
+        if cue in ("flight", "cooperation"):
             outcome = cue == "flight"
     elif (
         target == learn.PLAYER and raw["event"] == "playerNoise" and raw.get("localPlayer") is True
@@ -92,7 +112,12 @@ def native_outcome(actor, raw, target, start, origin, prior):
         and raw.get("eligible") is True
     ):
         outcome = raw.get("stationary")
-    elif target in learn.PAUSES and raw["event"] == "earlyResponse" and raw.get("cueSeq") == start:
+    elif (
+        target in learn.PAUSES
+        and raw["event"] == "earlyResponse"
+        and observations.valid_index(raw.get("cueSeq"))
+        and raw["cueSeq"] == start
+    ):
         source = origin.get("event")
         initial = origin.get("hesitating")
         if (
@@ -104,12 +129,7 @@ def native_outcome(actor, raw, target, start, origin, prior):
             and finite(raw.get("gameSeconds"))
             and finite(origin.get("gameSeconds"))
             and 0.2499 <= raw["gameSeconds"] - origin["gameSeconds"] <= 1.0001
-            and (
-                source != "socialSignal"
-                or origin.get("sense") == "sight"
-                and origin.get("influenced") is False
-                and origin.get("sender") not in (actor, None)
-            )
+            and (source != "socialSignal" or _witnessed(actor, origin))
         ):
             outcome = raw.get("hesitating")
     elif (
@@ -123,13 +143,16 @@ def native_outcome(actor, raw, target, start, origin, prior):
         if target == learn.DIRECTION:
             if (
                 raw.get("eligible") is True
+                and finite(raw.get("previousStress"))
                 and raw.get("previousStress") == before
+                and isinstance(raw.get("stage"), str)
                 and raw.get("stage") in DEMAND
                 and before != after
             ):
                 outcome = after > before
         elif (
-            origin.get("stress") == before
+            finite(origin.get("stress"))
+            and origin.get("stress") == before
             and origin.get("event") == raw["event"]
             and abs(before - after) > 1e-5
         ):
@@ -143,16 +166,15 @@ class Learning:
         self.outcomes = defaultdict(Counter)
         self.predictions = {}
         self.witnesses = set()
-        self.observed_episodes, self.closed = set(), set()
-        self.sequence = {}
+        self.closed = set()
         self.missions, self.variants, self.traits = set(), set(), set()
         self.begin_world(None)
 
     def begin_world(self, name):
         self.current = name
         self.highwater = 0
-        self.posterior = {}
-        self.seen, self.first, self.learned, self.emotional = set(), {}, {}, {}
+        self.posterior, self.sequence, self.observed_episodes = {}, {}, set()
+        self.first, self.learned, self.emotional = {}, {}, {}
         self.forecasts, self.accepted, self.awaiting = {}, {}, {}
 
     def officer_forecast(self, row, admin, metrics):
@@ -214,28 +236,25 @@ class Learning:
         if self.current != current:
             self.closed.add(self.current)
             self.begin_world(current)
-        key = current, actor
         if (
             current in self.closed
             or row["seq"] < self.highwater
-            or row["seq"] <= self.sequence.get(key, 0)
+            or row["seq"] <= self.sequence.get(actor, 0)
         ):
             metrics.errors["invalid prediction order"] += 1
             return
         self.highwater = row["seq"]
-        self.sequence[key] = row["seq"]
+        self.sequence[actor] = row["seq"]
         if current not in native.worlds:
             metrics.errors["unmatched model world"] += 1
             return
-        if actor not in self.seen:
-            self.seen.add(actor)
+        if actor not in self.first:
+            self.first[actor] = now
             metrics.counts["characters"] += 1
             metrics.counts["resolved archetypes"] += int(bool(row.get("nativeContext")))
             if row.get("role") in ("civilian", "suspect") and not row.get("nativeContext"):
                 metrics.counts["fallback archetypes"] += 1
             metrics.counts["unknown mission"] += int(not row.get("mission"))
-            if now is not None:
-                self.first[actor] = now
         if isinstance(row.get("world"), str):
             self.variants.add(row["world"])
         if row.get("mission"):
@@ -350,20 +369,17 @@ class Learning:
         ):
             metrics.errors["unmatched native outcome"] += 1
             return
-        prior = self.posterior.get(token, Expectation())
+        prior = self.posterior.get(token, NEUTRAL)
         after = prior.updated(outcome, learn.RETENTION, 0.5 if update.get("witnessed") else 1.0)
-        expected = dict(
-            prediction=prior.probability,
-            uncertainty=prior.uncertainty,
-            posterior=after.probability,
-            posteriorUncertainty=after.uncertainty,
-            observations=after.observations,
-            evidence=after.support,
-        )
+        uncertainty = prior.uncertainty
         if (
-            any(not finite(update.get(k)) or abs(update[k] - v) > 1e-8 for k, v in expected.items())
-            or not finite(prediction[1].get("sd"))
-            or abs(prediction[1]["sd"] - prior.uncertainty) > 1e-8
+            not matches_estimate(update.get("prediction"), prior.probability)
+            or not matches_estimate(update.get("uncertainty"), uncertainty)
+            or not matches_estimate(update.get("posterior"), after.probability)
+            or not matches_estimate(update.get("posteriorUncertainty"), after.uncertainty)
+            or not matches_estimate(update.get("observations"), after.observations)
+            or not matches_estimate(update.get("evidence"), after.support)
+            or not matches_estimate(prediction[1].get("sd"), uncertainty)
             or update.get("priorCount", prior.observations) != prior.observations
             or update.get("coldStart", prior.observations == 0) != (prior.observations == 0)
         ):
@@ -373,16 +389,6 @@ class Learning:
             episode = current, raw.get("sender"), raw.get("episode")
             if (
                 episode[1:] != (update.get("sender"), update.get("episode"))
-                or raw.get("influenced") is not False
-                or raw.get("sense") != "sight"
-            ):
-                metrics.errors["unverified witness"] += 1
-                return
-            if (
-                type(episode[1]) is not int
-                or episode[1] == actor
-                or type(episode[2]) is not int
-                or episode[2] <= 0
                 or (actor, episode) in self.observed_episodes
             ):
                 metrics.errors["unverified witness"] += 1
@@ -394,36 +400,31 @@ class Learning:
         self.check_forecasts(actor, update, metrics)
         self.outcomes[target]["accepted"] += 1
         self.outcomes[target]["after restoration"] += update.get("afterRestoration") is True
-        self.outcomes[target][
-            {True: "eligible", False: "ineligible", None: "unknown"}[row.get("eligible")]
-        ] += 1
+        eligible = row.get("eligible")
+        status = "unknown" if eligible is None else "eligible" if eligible else "ineligible"
+        self.outcomes[target][status] += 1
         if isinstance(row.get("stage"), str):
             self.outcomes[target]["stage " + row["stage"]] += 1
         self.accepted[token] = start
         if actor not in self.learned:
             self.learning["characters"] += 1
-            if actor in self.first and now is not None:
+            if self.first.get(actor) is not None and now is not None:
                 metrics.measure("firstUpdateSeconds", now - self.first[actor])
         self.learned[actor] = row["seq"]
         if now is not None:
             self.awaiting[actor] = now
         self.learning["accepted"] += 1
         self.learning["cold start"] += prior.observations == 0
-        self.learning[
-            {True: "eligible", False: "ineligible", None: "eligibility unknown"}[
-                row.get("eligible")
-            ]
-        ] += 1
+        self.learning["eligibility unknown" if eligible is None else status] += 1
 
     def check_forecasts(self, actor, update, metrics):
         for label, issued in update.get("forecasts", {}).items():
             token = actor, label
-            prior = self.posterior.get(token, Expectation())
-            expected = dict(
-                p=prior.probability, sd=prior.uncertainty, windowSeconds=learn.horizon(label)
-            )
-            if any(
-                not finite(issued.get(k)) or abs(issued[k] - v) > 1e-8 for k, v in expected.items()
+            prior = self.posterior.get(token, NEUTRAL)
+            if (
+                not matches_estimate(issued.get("p"), prior.probability)
+                or not matches_estimate(issued.get("sd"), prior.uncertainty)
+                or not matches_estimate(issued.get("windowSeconds"), learn.horizon(label))
             ):
                 self.forecasts.pop(token, None)
                 metrics.errors["unmatched prediction"] += 1
@@ -452,7 +453,7 @@ STATES = (
 
 def research(rows, behavior, issues):
     people, decisions, forecasts, outcomes, social = {}, [], {}, [], []
-    unpaired = []
+    unpaired, by_target = [], defaultdict(list)
     rejected, points, active, previous = Counter(), defaultdict(list), {}, {}
     native_ticks = evaluations = ticks = adaptive_ticks = frames = 0
     complete_ticks = True
@@ -521,13 +522,15 @@ def research(rows, behavior, issues):
             ticks += 1
             adaptive_ticks += row.get("mode") == "adaptive"
             complete_ticks &= "diagnostic" in row
-            samples = row.get("diagnostic") or {}
+            samples = (row.get("diagnostic") or {}).items()
             native_ticks += len(samples)
         else:
             frames += event == "frameReceived"
-            samples = {row.get("modelActor", actor): row["model"]} if row.get("model") else {}
-            evaluations += int(row.get("evaluated") is True)
-        for key, data in samples.items():
+            evaluations += row.get("evaluated") is True
+            if not row.get("model"):
+                continue
+            samples = ((row.get("modelActor", actor), row["model"]),)
+        for key, data in samples:
             key = int(key)
             if key not in people or not isinstance(data, dict) or "fear" not in data:
                 continue
@@ -548,7 +551,7 @@ def research(rows, behavior, issues):
                 person["decisions"] += 1
                 person["labels"][label] += 1
                 person["recalls"] += int(recalled)
-                decisions.append(dict(id=key, seq=seq, recalled=recalled, **decision))
+                decisions.append(dict(decision, id=key, seq=seq, recalled=recalled))
                 if signal := awaiting_response.pop(key, None):
                     signal["nextHesitationChange"] = decision["hesitation"] - signal["hesitation"]
                 if event == "socialSignal":
@@ -568,7 +571,7 @@ def research(rows, behavior, issues):
             for update in data.get("learning", []):
                 target = update["target"]
                 if "issued" in update:
-                    forecasts[key, target, seq] = dict(id=key, issuedAt=now, **update)
+                    forecasts[key, target, seq] = dict(update, id=key, issuedAt=now)
                 elif "rejected" in update:
                     rejected[update["rejected"]] += 1
                 elif "posterior" in update:
@@ -584,11 +587,12 @@ def research(rows, behavior, issues):
                         and type(update.get("outcome")) is bool
                     )
                     resolved.add(token)
-                    record = dict(id=key, paired=paired, observedAt=now, **update)
+                    record = dict(update, id=key, paired=paired, observedAt=now)
                     if not paired:
                         unpaired.append(record)
                         continue
                     outcomes.append(record)
+                    by_target[target].append(record)
                     person["updates"] += 1
 
     for _, actor, proposal, field in sorted(behavior.confirmed_edits):
@@ -621,25 +625,28 @@ def research(rows, behavior, issues):
     labels = sum(len(p["labels"]) for p in people.values())
     signals["accepted"] = len(social)
     signals["rejected"] = signals["witnessed"] - len(social)
-    by_target = defaultdict(list)
-    for update in outcomes:
-        by_target[update["target"]].append(update)
     targets = {}
-    for target, observations_for_target in sorted(by_target.items()):
-        losses, baseline, times, positives = [], [], [], [0]
-        for u in observations_for_target:
+    for target, group in sorted(by_target.items()):
+        baseline, times, positives = [], [], [0]
+        for u in group:
             outcome = u["outcome"]
-            losses.append((u["prediction"] - outcome) ** 2)
-            # The baseline excludes outcomes unknown at forecast time
+            # Only outcomes known at forecast time count
             issued = forecasts[u["id"], target, u["forecastSeq"]]["issuedAt"]
             n = bisect_left(times, issued)
             baseline.append(((positives[n] + 1) / (n + 2) - outcome) ** 2)
             times.append(u["observedAt"])
             positives.append(positives[-1] + outcome)
         targets[target] = dict(
-            n=len(losses),
+            n=len(group),
+            meanPrediction=fmean(u["prediction"] for u in group),
+            meanPosterior=fmean(u["posterior"] for u in group),
+            meanUncertaintyChange=(
+                fmean(u["uncertaintyAfter"] - u["uncertaintyBefore"] for u in group)
+                if all("uncertaintyAfter" in u and "uncertaintyBefore" in u for u in group)
+                else None
+            ),
             positive=positives[-1],
-            brier=fmean(losses),
+            brier=fmean((u["prediction"] - u["outcome"]) ** 2 for u in group),
             priorRateBrier=fmean(baseline),
             neutralBrier=0.25,
         )
@@ -662,7 +669,7 @@ def research(rows, behavior, issues):
             accepted=len(outcomes),
             characters=sum(p["updates"] > 0 for p in people.values()),
             witnessed=sum(u["witnessed"] for u in outcomes),
-            targets=Counter(u["target"] for u in outcomes),
+            targets=Counter({name: len(group) for name, group in by_target.items()}),
             predictions=list(forecasts.values()),
             updates=outcomes,
             unpaired=unpaired,
@@ -685,7 +692,7 @@ def combat_step(target, before, limit):
 
 
 def linked_edits(rows, behavior, differences, updates):
-    # Face IDs reveal neither blend nor duration
+    # Face IDs omit blend and duration
     channels = {
         "face": ("face",),
         "morale": ("cooperation", "hesitationMs"),
@@ -700,18 +707,30 @@ def linked_edits(rows, behavior, differences, updates):
         "MaxWalkSpeed": ("pace",),
         "MaxAcceleration": ("pace",),
     }
+    if not behavior.confirmed_edits:
+        return []
     changed = {(d["seq"], d["id"]): d["BC"] for d in differences if d["BC"]}
-    indexed = {r["seq"]: r for r in rows}
     accepted = {(u["id"], u["seq"]) for u in updates if u.get("paired") is True}
-    ends = {
-        (r.get("id"), r.get("proposalSeq"), r.get("field")): r.get("result")
-        for r in rows
-        if r["event"] in ("responseEnd", "restoration")
-    }
+    if not changed or not accepted:
+        return []
+    proposals = {seq for _, _, seq, _ in behavior.confirmed_edits}
+    needed = proposals | {seq for seq, _ in changed}
+    indexed, ends = {}, {}
+    for row in rows:
+        if row["seq"] in needed:
+            indexed[row["seq"]] = row
+        if row["event"] in ("responseEnd", "restoration") and row.get("proposalSeq") in proposals:
+            ends[row.get("id"), row["proposalSeq"], row.get("field")] = row.get("result")
     linked = []
     for session, actor, seq, field in sorted(behavior.confirmed_edits):
         proposal = indexed[seq]
         frame = proposal.get("frameSeq") or proposal.get("tickSeq")
+        delta = changed.get((frame, actor))
+        if not delta:
+            continue
+        channel = next((k for k in channels.get(field, ()) if k in delta), None)
+        if not channel:
+            continue
         source = indexed.get(frame, {})
         sample = (source.get("diagnostic") or {}).get(str(actor))
         if not sample and source.get("modelActor", source.get("id")) == actor:
@@ -719,15 +738,13 @@ def linked_edits(rows, behavior, differences, updates):
         if not sample:
             continue
         evidence = sample.get("evidenceSeq")
-        delta = changed.get((frame, actor), {})
-        channel = next((k for k in channels.get(field, ()) if k in delta), None)
         if channel == "face" and proposal.get("face") != delta[channel][1]:
             continue
         if channel == "pace" and proposal.get("context") in ("task spacing", "player spacing"):
             b, c = (min(19, value + 4) for value in delta[channel])
             if b == c:
                 continue
-        if channel and proposal.get("combatTiming"):
+        if proposal.get("combatTiming"):
             before = proposal.get("previousPercent")
             if not finite(before):
                 continue
@@ -735,7 +752,7 @@ def linked_edits(rows, behavior, differences, updates):
             b, c = (combat_step(target, before, limit) for target in delta[channel])
             if b == c or c != proposal.get("appliedPercent"):
                 continue
-        if channel and (actor, evidence) in accepted and evidence <= frame < seq:
+        if (actor, evidence) in accepted and evidence <= frame < seq:
             linked.append(
                 dict(
                     id=actor,

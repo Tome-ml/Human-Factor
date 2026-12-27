@@ -2,7 +2,7 @@ import os
 import subprocess
 import sys
 import sysconfig
-from importlib.metadata import distribution, version
+from importlib.metadata import distribution
 from importlib.resources import files
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -13,10 +13,10 @@ from human_factor.resources import ROOT, RUNTIME, builder_sources, runtime_sourc
 
 def build(output):
     try:
-        compatible = sys.version_info[:2] == (3, 12) and version("pyinstaller") == "6.16.0"
+        installer = distribution("pyinstaller")
     except ModuleNotFoundError:
-        compatible = False
-    if not compatible:
+        installer = None
+    if sys.version_info[:2] != (3, 12) or not installer or installer.version != "6.16.0":
         raise SystemExit("Use Python 3.12 and PyInstaller 6.16.0 in a clean build environment")
     if (output / "HumanFactor").exists():
         raise SystemExit("Choose an unused destination")
@@ -38,15 +38,15 @@ def build(output):
     resources["human_factor/analysis/probe.lua"] = ROOT / "analysis/probe.lua"
     model = Path(files("semblance")).resolve()
     model_dist = distribution("tome-ml-semblance")
-    if model_dist.version != "0.1.0" or model_dist.locate_file("semblance").resolve() != model:
-        raise SystemExit("Freeze with the tome-ml-semblance 0.1.0 wheel in a clean environment")
+    if model_dist.version != "0.6.2" or model_dist.locate_file("semblance").resolve() != model:
+        raise SystemExit("Freeze with the tome-ml-semblance 0.6.2 wheel in a clean environment")
     resources.update(
         {name: model / name.removeprefix("semblance/") for name in inference_fingerprints()}
     )
     for dist, name in (
         (distribution("tome-ml-human-factor"), "LICENSE"),
         (model_dist, "LICENSE"),
-        (distribution("pyinstaller"), "COPYING.txt"),
+        (installer, "COPYING.txt"),
     ):
         package = dist.name
         source = next(

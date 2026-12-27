@@ -35,7 +35,7 @@ EXPRESSIONS = {
     "stillHesitation": False,
 }
 ATTEMPTS = {"adminAttempt", "stressAdjustment", "reactionAttempt", "paceAttempt", "responseAttempt"}
-RETENTION = 0.95  # Decay applies once per resolved observation
+RETENTION = 0.95  # Decay per resolved observation
 
 
 class Forecast(NamedTuple):
@@ -91,10 +91,11 @@ def evidence(mind, row, now):
         cancelled = list(mind.forecasts)
         mind.forecasts.clear()
         return {"updated": False, "cancelled": cancelled, "baselineRestored": True}
-    if event in ATTEMPTS and row.get("unchanged") is True and row.get("confirmed") is False:
+    attempt = event in ATTEMPTS
+    if attempt and row.get("unchanged") is True and row.get("confirmed") is False:
         return {"updated": False, "rejection": "verified unchanged"}
     if (
-        event in ATTEMPTS
+        attempt
         or row.get("adjustmentSeq") is not None
         or row.get("stressSource") not in (None, "native")
         or (event == "character" and row.get("influenced") is True)
@@ -123,12 +124,32 @@ def evidence(mind, row, now):
         return {"updated": False, "rejection": "intervention", "cancelled": cancelled}
 
     result = {"updated": False}
-    issued = {}
-
-    for key, pending in list(mind.forecasts.items()):
-        if now - pending.issued > pending.window + 1e-6:
+    expired = [
+        key
+        for key, pending in mind.forecasts.items()
+        if now - pending.issued > pending.window + 1e-6
+    ]
+    if expired:
+        result["expired"] = expired
+        for key in expired:
             del mind.forecasts[key]
-            result.setdefault("expired", []).append(key)
+
+    if mind.stage in ("inactive", "unknown") or mind.protected:
+        cancelled = list(mind.forecasts)
+        mind.forecasts.clear()
+        if cancelled:
+            result["cancelled"] = cancelled
+        return result if len(result) > 1 else None
+    if mind.stage == "surrendered" and event != "nativeResponse":
+        result["cancelled"] = [k for k in mind.forecasts if k != RESPONSE]
+        for key in result["cancelled"]:
+            del mind.forecasts[key]
+        return result if result["cancelled"] or result.get("expired") else None
+
+    issued = {}
+    clock = row.get("gameSeconds")
+    if not reading(clock):
+        clock = None
 
     def finish(rejection=None):
         if issued:
@@ -195,28 +216,17 @@ def evidence(mind, row, now):
             evidence=posterior.support,
         )
 
-    clock = row.get("gameSeconds")
-    if not reading(clock):
-        clock = None
-
-    if mind.stage in ("inactive", "unknown") or mind.protected:
-        cancelled = list(mind.forecasts)
-        mind.forecasts.clear()
-        if cancelled:
-            result["cancelled"] = cancelled
-        return result if len(result) > 1 else None
-    if mind.stage == "surrendered" and event != "nativeResponse":
-        result["cancelled"] = [k for k in mind.forecasts if k != RESPONSE]
-        for key in result["cancelled"]:
-            del mind.forecasts[key]
-        return result if result["cancelled"] or result.get("expired") else None
+    eligible = row.get("eligible") is True
     if event == "earlyResponse":
+        cue = row.get("cueSeq")
+        if not valid_index(cue):
+            return finish("censored or duplicate response")
         for key in PAUSES:
             pending = mind.forecasts.get(key)
-            if pending and valid_index(row.get("cueSeq")) and row["cueSeq"] == pending.seq:
+            if pending and cue == pending.seq:
                 if (
                     not mind.influenced
-                    and row.get("eligible") is True
+                    and eligible
                     and clock is not None
                     and pending.clock is not None
                     and 0.2499 <= clock - pending.clock <= 1.0001
@@ -228,10 +238,10 @@ def evidence(mind, row, now):
         return finish("censored or duplicate response")
 
     if (
-        event in PAUSE_CUES
+        event in PAUSE_TARGETS
         and not mind.influenced
         and clock is not None
-        and row.get("eligible") is True
+        and eligible
         and type(row.get("hesitating")) is bool
     ):
         key = PAUSE_TARGETS[event][row["hesitating"]]
@@ -261,28 +271,31 @@ def evidence(mind, row, now):
         anticipate_change()
         if mind.role in CONTEXT and not mind.influenced:
             forecast(RESPONSE)
-    elif event == "change" and DIRECTION in mind.forecasts:
-        pending = mind.forecasts[DIRECTION]
+    elif event == "change" and (pending := mind.forecasts.get(DIRECTION)):
         anchor = pending.anchor
+        before = row.get("previousStress")
+        stage = row.get("stage", mind.stage)
         if (
             row.get("stressSource") == "native"
             and mind.anchor is not None
             and mind.anchor != anchor
-            and row.get("previousStress") == anchor
-            and row.get("stage", mind.stage) in DEMAND
-            and row.get("eligible") is True
+            and reading(before)
+            and before == anchor
+            and isinstance(stage, str)
+            and stage in DEMAND
+            and eligible
             and 0 < pending.elapsed(now, clock) <= pending.window
             and now - pending.issued <= pending.window
         ):
             resolve(DIRECTION, mind.anchor > anchor)
             result.update(before=anchor, after=mind.anchor)
-        elif mind.anchor != anchor or row.get("eligible") is not True:
+        elif mind.anchor != anchor or not eligible:
             cancel(DIRECTION)
     elif event == "hesitationChoice":
         episode = row.get("episode")
         if (
             mind.influenced
-            or row.get("eligible") is not True
+            or not eligible
             or not valid_index(episode)
             or episode <= mind.last_action
             or type(row.get("stationary")) is not bool
@@ -320,10 +333,10 @@ def evidence(mind, row, now):
         if mind.influenced:
             return finish("prior native intervention")
         forecast(RESPONSE)
-        if event in STRESS_CUES or event == "visualContact":
+        key = STRESS_CUES.get(event)
+        if key or event == "visualContact":
             anticipate_change()
-        if event in STRESS_CUES:
-            key = STRESS_CUES[event]
+        if key:
             for other in STRESS_CUES.values():
                 if other != key:
                     cancel(other)
@@ -332,8 +345,8 @@ def evidence(mind, row, now):
                 cancel(key)
                 result["rejection"] = "invalid stress anchor"
             else:
-                if key in mind.forecasts:
-                    anchor = mind.forecasts[key].anchor
+                if pending := mind.forecasts.get(key):
+                    anchor = pending.anchor
                     if abs(stress - anchor) <= 1e-5:
                         cancel(key)
                         result["rejection"] = "unchanged stress"
@@ -347,7 +360,7 @@ def evidence(mind, row, now):
     return finish()
 
 
-def work_outcome(state, row, log):
+def work_outcome(state, row, log=None):
     event, session, index = row["event"], state.name, state.seq
     if not event.startswith("admin"):
         return row
@@ -368,7 +381,7 @@ def work_outcome(state, row, log):
         return row if event == "adminAttempt" else None
     assignment = state.assignments[order]
     if event in ("adminEnd", "adminDispatchFailed", "adminUnverified", "adminReassigned"):
-        # A handoff makes individual credit ambiguous
+        # Handoffs obscure individual credit
         if event != "adminReassigned" or "id" in assignment:
             del state.assignments[order]
         return None
@@ -387,36 +400,32 @@ def work_outcome(state, row, log):
         assignment["dispatched"] = True
         return None
     actor = row.get("observedOwner" if event == "adminVerified" else "officer")
+    mind = actors.get(actor) if type(actor) is int else None
     if (
         not assignment.get("dispatched")
-        or type(actor) is not int
-        or actor not in actors
-        or actors[actor].role != "swat"
-        or actors[actor].protected
-        or actors[actor].observation_only
+        or mind is None
+        or mind.role != "swat"
+        or mind.protected
+        or mind.observation_only
         or (event != "adminVerified" and row.get("selectedTeam") is not True)
     ):
         del state.assignments[order]
         return None
-    mind = actors[actor]
     key = "interruption " + assignment["kind"]
     if event == "adminOwner" and "id" not in assignment:
         prior = mind.character.expectation(key)
         assignment.update(
             id=actor, forecastSeq=index, probability=prior.probability, issued=observed
         )
-        log.write(
-            json.dumps(
-                dict(
-                    session=session,
-                    seq=index,
-                    source="adminForecast",
-                    **assignment,
-                    duties=duties(mind, observed),
-                )
+        if log is not None:
+            forecast = dict(
+                session=session,
+                seq=index,
+                source="adminForecast",
+                **assignment,
+                duties=duties(mind, observed),
             )
-            + "\n"
-        )
+            log.write(json.dumps(forecast) + "\n")
         return None
     del state.assignments[order]
     interrupted = event == "adminInterrupted"
@@ -429,17 +438,10 @@ def work_outcome(state, row, log):
     ):
         return None
     mind.character.learn(key, interrupted, retention=RETENTION)
-    log.write(
-        json.dumps(
-            dict(
-                session=session,
-                seq=index,
-                source="adminOutcome",
-                **assignment,
-                interrupted=interrupted,
-            )
+    if log is not None:
+        outcome = dict(
+            session=session, seq=index, source="adminOutcome", **assignment, interrupted=interrupted
         )
-        + "\n"
-    )
+        log.write(json.dumps(outcome) + "\n")
     event = "workInterrupted" if interrupted else "workResolved"
     return dict(row, event=event, id=actor, role="swat")

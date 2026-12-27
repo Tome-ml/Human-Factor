@@ -8,14 +8,36 @@ from human_factor.resources import ENTRY
 
 SCRIPTS = ENTRY.parent
 BINDINGS = SCRIPTS / "bindings"
-DEVELOPMENT = b"RegisterKeyBind overlayOn CanvasPanel_Main HFHealth moraleStatus".split()
+DEVELOPMENT = b"RegisterKeyBind overlayOn CanvasPanel_Main HFHealth moraleStatus".split() + [
+    b"ui/cinematic",
+    b"ui/technical",
+    b"INTERVENTIONS",
+    b"EVENT LOG",
+    b"pendingCount",
+    b"combatSample",
+    b"RECENT EXPERIENCE",
+    b"UPDATED ESTIMATE",
+    b"STRESS RESPONSE",
+    b"RECENT ACTIVITY",
+    b"MODEL SCORES",
+    b"Rajdhani/rajdhani.rajdhani",
+    b"recentA",
+    b"learnedAt",
+    b"meanPollMs",
+    b"roundTripGameMs",
+    b"frameReceived",
+    b"adminEligible",
+    b"trialSeq",
+    b"specialty",
+]
 FORBIDDEN = (
     DEVELOPMENT
     + b"""
     HFDevelopmentFrame considerationWeights combatNative perceptionStatus controllerClass
     sightReport coneReason aimErrorDeg firstShotSpread appliedPercent
     ModifierKey Ctrl+F ui/ ManualShadow manualEnd npc.manual DeveloperPanel OverlayVisible
-    refreshOverlay detachPanel LineTraceSingle StaticConstructObject
+    refreshOverlay detachPanel LineTraceSingle StaticConstructObject cinematic SetRenderOpacity
+    LetterSpacing hitOwner stressResponse
     stallSeconds spatialCoverage spatialVisit finishWatch moraleLifecycle NotifyOnNewObject
     learningChanged lastActivity paceText npc.proposal npc.applied npc.failed npc.task
     "mode":"shadow" AutoToken human-factor.jsonl semblance-shadow LoopAsync modeChanged
@@ -44,7 +66,7 @@ def module_order(lua):
 
 
 def compose(path, dev, bindings):
-    # Only standalone bindings need varargs because inlining captures locals
+    # Inlined bindings capture locals
     selected = {"native", "debug", "development"} if dev else {"native", "production"}
     end = None
     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
@@ -155,10 +177,10 @@ modules.UEHelpers = function()
     chunks.extend(f'require("{name}")' for name in names)
     chunks.append('print("[Human Factor] Native bindings initialized")')
     blob = "\n".join(chunks).encode()
-    if not dev and (any(k in blob for k in FORBIDDEN) or b"io.open" in blob):
+    if not dev and any(k in blob for k in (*FORBIDDEN, b"io.open", b"stackNote(")):
         raise ValueError("Development feature in production bindings")
     target.parent.mkdir(exist_ok=True, parents=True)
-    # Lua's narrow Windows APIs can misread Unicode paths
+    # Lua can misread Unicode paths on Windows
     with tempfile.TemporaryDirectory(dir=target.parent) as work:
         source = Path(work) / "input"
         source.write_bytes(blob)

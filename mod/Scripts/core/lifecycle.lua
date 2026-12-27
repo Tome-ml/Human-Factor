@@ -26,14 +26,15 @@ local approach = require("swat/approach")
 local metrics = telemetry.metrics
 local bridge = require("core/bridge")
 
-local nextTick, pollMs, pollCount = 0, 0, 0
+local nextTick = 0
+local pollMs, pollCount = 0, 0 --@debug
 local classes = {
     suspect = "SuspectController",
     civilian = "BP_CivilianController_C",
     swat = "BP_SWAT_GOAP_Controller_C",
 }
 
--- Squad members and trailers share the same controller Blueprint
+-- Squad members and trailers share a controller Blueprint
 local function officerRoster(manager, address, player)
     local members = {}
     if
@@ -60,33 +61,49 @@ local function officerRoster(manager, address, player)
 end
 
 local suspended
-local function leave(reason, temporary)
-    for _, entry in pairs(life.previous) do helpers.attempt(inspectorMorale.finish, entry, reason) end --@debug
-    channel.adaptive, channel.connected, channel.incoming = false, nil, nil
-    channel.tick, channel.reportedSession = nil, nil
-    helpers.attempt(coordination.endSweep, reason)
-    local released = pcall(motion.releaseAll, true)
-    if not released and life.session then
-        telemetry.emit("runtimeError", ",\"operation\":\"cleanup\"")
+local function leave(reason, temporary, superseded)
+    channel.disconnect()
+    -- A replacement generation owns the engine edits and native runtime
+    if not superseded then
+        --@debug
+        for _, entry in pairs(life.previous) do
+            helpers.attempt(inspectorMorale.finish, entry, reason)
+        end
+        --@end
+        helpers.attempt(coordination.endSweep, reason)
+        if not pcall(motion.releaseAll, true) and life.session then
+            helpers.attempt(telemetry.emit, "runtimeError", ",\"operation\":\"cleanup\"")
+        end
     end
-    if temporary and life.session then
+    for _, changes in pairs(restoration.edits) do
+        for npc in pairs(changes) do
+            changes[npc] = nil
+        end
+    end
+    if temporary and life.session and life.gameSeconds then
         suspended =
             { key = life.current, session = life.session, seconds = life.gameSeconds, ids = {} }
         for id in pairs(life.previous) do
             suspended.ids[#suspended.ids + 1] = id
         end
-    else
-        if HFHealth and (life.session or suspended) then HFHealth("retired " .. reason) end --@debug
+    elseif not temporary or life.session then
+        --@debug
+        if not superseded and HFHealth and (life.session or suspended) then
+            helpers.attempt(HFHealth, "retired " .. reason)
+        end
+        --@end
         suspended = nil
+        channel.accepted, channel.candidate = nil, nil --@reference
+        if not superseded and HFWork then helpers.attempt(HFWork, "reset 0") end
     end
-    if HFWork and not temporary then HFWork("reset 0") end
     life.resetOrders()
     --@debug
-    inspector.detachPanel()
+    helpers.attempt(inspector.detachPanel)
     displayState.census = nil
     --@end
-    life.gameSeconds, life.current, life.session = nil, nil, nil
-    life.ids, life.previous, life.sightCache, life.archetypes = {}, {}, {}, {}
+    life.gameSeconds, life.current, life.session, life.worldName = nil, nil, nil, nil
+    life.refreshForecast = nil
+    life.ids, life.previous, life.sightCache, life.archetypes = {}, {}, nil, {}
 end
 
 local function unavailable(reason)
@@ -138,22 +155,25 @@ local function react(entry, localPawn)
     end
 end
 
+local function gameTime(system, world)
+    return system:GetGameTimeInSeconds(world)
+end
+
 local function poll(snapshot)
     local world = helpers.attempt(UEHelpers.GetWorld)
-    local key, address = helpers.worldKey(world)
+    local key, address, name = helpers.worldKey(world)
     if not world or not key then
         return unavailable(world and world:IsValid() and "game state missing" or "world missing")
     end
-    local allowed, mode = helpers.singlePlayer(world)
+    local allowed, mode, system = helpers.singlePlayer(world)
     if not allowed then return unavailable(mode) end
-    local now = telemetry.readField("movement clock", function()
-        return UEHelpers.GetKismetSystemLibrary():GetGameTimeInSeconds(world)
-    end)
+    local now = telemetry.readField("movement clock", gameTime, system, world)
     if not helpers.finite(now) or now < 0 then return unavailable("clock unavailable") end
     if HFHealth then HFHealth("valid") end --@debug
     if suspended then
         if suspended.key == key and now >= suspended.seconds - 0.01 then
             life.current, life.session, life.gameSeconds = key, suspended.session, suspended.seconds
+            life.worldName = helpers.quote(name)
             for _, id in ipairs(suspended.ids) do
                 telemetry.emit("lost", ",\"id\":" .. id)
             end
@@ -172,49 +192,51 @@ local function poll(snapshot)
         end
         --@end
         --[[@native
-        HFWork("reset 0")
+        if life.mission == 0 then HFWork("reset 0") end
         orders.mode = HFWork("mode 0")
         --]]
         life.mission = life.mission + 1
         life.current, life.session, life.sequence = key, life.run .. "-" .. life.mission, 0
         metrics.reported = {}
-        life.worldName = helpers.quote(world:GetFullName())
-        if HFHealth then HFHealth("created " .. life.session .. " " .. world:GetFullName()) end --@debug
-        pollMs, pollCount, nextTick = 0, 0, 0
-        life.nextId, life.commands = 0, nil
+        life.worldName = helpers.quote(name)
+        if HFHealth then HFHealth("created " .. life.session .. " " .. name) end --@debug
+        nextTick = 0
+        pollMs, pollCount = 0, 0 --@debug
+        life.nextId = 0
         metrics.applied, metrics.attempts = 0, 0 --@debug
+        metrics.pollMs, metrics.squadMs = nil, nil --@debug
         snapshot = true
     else
         now = math.max(life.gameSeconds, now)
-        life.gameSeconds = now
-        if snapshot == nil then snapshot = bridge.shadowPoll() end
     end
-    life.gameSeconds, life.sightCache, life.archetypes = now, {}, {}
+    life.gameSeconds = now
+    if snapshot == nil then snapshot = bridge.shadowPoll() end
+    life.sightCache, life.archetypes = {}, {}
     if snapshot then
         local details = ",\"world\":"
             .. life.worldName
             .. ",\"sessionMode\":"
             .. helpers.quote(mode)
-        if HFHealth then details = details .. ',"autonomy":' .. helpers.quote(orders.mode or "unknown") end --@debug
+        --@debug
+        if HFHealth then
+            details = details .. ",\"autonomy\":" .. helpers.quote(orders.mode or "unknown")
+        end
+        --@end
         telemetry.emit("snapshot", details)
     end
 
     if HFHealth then HFHealth("scan") end --@debug
     life.refreshForecast = false
-    local seen, counts = {}, { swat = 0, suspect = 0, civilian = 0 }
+    local seen = {}
+    local counts = { swat = 0, suspect = 0, civilian = 0 } --@debug
     local scanError
     local observers, sources, officers, squad = {}, {}, {}, {}
-    local player = helpers.attempt(UEHelpers.GetPlayerController)
-    if HFHealth then HFHealth(player and helpers.attempt(helpers.inWorld,player,address) and "controller" or "noController") end --@debug
+    local player = helpers.attempt(UEHelpers.GetPlayerController, world)
+    local present = player and helpers.attempt(helpers.inWorld, player, address)
+    if HFHealth then HFHealth(present and "controller" or "noController") end --@debug
     local localPawn, leader
     helpers.attempt(function()
-        if
-            not player
-            or not helpers.inWorld(player, address)
-            or player:IsLocalPlayerController() ~= true
-        then
-            return
-        end
+        if not present or player:IsLocalPlayerController() ~= true then return end
         local pawn = player.Pawn
         if not helpers.inWorld(pawn, address) or not helpers.same(pawn.Controller, player) then
             return
@@ -226,13 +248,18 @@ local function poll(snapshot)
             officers[id], squad[id] = "player", "player"
         end
     end)
-    local _, _, manager = coordination.commandState(address)
+    local manager = coordination.manager(address)
     local roster = telemetry.readField("officer roster", officerRoster, manager, address, leader)
         or {}
+    local scanned = {}
     local function discover(role, class)
         local found, controllers = pcall(FindAllOf, class)
-        if not found then scanError = scanError or class .. ": " .. tostring(controllers) end
-        for _, controller in ipairs(found and controllers or {}) do
+        if not found then
+            scanError = scanError or class .. ": " .. tostring(controllers)
+            return
+        end
+        if not controllers then return end
+        for _, controller in ipairs(controllers) do
             local ok, captured = pcall(
                 observer.character,
                 controller,
@@ -242,12 +269,13 @@ local function poll(snapshot)
                 snapshot,
                 observers,
                 sources,
-                roster
+                roster,
+                role == "swat" and scanned
             )
             if not ok then
                 scanError = scanError or class .. ": " .. tostring(captured)
-            elseif captured then
-                counts[role] = counts[role] + 1
+            elseif captured then --@debug
+                counts[role] = counts[role] + 1 --@debug
             end
         end
     end
@@ -291,7 +319,11 @@ local function poll(snapshot)
             officers[id] = true
             if npc.officerKind == "squad" then squad[id] = work or true end
             local checkSight = next(sources)
-            if HFHealth then checkSight = checkSight or displayState.inspect == npc.id or npc.sightError end --@debug
+            --@debug
+            if HFHealth then
+                checkSight = checkSight or displayState.inspect == npc.id or npc.sightError
+            end
+            --@end
             if life.enabled and not scanError and checkSight then
                 telemetry.readField(
                     "officer perception",
@@ -320,7 +352,7 @@ local function poll(snapshot)
                 local pawn = entry.pawn
                 return restoration.restoreLimit(
                     pawn.CharacterMovement,
-                    "HumanFactor.Pace." .. helpers.pawnKey(pawn)
+                    "HumanFactor.Pace." .. npc.key
                 )
             end)
         end
@@ -329,7 +361,7 @@ local function poll(snapshot)
                 "recover cower",
                 restoration.restoreLimit,
                 entry.pawn,
-                "HumanFactor.Cower." .. helpers.pawnKey(entry.pawn),
+                "HumanFactor.Cower." .. npc.key,
                 true
             )
         end
@@ -466,15 +498,16 @@ local function poll(snapshot)
     for id, last in pairs(life.previous) do
         if not seen[id] then
             navigation.release(last.npc)
-            helpers.attempt(inspectorMorale.finish, last, scanError and "incomplete scan" or "actor lost") --@debug
+            --@debug
+            helpers.attempt(
+                inspectorMorale.finish,
+                last,
+                scanError and "incomplete scan" or "actor lost"
+            )
+            --@end
             restoration.checkPose(last.npc)
             motion.release(last.npc, not scanError)
-            --@debug
-            if last.npc.manual then
-                telemetry.emit("manualEnd", ",\"id\":" .. id .. ",\"result\":\"actor lost\"")
-            end
-            last.npc.reduced, last.npc.manual = nil, nil
-            --@end
+            if last.npc.manual then telemetry.endTrial(last.npc, "actor lost") end --@debug
             if scanError then
                 observer.interrupted(last.npc)
                 last.stage, last.eligible, last.npc.eligible = "unknown", false, false
@@ -486,7 +519,7 @@ local function poll(snapshot)
             end
         end
     end
-    if HFHealth then orders.workStart = not snapshot and helpers.attempt(os.clock) end --@debug
+    local workStart = HFHealth and not snapshot and helpers.attempt(os.clock) --@debug
     life.previous = seen
     --[[@native
     if not snapshot and not scanError and not orders.sweep then
@@ -514,15 +547,18 @@ local function poll(snapshot)
             navigation.release(entry.npc)
         end
     end
-    if HFHealth and orders.workStart then telemetry.workTime(orders.workStart) end --@debug
-    local team, count = coordination.commandState(address, orders.sweep and orders.sweep.manager)
-    local state = ",\"activeTeam\":"
-        .. helpers.number(team)
-        .. ",\"queued\":"
-        .. helpers.number(count)
-    if snapshot or state ~= life.commands then
-        telemetry.emit("commands", state)
-        life.commands = state
+    if workStart then telemetry.workTime(workStart) end --@debug
+    local team, count
+    local owner = orders.sweep and orders.sweep.manager or manager
+    if owner then
+        team, count = coordination.commandState(address, owner)
+    end
+    if snapshot or team ~= orders.commandTeam or count ~= orders.commandCount then
+        orders.commandTeam, orders.commandCount = team, count
+        telemetry.emit(
+            "commands",
+            ",\"activeTeam\":" .. helpers.number(team) .. ",\"queued\":" .. helpers.number(count)
+        )
     end
     if
         channel.connected
@@ -531,11 +567,14 @@ local function poll(snapshot)
         and (scanError or os.time() >= nextTick)
     then
         local fields = sampleActors(seen, observers, now, snapshot, scanError)
+        --@debug
         if pollCount > 0 then
-            fields = fields .. ",\"meanPollMs\":" .. helpers.number(pollMs / pollCount)
+            metrics.pollMs = pollMs / pollCount
+            fields = fields .. ",\"meanPollMs\":" .. helpers.number(metrics.pollMs)
             pollMs, pollCount = 0, 0
         end
-        if HFHealth then fields = telemetry.workTiming(fields) end --@debug
+        if HFHealth then fields = telemetry.workTiming(fields) end
+        --@end
         telemetry.emit("shadowTick", fields)
         channel.tick = {
             seq = life.sequence,
@@ -544,10 +583,20 @@ local function poll(snapshot)
             token = channel.connected,
             started = life.gameSeconds,
         }
-        nextTick = os.time() + 2
+        nextTick = channel.tick.time + 2
     end
-    if HFHealth then HFHealth(scanError and "scanError" or string.format("scanned %d %d %d", counts.civilian, counts.suspect, counts.swat)) end --@debug
-    return counts, scanError
+    --@debug
+    if HFHealth then
+        HFHealth(
+            scanError and "scanError"
+                or string.format("scanned %d %d %d", counts.civilian, counts.suspect, counts.swat)
+        )
+    end
+    --@end
+    return counts, scanError --@debug
+    --[[@production
+    return nil, scanError
+    --]]
 end
 
 local scanWarned = false
@@ -582,13 +631,17 @@ end
 --@end
 
 local function sample(snapshot, manual)
+    if life.loading or not life.generation then return end
     displayState.issue = nil --@debug
-    local started = helpers.attempt(os.clock)
+    local started = helpers.attempt(os.clock) --@debug
     local ok, counts, scanError = pcall(poll, snapshot)
+    life.sightCache = nil
+    --@debug
     if started and ok and counts then
         pollMs, pollCount = pollMs + (os.clock() - started) * 1000, pollCount + 1
     end
-    displayState.census = ok and not scanError and counts or nil --@debug
+    displayState.census = ok and not scanError and counts or nil
+    --@end
     if not ok then scanError = tostring(counts) end
     if scanError and not scanWarned then
         if life.session and metrics.ready then
@@ -598,7 +651,7 @@ local function sample(snapshot, manual)
         scanWarned = true
     end
     if not ok then
-        if HFHealth then HFHealth("scanError " .. tostring(counts):sub(1,160)) end --@debug
+        if HFHealth then HFHealth("scanError " .. tostring(counts):sub(1, 160)) end --@debug
         leave("scan failed", true)
     end
     --@debug
@@ -637,6 +690,7 @@ end
 
 return {
     sample = sample,
-    classes = classes,
+    classes = classes, --@debug
     travel = function() leave("map travel") end,
+    shutdown = function(owned) leave("unload", false, not owned) end,
 }

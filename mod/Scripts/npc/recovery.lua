@@ -20,11 +20,12 @@ local function applyStress(pawn, npc, before, amount, source, proposal)
         if pawn:IsValid() then return pawn.Stress end
     end)
     if not helpers.finite(after) then after = nil end
+    local delta = after and after - before
     local confirmed = ok
-        and after ~= nil
+        and delta ~= nil
         and after >= 0
-        and (after - before) * amount > 0
-        and math.abs(after - before) <= math.abs(amount) + 0.00001
+        and delta * amount > 0
+        and math.abs(delta) <= math.abs(amount) + 0.00001
     telemetry.interventionResult(npc, source .. " stress", ok, before, after, confirmed)
     telemetry.emit(
         "stressAdjustment",
@@ -37,16 +38,16 @@ local function applyStress(pawn, npc, before, amount, source, proposal)
             helpers.number(before),
             helpers.number(amount),
             helpers.number(after),
-            helpers.number(after and after - before),
+            helpers.number(delta),
             tostring(ok),
             tostring(confirmed)
         )
-            .. ",\"trialSeq\":"
-            .. helpers.number(source == "restore" and npc.trialSeq)
+            .. ",\"trialSeq\":" --@debug
+            .. helpers.number(source == "restore" and npc.trialSeq) --@debug
             .. ",\"unchanged\":"
             .. tostring(after == before)
     )
-    if after == nil or after ~= before then
+    if after ~= before then
         npc.adjustment = { seq = life.sequence, stress = after, source = source }
     end
     if not ok then print("[Human Factor] " .. tostring(err) .. "\n") end
@@ -54,7 +55,7 @@ local function applyStress(pawn, npc, before, amount, source, proposal)
 end
 
 local function recoveryAmount(stress, arousal, drop, factor, spent)
-    -- Near zero, dividing by arousal exaggerates small drops
+    -- Dividing by low arousal amplifies small drops
     local fraction = math.max(0, drop) / math.max(0.15, arousal)
     return math.min(
         stress * fraction * factor,
@@ -84,19 +85,13 @@ local function recovery(controller, pawn, npc, stress)
     end
     local pulse = state.tick
     state.tick = nil
-    local prior = npc.baseline
-    if
-        prior
-        and pulse.started
-        and pulse.started >= prior.time
-        and pulse.started - prior.time < 1
-    then
-        return
-    end
     if not pulse.started then
         npc.baseline = nil
         return
     end
+    local prior = npc.baseline
+    local elapsed = prior and pulse.started - prior.time
+    if elapsed and elapsed >= 0 and elapsed < 1 then return end
     npc.baseline = {
         time = pulse.started,
         arousal = state.arousal,
@@ -112,7 +107,6 @@ local function recovery(controller, pawn, npc, stress)
     then
         return
     end
-    local elapsed = pulse.started - prior.time
     if elapsed < 1 or elapsed > 3 or life.gameSeconds < (npc.nextRecovery or 0) then return end
     if not metrics.ready or not helpers.finite(stress) or stress <= 0 then return end
     if
@@ -126,7 +120,7 @@ local function recovery(controller, pawn, npc, stress)
     then
         return
     end
-    -- Falling arousal doesn't mean the stimulus has ended
+    -- Arousal can fall during exposure
     local quiet = npc.quiet
     if not helpers.finite(quiet) or quiet < 6 or pawn:IsHesitating() ~= false then return end
 
@@ -185,6 +179,6 @@ local function recovery(controller, pawn, npc, stress)
 end
 
 return {
-    applyStress = applyStress,
+    applyStress = applyStress, --@debug
     recovery = recovery,
 }

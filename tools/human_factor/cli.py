@@ -1,4 +1,4 @@
-"""Build, install and run Human Factor or analyze local sessions."""
+"""Build and install Human Factor or run and analyze local sessions"""
 
 import argparse
 import os
@@ -14,7 +14,9 @@ from .resources import FROZEN, PACKAGE
 def session(parser, argv, live):
     from .reference.observations import PROFILES
 
-    parser.add_argument("file", type=Path, help="Path to the live human-factor.jsonl")
+    parser.add_argument(
+        "file", type=Path, help="Live human-factor.jsonl" if live else "Recorded human-factor.jsonl"
+    )
     parser.add_argument("--profiles", nargs="+", choices=tuple(PROFILES), default=list(PROFILES))
     parser.add_argument(
         "--retention", type=float, help="Fraction of earlier evidence retained per choice (0 to 1)"
@@ -53,12 +55,12 @@ def session(parser, argv, live):
 
 
 def asset_options(parser):
-    parser.add_argument("--include", nargs="+", choices=OPTIONS, default=[])
+    parser.add_argument("--include", nargs="+", choices=OPTIONS, default=[], help="Optional edits")
     parser.add_argument(
         "--uassetgui", type=Path, help="UAssetGUI 1.1.1+ for mapped Blueprint edits"
     )
     parser.add_argument("--mappings", type=Path, help="Matching build 155543 .usmap")
-    parser.add_argument("--jmap", type=Path)
+    parser.add_argument("--jmap", type=Path, help="Optional build 155543 reflection dump")
     parser.add_argument("--defaults", type=Path, help="Vanilla UE4SS probe log")
 
 
@@ -71,7 +73,7 @@ def pack(parser, argv):
         "--asset-strength",
         type=float,
         default=1,
-        help="0 for configuration only, 1 for full preset edits",
+        help="Scale preset and Blueprint edits from 0 (INI only) to 1 (full strength)",
     )
     parser.add_argument(
         "--inspect",
@@ -103,7 +105,9 @@ def deploy(parser, argv, command):
         parser.add_argument("--repak", type=Path)
     if command in ("build", "setup", "inspect"):
         asset_options(parser)
-        parser.add_argument("--ini-only", action="store_true")
+        parser.add_argument(
+            "--ini-only", action="store_true", help="Skip preset and Blueprint edits"
+        )
     if command in ("build", "setup"):
         parser.add_argument(
             "--verify-clean", action="store_true", help="Repeat conversion and compare"
@@ -111,7 +115,7 @@ def deploy(parser, argv, command):
     if command in ("setup", "install"):
         replacement = parser.add_mutually_exclusive_group()
         replacement.add_argument(
-            "--upgrade", action="store_true", help="Keep a new verified rollback point"
+            "--upgrade", action="store_true", help="Verify and back up the managed installation"
         )
         replacement.add_argument(
             "--replace", action="store_true", help="Back up existing Human Factor files"
@@ -140,13 +144,13 @@ def deploy(parser, argv, command):
     args = parser.parse_args(argv)
     args.command = command
     if command == "play" and args.native_only and args.shadow:
-        parser.error("--native-only cannot run an adapter mode")
+        parser.error("--shadow requires the adapter. Omit --native-only or --shadow")
     return execute(args)
 
 
 def main(argv=None):
     if FROZEN and os.name == "nt":
-        # Child processes would inherit the frozen launcher's DLL path
+        # Child processes inherit the bundled DLL path
         import ctypes
 
         if not ctypes.windll.kernel32.SetDllDirectoryW(None):

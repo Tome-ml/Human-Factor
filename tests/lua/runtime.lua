@@ -217,7 +217,14 @@ if scenario == "diagnostics" then
     local possessPath, endPlayPath = fixtures.possessPath, fixtures.endPlayPath
     if arg[2] == "1" then
         local inspector, display = loaded["ui/inspector"], session.display
-        assert(display.overlayOn and toggle and not display.panel)
+        local cinematic = fixtures.cinematic
+        assert(
+            display.overlayOn
+                and toggle
+                and cinematic
+                and not display.cinematic
+                and not display.panel
+        )
         local function localObject(id)
             local item = object(id)
             item.GetWorld, item.GetFullName = new.GetWorld, function() return "obj" .. id end
@@ -227,7 +234,21 @@ if scenario == "diagnostics" then
         local created, writes, attached, traces = 0, 0, 0, 0
         local function noop() end
         env.FText = function(text) return text end
-        env.StaticFindObject = function(name) return { IsValid = yes, name = name } end
+        env.FName = env.FText
+        local viewport = { X = 1920, Y = 1080 }
+        local fonts, fontReads, viewportReads = true, 0, 0
+        local function viewportSize()
+            viewportReads = viewportReads + 1
+            return viewport
+        end
+        env.StaticFindObject = function(name)
+            if name:match("^/Game/ReadyOrNot/Fonts/") then
+                fontReads = fontReads + 1
+                if not fonts then return { IsValid = no } end
+                return { IsValid = yes, IsA = yes, name = name }
+            end
+            return { IsValid = yes, name = name, GetViewportSize = viewportSize }
+        end
         env.StaticConstructObject = function(_, outer)
             assert(outer == tree)
             created = created + 1
@@ -238,26 +259,43 @@ if scenario == "diagnostics" then
                 "SetBrushColor",
                 "SetStretch",
                 "SetStretchDirection",
-                "SetHorizontalAlignment",
                 "SetVerticalAlignment",
                 "SetMinDesiredWidth",
-                "SetHeightOverride",
                 "SetColorAndOpacity",
                 "SetFillColorAndOpacity",
-                "SetAnchors",
-                "SetOffsets",
                 "SetZOrder",
                 "SetPercent",
             }) do
                 item[name] = noop
             end
             item.SetVisibility = function(self, v) self.visibility = v end
+            item.SetRenderOpacity = function(self, v) self.opacity = v end
+            item.SetWidthOverride = function(self, v) self.width = v end
+            item.SetHeightOverride = function(self, v) self.height = v end
+            item.SetAnchors = function(self, v)
+                self.anchors, self.offsets = v, nil
+            end
+            item.SetOffsets = function(self, v)
+                assert(self.anchors)
+                self.offsets = v
+            end
+            item.SetHorizontalAlignment = function(self, v) self.align = v end
+            item.AddChildToOverlay = function(_, child) return child end
+            item.AddChildToHorizontalBox = item.AddChildToOverlay
+            item.AddChildToCanvas = item.AddChildToOverlay
             item.SetText = function(self, text)
                 writes = writes + 1
                 self.text = text
             end
-            item.SetContent, item.AddChildToVerticalBox =
-                function() return item end, function() return item end
+            item.SetContent = function(self, child)
+                self.content = child
+                return item
+            end
+            item.AddChildToVerticalBox = function(self, child)
+                self.children = self.children or {}
+                table.insert(self.children, child)
+                return item
+            end
             item.GetParent = function(self) return self.parent end
             item.RemoveFromParent = function(self)
                 if self.parent then
@@ -269,7 +307,7 @@ if scenario == "diagnostics" then
         end
         local function mount(_, root)
             attached = attached + 1
-            assert(attached == 1 and root.visibility == 3)
+            assert(attached == 1 and root.visibility == (display.cinematic and 1 or 3))
             root.parent = canvas
             return root
         end
@@ -284,8 +322,9 @@ if scenario == "diagnostics" then
         loops[2]()
         assert(display.overlayOn and not display.panel and attached == 0)
         canvas.AddChildToCanvas = mount
+        fontReads, viewportReads = 0, 0
         loops[2]()
-        assert(display.panel and attached == 1)
+        assert(display.panel and attached == 1 and fontReads == 3 and viewportReads == 1)
         local first = display.panel
         canvas = localObject(103)
         canvas.AddChildToCanvas, hud.CanvasPanel_Main = mount, canvas
@@ -299,13 +338,20 @@ if scenario == "diagnostics" then
         camera.GetCameraLocation, camera.GetCameraRotation = vector, vector
         helpers.GetKismetMathLibrary = function() return { GetForwardVector = vector } end
         local hit, clear, rendered = nil, true, true
+        local component, distance
         local system = helpers.GetKismetSystemLibrary()
         system.LineTraceSingle = function(_, p, _, endpoint, channel, _, _, _, out, ignore)
             assert(p == localPawn and endpoint.X == 3001 and channel == 0 and ignore)
             traces = traces + 1
-            out.bBlockingHit, out.HitObjectHandle =
-                true, { Actor = { Get = function() return hit end } }
-            return hit ~= nil
+            out.bBlockingHit = hit ~= nil or component ~= nil
+            out.bStartPenetrating = out.bBlockingHit
+            out.Distance = distance or (out.bBlockingHit and 200 or 0)
+            if component then
+                out.Component = { Get = function() return component end }
+            elseif hit then
+                out.HitObjectHandle = { Actor = { Get = function() return hit end } }
+            end
+            return out.bBlockingHit
         end
         helpers.GetKismetSystemLibrary = function() return system end
         new.LineOfSightTo = function() return clear end
@@ -313,6 +359,7 @@ if scenario == "diagnostics" then
             local actor, controller = localObject(110 + id), localObject(120 + id)
             actor.bHidden, actor.WasRecentlyRendered, actor.Controller, controller.Pawn =
                 false, function() return rendered end, controller, actor
+            controller.GetTeam = function() return 2 end
             local record = { role = role, id = id, officerKind = role == "swat" and "squad" or nil }
             session.ids[loaded["core/helpers"].pawnKey(actor)] = record
             session.previous[id] = {
@@ -343,19 +390,152 @@ if scenario == "diagnostics" then
         local refresh = inspector.refreshOverlay
         hit = one
         refresh()
-        local panel = display.panel.labels
-        assert(
-            display.inspect == 1
-                and panel.identity.text:find("CIVILIAN")
-                and panel.native.text:find("Health %-/%-")
-        )
-        assert(panel.stimulus.text:find("Gain") and panel.learning.text:find("aggressive noise"))
+        local panel = display.panel
+        local nextPage, prevPage = fixtures.nextPage, fixtures.prevPage
+        local function value(side, label)
+            for _, line in ipairs(display.panel[side].labels) do
+                if line.visible and (line.left.text == label or line.heading.text == label) then
+                    return line.right.text
+                end
+            end
+        end
+        local function left(key) return value("left", key) end
+        local function right(key) return value("right", key) end
+        assert(display.inspect == 1 and panel.right.labels.identity.left.text == "CIVILIAN")
+        assert(panel.left.labels.state.left.text == "OVERVIEW")
+        assert(panel.left.labels.state.left.label.Font.FontObject.name:find("Rajdhani"))
+        assert(panel.left.labels.identity.left.label.Font.FontObject.name:find("Sarpanch"))
+        assert(panel.right.labels[1].left.label.Font.FontObject.name:find("Barlow"))
+        assert(panel.right.labels[1].heading.label.Font.FontObject.name:find("Sarpanch"))
+        assert(right("HEALTH / MAX") == "- / -" and right("AGGRESSIVE NOISE") == "")
+        local built = created
+        nextPage()
+        assert(left("AROUSAL") and left("HALF-LIFE IN SECONDS") ~= "-" and right("DANGER") ~= "-")
+        nextPage()
+        assert(left("INPUT / GAIN") ~= "- / -" and right("AGGRESSIVE NOISE") == "")
+        assert(right("OUTCOME") == "AGGRESSIVE" and tonumber(right("PENDING FORECASTS")) > 0)
+        do
+            local frame = HFDevelopmentFrame(1)
+            env.HFDevelopmentFrame = function()
+                local expanded = frame
+                    :gsub("pending%d+=[^\n]+\n", "")
+                    :gsub("pendingCount=%d+", "pendingCount=10")
+                for i = 1, 10 do
+                    expanded = expanded
+                        .. string.format(
+                            "pending%d=1 0.5 0.2 %.4f test forecast %d\n",
+                            i,
+                            session.gameSeconds + 3,
+                            i
+                        )
+                end
+                return expanded
+            end
+            refresh()
+            assert(panel.parts == 2 and panel.part == 1)
+            assert(right("MORE FORECASTS") == "CTRL + PGDN" and not right("TEST FORECAST 9"))
+            nextPage()
+            assert(display.page == 3 and panel.part == 2 and right("TEST FORECAST 10") == "")
+            assert(right("TEST FORECAST 9") == "" and right("PENDING FORECASTS") == "CONTINUED")
+            prevPage()
+            assert(panel.part == 1 and right("OUTCOME") == "AGGRESSIVE")
+            local expanded = env.HFDevelopmentFrame()
+            env.HFDevelopmentFrame = function()
+                return (expanded:gsub("pending1=1 0%.5", "pending1=1 1.1"))
+            end
+            refresh()
+            assert(not right("TEST FORECAST 1") and right("TEST FORECAST 2") == "")
+            env.HFDevelopmentFrame = function() return (frame:gsub("profile=%a+", "profile=other")) end
+            refresh()
+            assert(not right("OUTCOME") and panel.parts == 1)
+            env.HFDevelopmentFrame = nil
+        end
+        nextPage()
+        assert(left("PROPOSED RESPONSE") and right("ACTIVE FIELDS") == "NONE")
+        assert(right("STRESS RECOVERY") == "0.000 / 0.050" and right("MORALE") == "0.000 / 0.020")
+        do
+            local n = session.previous[1].npc
+            local edits = loaded["npc/restoration"].edits
+            one.FocusTurnSpeed = 110
+            edits.responses[n] = {
+                FocusTurnSpeed = {
+                    object = one,
+                    base = 100,
+                    value = 110,
+                    seq = 3,
+                    samples = 2,
+                    persisted = true,
+                },
+            }
+            n.applied, n.failed = "FocusTurnSpeed 100 -> 110", "face unconfirmed"
+            refresh()
+            assert(right("FOCUS TURN") == "100 > 110 / 110" and right("#3 / HELD") == "2 SAMPLES")
+            assert(
+                right("ATTEMPT") == "FACE UNCONFIRMED"
+                    and right("CONFIRMED") == "FOCUS TURN 100 -> 110"
+            )
+            one.FocusTurnSpeed = 100
+            refresh()
+            assert(right("#3 / MISMATCH") == "2 SAMPLES" and one.FocusTurnSpeed == 100)
+            one.FocusTurnSpeed = 110
+            local change = edits.responses[n].FocusTurnSpeed
+            change.key, change.marker = "test.response", "expired"
+            refresh()
+            assert(right("#3 / UNVERIFIED") == "2 SAMPLES" and not right("#3 / HELD"))
+            edits.responses[n], one.FocusTurnSpeed, n.applied, n.failed = nil, nil, nil, nil
+        end
+        nextPage()
+        assert(left("HEALTH / MAX") == "- / -" and right("MORALE"))
+        nextPage()
+        assert(left("ASSISTANCE") == "IDLE" and right("ROSTER") == "1 OFFICER")
+        local requests = 0
+        env.HFDevelopmentFrame = function() requests = requests + 1 end
+        nextPage()
+        env.HFDevelopmentFrame = nil
+        assert(requests == 0 and left("REGIONS") == "-" and right("TASK LEDGER"))
+        nextPage()
+        assert(left("SUBMITTED / REJECTED") and panel.right.labels.state.left.text == "EVENT LOG")
+        assert(panel.right.labels[2].left.text:match("PLAYER NOISE #1$"))
+        nextPage()
+        assert(display.page == 1 and panel == display.panel and created == built)
+        prevPage()
+        assert(display.page == 8)
+        nextPage()
+        for _, v in ipairs({
+            { 1280, 720 },
+            { 1920, 1080 },
+            { 2560, 1440 },
+            { 3840, 2160 },
+            {
+                3440,
+                1440,
+            },
+        }) do
+            viewport.X, viewport.Y = v[1], v[2]
+            refresh()
+            local a, b = panel.left.slot.anchors, panel.right.slot.anchors
+            assert(a.Maximum.X < 0.25 and b.Minimum.X > 0.75)
+            assert(math.abs(1 - a.Maximum.X - b.Minimum.X) < 0.0001)
+        end
+        viewport.X, viewport.Y = 1920, 1080
+        component, hit = localObject(151), nil
+        component.GetOwner = function() return one end
+        refresh()
+        assert(display.inspect == 1 and not left("MORALE"))
+        distance = 0
+        refresh()
+        assert(not display.inspect and panel.right.labels.identity.left.text == "TARGET")
+        distance = 0 / 0
+        refresh()
+        assert(not display.inspect)
+        distance = nil
+        component, hit = nil, one
         session.previous[1].moraleStatus = "unavailable"
         refresh()
-        assert(panel.warning.text == "Morale unavailable: Civilian #1")
+        assert(left("MORALE") == "UNAVAILABLE / CIVILIAN #1")
         session.previous[1].moraleStatus = "available"
         refresh()
-        assert(panel.warning.text == "")
+        assert(not left("MORALE"))
         local gameplay = HFDevelopmentFrame()
         local details = HFDevelopmentFrame(1)
         assert(
@@ -366,29 +546,28 @@ if scenario == "diagnostics" then
         assert(gameplay:match("\n(.*)") == HFDevelopmentFrame():match("\n(.*)"))
         local before = writes
         refresh()
-        assert(writes == before and display.panel.labels == panel)
+        assert(writes == before and display.panel == panel)
+        do
+            local label = panel.left.labels.state.left
+            label.color = nil
+            label.label.SetColorAndOpacity = function() error("tint unavailable") end
+            refresh()
+            assert(not label.color)
+            label.label.SetColorAndOpacity = noop
+            refresh()
+            assert(label.color and writes == before)
+        end
         clear = false
         refresh()
-        assert(
-            not display.inspect
-                and panel.identity.text == ""
-                and display.panel.track.visibility == 1
-        )
+        assert(not display.inspect and not right("HEALTH / MAX") and not right("AGGRESSIVE NOISE"))
         clear, rendered = true, false
         refresh()
         assert(not display.inspect)
         rendered, hit = true, two
         refresh()
-        assert(
-            display.inspect == 2
-                and panel.identity.text:find("SWAT")
-                and panel.work.text:find("Assist idle")
-        )
-        assert(not panel.native.text:find("Morale") and panel.native.text:find("Stress"))
-        assert(
-            not panel.stimulus.text:find("Gain")
-                and not panel.learning.text:find("aggressive noise")
-        )
+        assert(display.inspect == 2 and panel.right.labels.identity.left.text == "SWAT")
+        assert(left("SQUAD ASSISTANCE") == "IDLE" and not right("MORALE") and right("STRESS"))
+        assert(not right("AGGRESSIVE NOISE") and not right("OUTCOME"))
         two.bHidden = true
         refresh()
         assert(not display.inspect)
@@ -399,18 +578,23 @@ if scenario == "diagnostics" then
             learningChanged = true,
         }
         refresh()
-        assert(panel.work.text:find("Owner self") and panel.work.text:find("Learned pick yes"))
+        for i = 1, 5 do
+            nextPage()
+        end
+        assert(left("OWNER") == "SELF" and left("LEARNING CHANGED PICK") == "YES")
+        for i = 1, 3 do
+            nextPage()
+        end
         orders.sweep = nil
         for _ = 1, 24 do
             session.gameSeconds = session.gameSeconds + 1.1
             emit("aggressiveStimulus", ",\"id\":1,\"role\":\"civilian\",\"eligible\":true")
         end
+        local function arousal(frame) return tonumber(frame:match("arousal=([%d.]+)")) end
         local peak = HFDevelopmentFrame(1)
-        assert(
-            peak:find("window=16")
-                and peak:find("saturated=true")
-                and tonumber(peak:match("hits=(%d+)")) > 0
-        )
+        -- Remaining arousal capacity limits positive impulses
+        assert(arousal(details) < arousal(peak) and arousal(peak) < 1)
+        assert(peak:find("saturated=false\nhits=0\nwindow=16"))
         session.gameSeconds = session.gameSeconds + 2
         emit("shadowTick", ",\"stages\":{\"1\":\"alert\",\"2\":\"calm\"},\"eligibleIds\":[1,2]")
         emit("responseProposal", ",\"id\":1,\"field\":\"FocusTurnSpeed\"")
@@ -421,19 +605,374 @@ if scenario == "diagnostics" then
                 and recovered:find("proposals=1")
                 and recovered:find("native override")
         )
+        assert(arousal(recovered) < arousal(peak))
         assert(peak:match("hits=(%d+)") == recovered:match("hits=(%d+)"))
-        env.HFDevelopmentFrame = function() return "session=wrong\nid=2\nprofile=stale\n" end
+        local clock = 0
+        env.os = setmetatable({ clock = function() return clock end }, { __index = os })
+        local function advance(dt)
+            clock = clock + dt
+            local count = traces
+            loops.animation()
+            assert(count == traces)
+        end
+        local cue = emit(
+            "visualContact",
+            ",\"id\":1,\"role\":\"civilian\",\"eligible\":true,\"hesitating\":false"
+        )
+        session.gameSeconds = session.gameSeconds + 0.5
+        emit(
+            "earlyResponse",
+            ",\"id\":1,\"role\":\"civilian\",\"eligible\":true,\"hesitating\":true,\"cueSeq\":"
+                .. cue
+        )
+        bridge.shadowPoll()
+        local gear = localObject(152)
+        gear.GetAttachParentActor = function() return one end
+        component, hit = localObject(153), nil
+        component.GetOwner = function() return gear end
+        session.previous[1].npc.inSight = true
+        session.previous[1].npc.hesitating = true
+        cinematic()
+        local film = assert(display.panel)
+        component, hit = nil, one
+        local rows = film.labels
+        assert(display.cinematic and attached == 1 and film.target == session.previous[1].npc)
+        nextPage()
+        assert(display.panel == film and display.page == 1)
+        assert(
+            not display.inspect
+                and film.root.opacity == 0
+                and rows.identity.left.text == "CIVILIAN"
+                and rows.identity.id.text == "01"
+                and rows.identity.right.text == ""
+                and rows.state.left.text == "HESITATING"
+                and rows.description.left.text == "An officer is in sight."
+        )
+        assert(rows.arousal.left.label.align == 1 and rows.arousal.right.label.align == 3)
+        assert(rows.identity.left.label.Font.FontObject.name:find("Sarpanch"))
+        assert(rows.state.left.label.Font.FontObject.name:find("Rajdhani"))
+        assert(
+            rows.state.left.label.Font.Size == 32
+                and rows.state.left.label.Font.LetterSpacing == 100
+        )
+        assert(rows.fear.left.label.Font.FontObject.name:find("Barlow"))
+        assert(rows.fear.left.label.Font.TypefaceFontName == "SemiBold")
+        assert(rows.fear.left.label.Font.LetterSpacing == 200)
+        assert(rows.model.group.children[2].height == 1 and rows.fear.group.children[2].height == 1)
+        assert(
+            rows.recentA.group.children[1].height == 30
+                and rows.recentA.group.children[1].width == 384
+        )
+        assert(rows.withdraw.visible and rows.withdraw.right.text:match("^%d%.%d%d$"))
+        assert(not rows.stressResponse.visible and rows.distress.visible)
+        assert(rows.recentA.left.text == "VISUAL CONTACT" and rows.recentA.right.text == "00 SEC")
+        assert(rows.recentB.left.text == "THREAT DETECTED" and rows.recentB.right.text == "02 SEC")
+        assert(rows.recentC.left.text == "BECAME ALERT" and rows.recentC.right.text == "28 SEC")
+        assert(rows.observed.right.text == "HESITATED")
+        assert(rows.subject.left.text == "HESITATION AFTER CONTACT")
+        assert(rows.prediction.right.text == "50.0%" and rows.posterior.right.text == "66.7%")
+        advance(0.09)
+        assert(film.root.opacity > 0 and film.root.opacity < 1)
+        advance(1.5)
+        assert(film.root.opacity == 1 and not loops.animation)
+        local count, texts = created, writes
+        local sizes =
+            { { 1280, 720 }, { 1920, 1080 }, { 2560, 1440 }, { 3840, 2160 }, { 3440, 1440 } }
+        for _, size in ipairs(sizes) do
+            viewport.X, viewport.Y = size[1], size[2]
+            refresh()
+            local rect = film.slot.anchors
+            assert(film.slot.offsets and film.slot.offsets.Right == 0)
+            local width = (rect.Maximum.X - rect.Minimum.X) * viewport.X
+            assert(rect.Minimum.X == 0.045 and rect.Minimum.Y == 0.115)
+            assert(width >= 0.18 * viewport.X - 0.01 and width <= 0.22 * viewport.X + 0.01)
+            if viewport.X == 1920 then assert(math.abs(width - 408) < 0.01) end
+        end
+        assert(created == count and writes == texts and not loops.animation)
+        session.gameSeconds = session.gameSeconds + 0.5
+        emit(
+            "playerNoise",
+            ",\"id\":1,\"role\":\"civilian\",\"localPlayer\":true,\"aggressive\":false"
+        )
+        bridge.shadowPoll()
+        local latest = HFDevelopmentFrame(1)
+        assert(#latest < 4096 and latest:find("expectation=hesitating at next contact sample"))
+        assert(latest:find("last=aggressive noise") and latest:find("probability=0.667"))
         refresh()
-        assert(not panel.model.text:find("stale") and panel.totals.text:find("Proposed  %-"))
+        assert(rows.observed.right.text == "NONAGGRESSIVE" and rows.posterior.right.text == "49.4%")
+        assert(rows.subject.left.text == "AGGRESSIVE PLAYER NOISE")
+        assert(rows.recentA.right.text == "01 SEC")
+        local function corrupt(pattern, replacement)
+            env.HFDevelopmentFrame = function() return (latest:gsub(pattern, replacement)) end
+            refresh()
+        end
+        corrupt("fear=[^\n]+", "fear=nan")
+        assert(not rows.fear.visible and rows.calm.visible)
+        corrupt("calm=[^\n]+", "calm=1.01")
+        assert(not rows.calm.visible)
+        corrupt("arousal=[^\n]+\n", "")
+        assert(not rows.arousal.visible)
+        corrupt("recentA=[^\n]+", "recentA=999999 visual encounter")
+        assert(
+            rows.recentA.left.text == "THREAT DETECTED" and rows.recentB.left.text == "BECAME ALERT"
+        )
+        corrupt("recentA=[^\n]+", "recentA=0 unknown")
+        assert(rows.recentA.left.text == "THREAT DETECTED")
+        corrupt("forecast=%d+", "forecast=0")
+        assert(not rows.learning.visible and not rows.prediction.visible)
+        corrupt("posterior=[^\n]+", "posterior=-1")
+        assert(not rows.learning.visible)
+        corrupt("profile=%a+\n", "")
+        assert(not film.target)
+        corrupt("id=1\n", "id=\nid=1\n")
+        assert(not film.target)
+        for _, pattern in ipairs({ "session=[^\n]+", "seq=%d+", "role=civilian", "id=1\n" }) do
+            corrupt(pattern, "invalid=x\n")
+            assert(not film.target and film.root.visibility == 1 and not loops.animation)
+        end
+        env.HFDevelopmentFrame = nil
+        session.channel.adaptive = false
+        refresh()
+        assert(rows.identity.right.text == "SHADOW")
+        session.channel.adaptive = true
+        local retired = loops.animation
+        hit = two
+        refresh()
+        clock = clock + 0.01
+        retired()
+        assert(loops.animation and film.root.opacity == 0)
+        assert(
+            display.panel == film
+                and film.target == session.previous[2].npc
+                and film.root.opacity == 0
+        )
+        assert(
+            rows.team.right.text == "BLUE"
+                and rows.identity.left.text == "OFFICER"
+                and rows.identity.id.text == "02"
+                and not rows.description.visible
+                and not rows.learning.visible
+                and not rows.fear.visible
+        )
+        assert(not rows.recent.visible and not rows.tendencies.visible)
+        local officer, activity = session.previous[2].npc, localObject(142)
+        activity.IsActivityComplete, activity.IsActivityPaused = no, no
+        two.Controller.CurrentActivity, officer.activity = activity, activity
+        officer.task, officer.movementPurpose, officer.work = "active", "collect", "working"
+        refresh()
+        assert(rows.state.left.text == "SECURING" and not rows.direction.visible)
+        assert(rows.activity.right.text == "EVIDENCE COLLECTION")
+        orders.intents[2] = {}
+        officer.directive = {
+            intent = orders.intents[2],
+            purpose = "collect",
+            side = 2,
+            pawn = two,
+            controller = two.Controller,
+            activity = activity,
+        }
+        refresh()
+        assert(rows.direction.right.text == "PLAYER ORDER" and rows.assignment.right.text == "")
+        orders.intents[2], officer.directive = nil, nil
+        local task = { owner = 2, side = 2, kind = "collect", sample = { activity = activity } }
+        orders.sweep = { session = session.session, automatic = true, task = task }
+        local job = ",\"targetId\":17,\"kind\":\"collect\""
+        task.order = emit("adminOrder", job .. ",\"doneBefore\":false")
+        job = job .. ",\"orderSeq\":" .. task.order
+        emit("adminDispatched", job)
+        emit("adminOwner", job .. ",\"selectedTeam\":true,\"officer\":2")
+        refresh()
+        assert(
+            rows.assignment.right.text == "HUMAN FACTOR"
+                and rows.direction.right.text == "AUTONOMOUS"
+        )
+        task.owner = 1
+        refresh()
+        assert(not rows.direction.visible)
+        orders.sweep = nil
+        session.gameSeconds = session.gameSeconds + 1
+        emit("adminVerified", job .. ",\"observedOwner\":2")
         bridge.shadowPoll()
         refresh()
-        assert(panel.model.text:find("unavailable") and not session.channel.adaptive)
+        assert(rows.observed.right.text == "COMPLETED" and rows.posterior.right.text == "33.3%")
+        assert(rows.recentA.left.text == "TASK COMPLETED")
+        session.gameSeconds = session.gameSeconds + 1
+        emit(
+            "socialSignal",
+            ",\"id\":2,\"role\":\"swat\",\"sender\":1,\"episode\":1,\"expression\":\"flight\",\"sense\":\"sight\",\"influenced\":false"
+        )
+        bridge.shadowPoll()
+        refresh()
+        assert(rows.recentA.left.text == "WITNESSED FLIGHT")
+        assert(rows.recentB.left.text == "TASK COMPLETED" and rows.recentB.right.text == "01 SEC")
+        local emphasis = rows.posterior.right.color
+        for _, native in ipairs({ 3, 4 }) do
+            session.gameSeconds = session.gameSeconds + 3
+            session.previous[2].stress = native
+            emit("change", ",\"id\":2,\"role\":\"swat\",\"stage\":\"calm\",\"stress\":" .. native)
+            bridge.shadowPoll()
+            refresh()
+            assert(rows.stressResponse.right.text == (native == 3 and "0%" or "50%"))
+        end
+        assert(rows.posterior.visible and rows.posterior.right.color ~= emphasis)
+        session.gameSeconds = session.gameSeconds + 31
+        emit("change", ",\"id\":2,\"role\":\"swat\",\"stage\":\"calm\",\"stress\":null")
+        bridge.shadowPoll()
+        refresh()
+        assert(
+            not rows.recent.visible
+                and not rows.learning.visible
+                and not rows.stressResponse.visible
+        )
+        advance(0.2)
+        assert(not loops.animation)
+        hit = nil
+        refresh()
+        advance(0.2)
+        assert(film.root.opacity == 1)
+        advance(0.15)
+        assert(film.root.opacity > 0 and film.root.opacity < 1)
+        advance(0.2)
+        assert(not loops.animation and not film.target and film.root.visibility == 1)
+        do
+            local function place(actor, x, y)
+                actor.K2_GetActorLocation = function() return { X = x, Y = y, Z = -50 } end
+                actor.CapsuleComponent = {
+                    IsValid = yes,
+                    GetOwner = function() return actor end,
+                    GetScaledCapsuleRadius = function() return 35 end,
+                    GetScaledCapsuleHalfHeight = function() return 90 end,
+                }
+            end
+            place(one, 501, 0)
+            place(two, 201, 10)
+            hit, distance = localObject(154), 150
+            refresh()
+            assert(not film.target and display.status == "waiting for target")
+            distance, clear = 650, false
+            refresh()
+            assert(not film.target)
+            clear, two.bHidden = true, true
+            refresh()
+            assert(not film.target)
+            two.bHidden = false
+            local timer = env.LoopInGameThreadWithDelay
+            env.LoopInGameThreadWithDelay = function() error("timer unavailable") end
+            local calls = traces
+            refresh()
+            assert(film.target == officer and traces == calls + 1)
+            assert(film.root.opacity == 1 and film.root.visibility == 3 and not loops.animation)
+            hit, distance = nil, nil
+            place(two, 201, 60)
+            refresh()
+            assert(film.target == session.previous[1].npc and display.status == "cinematic")
+            place(one, 501, 80)
+            refresh()
+            assert(not film.target and film.root.visibility == 1)
+            env.LoopInGameThreadWithDelay = timer
+            one.K2_GetActorLocation, two.K2_GetActorLocation = nil, nil
+        end
+        hit = one
+        refresh()
+        localPawn.IsDeadOrUnconscious = yes
+        refresh()
+        assert(not film.target and not loops.animation)
+        localPawn.IsDeadOrUnconscious = no
+        refresh()
+        local trace = system.LineTraceSingle
+        system.LineTraceSingle = function() error("trace unavailable") end
+        refresh()
+        assert(display.status == "trace failed" and not film.target and not loops.animation)
+        system.LineTraceSingle = trace
+        refresh()
+        assert(display.status == "cinematic" and film.target)
+        new.GetViewTarget = function() return two end
+        refresh()
+        assert(not film.target and not loops.animation)
+        new.GetViewTarget = function() return localPawn end
+        refresh()
+        one.IsValid = no
+        refresh()
+        assert(not film.target and not loops.animation)
+        one.IsValid = yes
+        refresh()
+        local n = session.previous[1].npc
+        n.requiredSeq = session.sequence + 1
+        refresh()
+        assert(not film.target and not loops.animation)
+        n.requiredSeq = nil
+        refresh()
+        assert(film.target == n)
+        hit, one.Controller = nil, two.Controller
+        refresh()
+        assert(not film.target and not loops.animation)
+        hit, one.Controller = one, session.previous[1].controller
+        local beforeStale = traces
+        session.channel.incoming.stamp = os.time() - 4
+        refresh()
+        assert(not film.target and not loops.animation and traces == beforeStale)
+        bridge.shadowPoll()
+        refresh()
+        assert(film.target)
+        toggle()
+        assert(
+            not display.cinematic and not loops.animation and attached == 1 and not film.root.parent
+        )
+        cinematic()
+        cinematic()
+        assert(
+            not display.overlayOn
+                and display.status == "off"
+                and not loops.animation
+                and attached == 0
+        )
+        do
+            local eligibility, scanner = loaded["npc/eligibility"], loaded["core/lifecycle"]
+            local react, sample, find = eligibility.canReact, scanner.sample, env.FindAllOf
+            eligibility.canReact, scanner.sample = yes, noop
+            one.HasAnyFlags, one.Controller.HasAnyFlags, one.Stress = no, no, 1
+            one.DecreaseStress = function(p, amount) p.Stress = p.Stress - amount end
+            one.IncreaseStress = function(p, amount) p.Stress = p.Stress + amount end
+            local restore, scans = nil, 0
+            env.FindAllOf = function(class)
+                if class ~= scanner.classes.civilian then return find(class) end
+                scans = scans + 1
+                return { one.Controller }
+            end
+            env.ExecuteInGameThreadWithDelay = function(delay, fn)
+                assert(delay == 10000)
+                restore = fn
+            end
+            session.channel.incoming.stamp = os.time() + 30
+            fixtures.stressTrial()
+            assert(not restore and scans == 0)
+            bridge.shadowPoll()
+            fixtures.stressTrial()
+            assert(restore and n.manual and n.reduced == one.Stress)
+            restore()
+            assert(scans == 1 and one.Stress == 1 and not n.manual and not n.trialSeq)
+            restore()
+            assert(one.Stress == 1)
+            eligibility.canReact, scanner.sample, env.FindAllOf = react, sample, find
+            env.ExecuteInGameThreadWithDelay = nil
+        end
+        toggle()
+        panel = display.panel
+        env.os = nil
+        env.HFDevelopmentFrame = function() return "session=wrong\nid=2\nprofile=stale\n" end
+        refresh()
+        assert(right("PSYCHOLOGY") ~= "STALE" and left("PROPOSALS") == "-")
+        bridge.shadowPoll()
+        refresh()
+        assert(right("PSYCHOLOGY") == "UNAVAILABLE" and not session.channel.adaptive)
         env.HFDevelopmentFrame = nil
         hit = nil
         refresh()
-        assert(not display.inspect and panel.work.text == "")
+        assert(not display.inspect and not right("ACTIVITY"))
         toggle()
         local calls = traces
+        prevPage()
+        assert(display.page == 1 and not display.panel)
         pre()
         post()
         post()
@@ -447,20 +986,33 @@ if scenario == "diagnostics" then
         hud.IsVisible = yes
         loops[2]()
         assert(display.panel and attached == 1)
+        fonts = false
+        cinematic()
+        assert(display.panel.labels.state.left.label.Font.TypefaceFontName == "Bold")
+        assert(display.panel.labels.arousal.left.label.Font.LetterSpacing == 200)
         pre()
-        assert(not display.panel and attached == 0)
+        assert(not display.panel and attached == 0 and not loops.animation)
         post()
         loops[2]()
-        assert(display.overlayOn and attached == 1)
-        env.ModRef.OnUnload()
+        assert(
+            display.overlayOn and display.cinematic and attached == 1 and not display.panel.target
+        )
+        pre()
+        post()
         assert(attached == 0)
     else
         assert(
             not loaded["ui/inspector"]
                 and not loaded["ui/morale"]
+                and not loaded["ui/cinematic"]
+                and not loaded["ui/technical"]
+                and not fixtures.nextPage
+                and not fixtures.prevPage
                 and not session.display
                 and not toggle
-                and not env.ModRef.OnUnload
+                and not fixtures.cinematic
+                and not fixtures.stressTrial
+                and type(env.ModRef.OnUnload) == "function"
         )
     end
     do
@@ -603,7 +1155,8 @@ if scenario == "diagnostics" then
             local state =
                 { role = "suspect", decision = 7, frameSeq = 7, pause = 500, willingness = 0.5 }
             local channel = session.channel
-            local incoming, adaptive = channel.incoming, channel.adaptive
+            local incoming, adaptive, token = channel.incoming, channel.adaptive, channel.connected
+            channel.connected = "0000000000000001"
             channel.incoming = {
                 states = { state },
                 token = channel.connected,
@@ -665,7 +1218,7 @@ if scenario == "diagnostics" then
                     and math.abs(patient.moraleSpent - (0.5 - value)) < 1e-7
                     and value >= 0.48
             )
-            channel.incoming, channel.adaptive = incoming, adaptive
+            channel.incoming, channel.adaptive, channel.connected = incoming, adaptive, token
             eligibility.canReact, eligibility.combatActivity, helpers.FindOrAddFName =
                 react, combat, find
             component.GetMorale = zero
@@ -682,7 +1235,8 @@ if scenario == "diagnostics" then
             end
         end
         assert(emitted == 1)
-        session.session, session.nextId = "1-2-4", 0
+        post()
+        session.session, session.nextId, session.worldName = "1-2-4", 0, "\"World .Gas\""
         lookup = nil
         possess(object(17))
         actor.GetClass = class("SuspectCharacter")
@@ -754,7 +1308,8 @@ if scenario == "diagnostics" then
         assert(not scan(11, "unavailable").component)
         if arg[2] == "1" then assert(health[#health - 1]:find("\"pendingKill\":true")) end
         pre()
-        session.session, session.nextId = "1-2-5", 0
+        post()
+        session.session, session.nextId, session.worldName = "1-2-5", 0, "\"World .Gas\""
         possess(object(21))
         controller.MoraleComponent = component
         component.HasAnyInternalFlags = no
@@ -775,6 +1330,7 @@ if scenario == "diagnostics" then
             assert(#health == count)
         end
         pre()
+        post()
         env.StaticFindObject, env.HFSubmit, session.enabled = oldFind, oldSubmit, true
     end
     return
@@ -822,10 +1378,14 @@ end
 local start = assert(loadfile(root .. "/main.lua", "t", env))
 start()
 local old = loaded["core/session"]
-assert(#keys == 9 and #hooks == 6 and #readers == 1 and #loops == 1)
+local oldMetrics = loaded["core/telemetry"].metrics
+old.previous[1] = { npc = {} }
+old.channel.candidate = { states = {} }
+assert(#keys == 12 and #hooks == 6 and #readers == 1 and #loops == 1)
 start()
 loops[1]()
 assert(not loops[1] and readers[1]() and loops[2] and old ~= loaded["core/session"])
+assert(not oldMetrics.ready and not next(old.previous) and not old.channel.candidate)
 local fields = loaded["npc/sampling"]({}, {}, 1, false, nil)
 assert(fields:find("\"eligibleIds\":[]", 1, true))
 local life, helpers, telemetry =
@@ -851,8 +1411,10 @@ local function send(seq, token, session)
 end
 send(18)
 local first = npc.shadow
+channel.incoming.stamp = os.time() - 2
 send(18)
 assert(npc.shadow == first and first.frameSeq == 18)
+assert(channel.incoming.stamp == channel.candidate.stamp)
 send(12)
 assert(
     not channel.adaptive and not channel.incoming and not npc.shadow and events.frameRejected == 1
@@ -956,10 +1518,68 @@ end
 helpers.pawnKey = function(o) return tostring(o:GetAddress()) end
 local c, p, s = combatant(4)
 local c2, p2, s2 = combatant(5)
+do
+    local actorController, pawn, civilian = combatant(6)
+    actorController.CurrentActivity, actorController.GetEscortedCharacterActivity = nil, noop
+    pawn.bPreArrested, pawn.bMovementLocked, pawn.bIsMoving = false, false, false
+    pawn.CivilianCowerActivityDuration = 10
+    pawn.CivilianCowerActivities = {
+        ForEach = function(_, visit)
+            visit(1, { get = function() return pawn end })
+        end,
+    }
+    civilian.role, civilian.cowerCount, civilian.hesitating = "civilian", 1, true
+    civilian.shadow.role, civilian.shadow.cower = "civilian", 10
+    civilian.pendingDecision, civilian.shadow.decision = 2, 2
+    local move, restore = loaded["npc/movement"], loaded["npc/restoration"]
+    local marker = "HumanFactor.Cower." .. civilian.key
+    assert(move.cowerDuration(actorController, pawn, civilian, life.gameSeconds))
+    assert(pawn.CivilianCowerActivityDuration == 11 and saved[marker] == "10 11")
+    saved[marker] = "9 11"
+    restore.releaseLimit(civilian, true)
+    assert(civilian.cowerRetired and pawn.CivilianCowerActivityDuration == 11)
+    assert(saved[marker] == "9 11" and not restore.edits.cowers[civilian])
+    saved[marker] = "1e999 11"
+    assert(not restore.restoreLimit(pawn, marker, true))
+    assert(pawn.CivilianCowerActivityDuration == 11)
+    saved[marker] = "10 11"
+    assert(restore.restoreLimit(pawn, marker, true))
+    assert(pawn.CivilianCowerActivityDuration == 10 and not saved[marker])
+end
+do
+    local _, pawn, suspect = combatant(7)
+    local marker = "HumanFactor.Response." .. suspect.key .. ".FocusTurnSpeed"
+    suspect.retired = {}
+    write(suspect, pawn, "FocusTurnSpeed", 6, yes)
+    local held = pawn.FocusTurnSpeed
+    assert(held > 10 and saved[marker])
+    saved[marker] = "9 11 other"
+    clear(suspect)
+    assert(suspect.retired.FocusTurnSpeed and pawn.FocusTurnSpeed == held)
+    assert(saved[marker] == "9 11 other")
+
+    local emit = telemetry.emit
+    telemetry.emit = function(name)
+        emit(name)
+        if name == "responseProposal" then pawn.TurnDegreesPerSecond = 82 end
+    end
+    local attempts = events.responseAttempt
+    write(suspect, pawn, "TurnDegreesPerSecond", 6, yes)
+    telemetry.emit = emit
+    assert(pawn.TurnDegreesPerSecond == 82 and attempts == events.responseAttempt)
+    assert(not saved["HumanFactor.Response." .. suspect.key .. ".TurnDegreesPerSecond"])
+end
 local function respond()
     if not edits.responsiveness(c, p, s) then clear(s) end
 end
+local combatReads, getCombat = 0, c.GetCombatActivity
+c.GetCombatActivity = function()
+    combatReads = combatReads + 1
+    return getCombat()
+end
 respond()
+c.GetCombatActivity = getCombat
+assert(combatReads == 2) -- Eligibility and the separate scripted fire check
 assert(p.FocusTurnSpeed > 9.39 and p.FocusTurnSpeed < 9.41 and p2.FocusTurnSpeed == 10)
 assert(
     c.TargetingComponent.RequiredTimeTrackingTarget > 0.143

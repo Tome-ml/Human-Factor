@@ -1,19 +1,21 @@
-local Tasks, ready = ... --@reference
-local function point(p)
-    if not p then return "-" end
-    return string.format("%s %.17g %.17g %.17g", p.cell, p.x, p.y, p.z)
-end
+local Tasks = ... --@reference
+local Access = require("swat/access") --@reference
 
-function Tasks:choose(options, preference, explicit, now)
+function Tasks:choose(options, preference, explicit, now, checkedOnly)
     if #options == 0 then return end
     local records = {
-        "choose " .. now .. " " .. (preference or "-") .. " " .. (explicit or "-") .. " " .. point(
-            options[1].player
-        ),
+        "choose "
+            .. now
+            .. " "
+            .. (preference or "-")
+            .. " "
+            .. (explicit or "-")
+            .. " "
+            .. Access.routePoint(options[1].player),
     }
     for index, pair in ipairs(options) do
         local t, o = pair.task, pair.officer
-        if ready(t, now) then
+        if (not checkedOnly or pair.pathLength) and Tasks.ready(t, o, now) then
             local nearby = 0
             if o.point then
                 for _, other in pairs(pair.team) do
@@ -38,7 +40,7 @@ function Tasks:choose(options, preference, explicit, now)
                 nearby,
                 t.cell or "-",
                 t.failures > 0 and t.approach or "-",
-                point(pair.point)
+                Access.routePoint(pair.point)
             )
         end
     end

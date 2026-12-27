@@ -2,7 +2,7 @@
 #include <algorithm>
 #include <cmath>
 #include <optional>
-#include <sstream>
+#include <spanstream>
 #include <tuple>
 #include <utility>
 
@@ -19,22 +19,26 @@ bool Coordination::configure(std::string value) {
     return false;
 }
 
-std::string Coordination::evaluate(const std::string &request) {
-    std::istringstream in(request);
+std::string Coordination::evaluate(std::string_view request) {
+    std::ispanstream in(request);
     std::string op;
     double now;
     if (!(in >> op >> now) || !std::isfinite(now) || now < 0)
         return {};
     if (op == "reset") {
         Coordination fresh;
-        fresh.mode = mode;
+        fresh.mode = std::move(mode);
         *this = std::move(fresh);
         return {};
     }
     if (op == "mode")
         return mode;
     if (op == "survey" || op == "observe" || op == "obstruct" || op == "vacate" ||
-        op == "recheck" || op == "door" || op == "coverage" || op == "access")
+        op == "recheck" || op == "door" || op == "access"
+#ifdef HF_DEVELOPMENT
+        || op == "coverage"
+#endif
+    )
         return mode == "autonomous" ? exploration.survey(op, now, in, routes) : std::string{};
     if (op == "idle")
         return idle(now, in);
@@ -100,22 +104,22 @@ std::string Coordination::choose(double now, std::istream &in) const {
     double cost, created, load;
     int task, officer, dependency, id, specialty, experience, last_owner, nearby;
     std::string cell, failedFrom;
+    RoutePosition goal{};
     while (in >> std::ws && !in.eof()) {
-        RoutePosition goal{};
         if (!(in >> id >> kind >> task >> officer >> cost >> created >> dependency >> load >>
               specialty >> experience >> last_owner >> nearby >> cell >> failedFrom) ||
             !point(goal) || !std::isfinite(cost) || !std::isfinite(created) || !std::isfinite(load))
             return {};
         cost += load * 58;
-        cost -= specialty * 3;
-        cost -= std::min(4, experience) * 7;
+        cost -= specialty * 3.;
+        cost -= std::min(4, experience) * 7.;
         if (last_owner == officer)
             cost += 110;
         if (auto from = routes.current(officer, now)) {
             double route = routes.estimate(from->cell, cell, now);
             if (failedFrom == from->cell)
                 route -= 125;
-            cost += nearby * 38;
+            cost += nearby * 38.;
             cost -= route;
             cost += crossing(*from, goal);
         }

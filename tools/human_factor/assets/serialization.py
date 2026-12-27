@@ -94,7 +94,7 @@ def decode(file, editor, mappings):
         if not out.is_file():
             raise ValueError(f"{file.name}: no export from UAssetGUI, check version and .usmap")
         document = json.loads(out.read_text(encoding="utf-8-sig"))
-        # UAssetGUI can exit successfully with an unreadable generated class
+        # UAssetGUI can report success with unreadable classes
         if all(
             "ClassDefaultObject" in e and "SuperStruct" in e
             for e in document["Exports"]
@@ -233,7 +233,7 @@ def mapped_package(source, stage, path, editor, mappings, edit, item=None, *, ex
 
 
 def action_fields(name, header, data, schema, considerations, omitted=None, indices=None):
-    """Offsets cover only stored scalar floats without curves."""
+    """Offsets cover stored scalar floats without curves"""
 
     def require(valid):
         if not valid:

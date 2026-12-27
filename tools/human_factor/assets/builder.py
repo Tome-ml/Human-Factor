@@ -12,6 +12,8 @@ from tempfile import TemporaryDirectory
 from human_factor.data.missions import BY_KEY
 from human_factor.data.overrides import MAPPED, TIMING_ONLY, WEIGHTS
 
+from human_factor.resources import FROZEN
+
 from .blueprints import BLUEPRINTS, inspect_references, patch_blueprints, verify_extracted
 from .configuration import CONFIG, OPTIONS, check_modes, settings, tune
 from .presets import PRESETS, inventory, patch_assets
@@ -36,7 +38,11 @@ def build(
     jmap=None,
     defaults=None,
 ):
-    receipt = receipt or output.with_suffix(".inspect.json" if inspect else ".json")
+    managed = receipt is not None
+    if not managed:
+        receipt = output.with_suffix(".inspect.json" if inspect else ".json")
+        if receipt.exists() or receipt.is_symlink():
+            raise FileExistsError(f"Choose an unused receipt path: {receipt}")
     audit = dict(
         schema=1,
         target=155543,
@@ -52,7 +58,7 @@ def build(
     )
     if private:
         audit["private"] = True
-    if not getattr(sys, "frozen", False) and shutil.which("git"):
+    if not FROZEN and shutil.which("git"):
         here = Path(__file__).parent
         tracked = subprocess.run(
             ["git", "ls-files", "--error-unmatch", "builder.py"], cwd=here, capture_output=True
@@ -68,7 +74,7 @@ def build(
             raise ValueError("Unknown build option")
         _build(repak, vanilla, output, editor, mappings, audit, editor_version, jmap, defaults)
         audit["status"] = "Inspected" if inspect else "Verified"
-        save_receipt(receipt, audit)
+        save_receipt(receipt, audit, replace=managed)
         return audit
     except Exception as error:
         audit.update(status=FAILED, error=str(error))
@@ -77,7 +83,11 @@ def build(
                 if prop["status"] == PENDING:
                     prop["status"] = FAILED
         if receipt.parent.is_dir():
-            save_receipt(receipt.with_suffix(".failed.json"), audit)
+            failed = receipt.with_suffix(".failed.json")
+            try:
+                save_receipt(failed, audit, replace=managed)
+            except FileExistsError:
+                error.add_note(f"Previous failure receipt retained at {failed}")
         raise
 
 
@@ -239,9 +249,10 @@ def _build(repak, vanilla, output, editor, mappings, audit, editor_version, jmap
     )
     with TemporaryDirectory() as tmp:
         root = Path(tmp)
+        source = root / "source"
         stage = root / "stage"
         (stage / CONFIG).mkdir(parents=True)
-        # AP_GiveUp exposes prior tuning even in INI-only builds
+        # AP_GiveUp reveals prior tuning even in config builds
         marker = PRESETS / "AP_GiveUp"
         include = (
             ["-i", PRESETS.as_posix()]
@@ -276,24 +287,20 @@ def _build(repak, vanilla, output, editor, mappings, audit, editor_version, jmap
             for asset in MAPPED:
                 for suffix in (".uasset", ".uexp"):
                     include.extend(("-i", (BLUEPRINTS / asset).with_suffix(suffix).as_posix()))
-        run_repak(
-            repak, "unpack", vanilla, "-o", root / "source", "-i", CONFIG.as_posix(), *include, "-q"
-        )
+        run_repak(repak, "unpack", vanilla, "-o", source, "-i", CONFIG.as_posix(), *include, "-q")
         if inspect and strength:
-            inspect_references(root / "source", references, editor, mappings, audit)
-        if (
-            not strength
-            and asset_bytes(root / "source" / marker)[2] != inventory()[marker.name][-1]
-        ):
+            inspect_references(source, references, editor, mappings, audit)
+        if not strength and asset_bytes(source / marker)[2] != inventory()[marker.name][-1]:
             raise ValueError(f"{marker.name}: expected a vanilla build 155543 source archive")
-        build_configs(root / "source", stage, options, audit)
+        build_configs(source, stage, options, audit)
         reader = None
         if strength:
+            editor_path, maps_path = editor.resolve(), mappings.resolve()
             reader = patch_blueprints(
-                root / "source",
+                source,
                 stage,
-                editor.resolve(),
-                mappings.resolve(),
+                editor_path,
+                maps_path,
                 strength,
                 options,
                 audit,
@@ -302,9 +309,7 @@ def _build(repak, vanilla, output, editor, mappings, audit, editor_version, jmap
                 jmap,
                 defaults,
             )
-            patch_assets(
-                root / "source", stage, strength, editor.resolve(), mappings.resolve(), audit
-            )
+            patch_assets(source, stage, strength, editor_path, maps_path, audit)
             if inputs != tool_inputs(
                 repak, strength, editor, mappings, editor_version, jmap, defaults
             ):
@@ -317,6 +322,7 @@ def _build(repak, vanilla, output, editor, mappings, audit, editor_version, jmap
         if (initial.st_size, initial.st_mtime_ns) != (current.st_size, current.st_mtime_ns):
             raise ValueError("Source archive changed during build")
         groups = audit["configs"] + audit["assets"]
+        plan = []
         for group in groups:
             for prop in group["properties"]:
                 if prop["required"] and (
@@ -324,18 +330,16 @@ def _build(repak, vanilla, output, editor, mappings, audit, editor_version, jmap
                     or prop.get("serialized") != prop["requested"]
                 ):
                     raise ValueError(f"{group['path']}: unresolved {prop['path']}")
-        plan = [
-            (
-                g["path"],
-                p["path"],
-                p.get("export"),
-                p["status"],
-                p.get("original"),
-                p.get("requested"),
-            )
-            for g in groups
-            for p in g["properties"]
-        ]
+                plan.append(
+                    (
+                        group["path"],
+                        prop["path"],
+                        prop.get("export"),
+                        prop["status"],
+                        prop.get("original"),
+                        prop.get("requested"),
+                    )
+                )
         audit["plan"] = hashlib.sha256(
             json.dumps(plan, sort_keys=True, allow_nan=False).encode()
         ).hexdigest()

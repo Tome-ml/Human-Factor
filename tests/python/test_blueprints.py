@@ -14,6 +14,8 @@ from human_factor.assets.package import verify_blueprint
 from human_factor.assets.serialization import decode, mapped_readback
 from human_factor.assets.verification import APPLIED, PENDING, serialized
 
+VEST = "Items/ArmorSuspects/SuspectExplosiveVest"
+
 
 def fixture(asset):
     package = "/Game/Blueprints/" + asset
@@ -138,7 +140,7 @@ class BlueprintOverrides(unittest.TestCase):
                 decode(file, "editor", "map")
 
     def test_native_template_without_jmap(self):
-        asset = "Items/ArmorSuspects/SuspectExplosiveVest"
+        asset = VEST
         doc, layouts, _ = fixture(asset)
         doc["Imports"][1]["ObjectName"] = "/Script/ReadyOrNot"
         doc["Imports"][2]["ObjectName"] = "ExplosiveVest"
@@ -215,42 +217,37 @@ class BlueprintOverrides(unittest.TestCase):
         self.assertEqual(inserted, bp.OVERRIDES - {"SightRadius"})
 
     def test_reject_ambiguous_or_invalid_schema(self):
-        asset = next(k for k in MAPPED if k.endswith("SuspectExplosiveVest"))
-        for change in (
-            "duplicate",
-            "wrong type",
-            "array",
-            "transient",
-            "unknown",
-            "duplicate slot",
+        for change, error in (
+            ("duplicate", "ambiguous JMAP declaration"),
+            ("wrong type", "incompatible reflected owner"),
+            ("array", "incompatible reflected owner"),
+            ("transient", "incompatible serialization flags"),
+            ("unknown", "ExplosionDamageDelay"),
+            ("duplicate slot", "ambiguous USMAP declaration"),
         ):
-            with self.subTest(change=change), self.assertRaises(ValueError):
-                doc, layouts, objects = fixture(asset)
+            with self.subTest(change=change):
+                doc, layouts, objects = fixture(VEST)
+                (layout,) = layouts.values()
                 members = objects["/Script/Fixture.Parent"]["properties"]
                 if change == "duplicate":
-                    members.append(members[0])
+                    members.append(members[-1])
                 elif change == "wrong type":
-                    members[0]["type"] = "IntProperty"
+                    members[-1]["type"] = "IntProperty"
                 elif change == "array":
-                    members[0]["array_dim"] = 2
+                    members[-1]["array_dim"] = 2
                 elif change == "transient":
-                    members[0]["flags"] = "CPF_Transient"
+                    members[-1]["flags"] = "CPF_Transient"
                 elif change == "unknown":
                     objects["/Script/Fixture.Default__Parent"]["property_values"].clear()
                 else:
-                    slots = next(iter(layouts.values()))["slots"]
-                    slots.append(slots[0])
-                bp.tune_exports(
-                    doc,
-                    asset,
-                    1,
-                    audit=dict(input=bp.INPUTS[asset], properties=[]),
-                    schemas=layouts,
-                    objects=objects,
-                )
+                    layout["slots"].append(layout["slots"][-1])
+                layout["chain"][1]["count"] = sum(p["array_dim"] for p in members)
+                item = dict(input=bp.INPUTS[VEST], properties=[])
+                with self.assertRaisesRegex(ValueError, error):
+                    bp.tune_exports(doc, VEST, 1, audit=item, schemas=layouts, objects=objects)
 
     def test_missing_and_zero_are_distinct(self):
-        asset = next(k for k in MAPPED if k.endswith("SuspectExplosiveVest"))
+        asset = VEST
         doc, layouts, objects = fixture(asset)
         values = objects["/Script/Fixture.Default__Parent"]["property_values"]
         values["ExplosionDamageDelay"] = 0.0
@@ -259,18 +256,14 @@ class BlueprintOverrides(unittest.TestCase):
         delay = next(p for p in item["properties"] if p["property"] == "ExplosionDamageDelay")
         self.assertEqual(mapped_readback(doc, delay), 0.0)
         self.assertEqual(delay["modification"], "inserted override")
-        doc, layouts, objects = fixture(next(iter(MAPPED)))
+
+    def test_lost_sight_radius_cannot_be_smaller_than_sight_radius(self):
+        asset = "Characters/AI/BP_SWAT_GOAP_Controller"
+        doc, layouts, objects = fixture(asset)
         objects["/Script/Fixture.Default__Parent"]["property_values"]["LoseSightRadius"] = 9.0
+        item = dict(input=bp.INPUTS[asset], properties=[])
         with self.assertRaisesRegex(ValueError, "hysteresis"):
-            asset = next(iter(MAPPED))
-            bp.tune_exports(
-                doc,
-                asset,
-                1,
-                audit=dict(input=bp.INPUTS[asset], properties=[]),
-                schemas=layouts,
-                objects=objects,
-            )
+            bp.tune_exports(doc, asset, 1, audit=item, schemas=layouts, objects=objects)
 
     def test_vanilla_capture(self):
         with TemporaryDirectory() as tmp:
@@ -278,12 +271,16 @@ class BlueprintOverrides(unittest.TestCase):
             prefix = "[HF-vanilla] fixture "
             key = ("target", "parent", "field")
             reading = prefix + "default\t" + "\t".join(key)
-            path.write_text(prefix + "begin\n" + reading + "\t1\t0\n" + reading + "\t2\t0\n")
-            self.assertEqual(schema.probe_values(path, "fixture"), {key: 0})
+            capture = prefix + "begin\n" + reading + "\t1\t0\n" + reading + "\t2\t0\n"
+            for encoding in ("utf-8", "utf-8-sig", "utf-16"):
+                path.write_text(capture, encoding=encoding)
+                self.assertEqual(schema.probe_values(path, "fixture"), {key: 0})
             with self.assertRaises(ValueError):
                 schema.probe_values(path, "other")
-            with path.open("a") as out:
-                out.write(reading + "\t3\t42\n")
+            path.write_text(capture + reading + "\t01\t0\n")
+            with self.assertRaisesRegex(ValueError, "Invalid probe sample"):
+                schema.probe_values(path, "fixture")
+            path.write_text(capture + reading + "\t3\t42\n")
             with self.assertRaises(ValueError):
                 schema.probe_values(path, "fixture")
 

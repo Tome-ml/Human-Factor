@@ -136,7 +136,6 @@ class Mind:
 
     def sample_scene(self, mission):
         if self.role == "swat":
-            # Officers share mission conditions without adopting either group's traits
             center = Situation(*(0.2 * (a + b) for a, b in zip(mission.civilian, mission.suspect)))
         elif self.role in ("civilian", "suspect"):
             center = getattr(mission, self.role)
@@ -149,16 +148,16 @@ class Mind:
     def identify(self, row, now):
         self.world = row.get("world")
         context = native_context(self.role, row.get("nativeArchetype"))
-        mission = resolve_mission(self.world)
-        if self.arrival is None or (self.mission is None and mission is not None):
-            scene = self.sample_scene(mission) if mission else Situation()
-            self.mission, self.scene, self.arrival = mission, scene, now
-            if mission and self.role == "civilian":
+        if self.arrival is None:
+            self.arrival = now
+        if self.mission is None and (mission := resolve_mission(self.world)):
+            self.mission, self.scene, self.arrival = mission, self.sample_scene(mission), now
+            if self.role == "civilian":
                 rng = Random("routine/" + self.character.character_id)
                 self.local_knowledge = mission.familiarity + rng.uniform(-0.23, 0.23)
                 self.occupation = mission.occupation + rng.uniform(-0.18, 0.18)
         self.protected = row.get("protected") is True
-        # Older recordings need officer frames even without officerKind
+        # Older recordings omit officerKind
         self.observation_only = (
             self.role == "swat" and "officerKind" in row and row["officerKind"] != "squad"
         )
@@ -182,14 +181,14 @@ class Mind:
         if self.context != context:
             self.context, self.decision, self.previous_response = context, None, None
 
-    def process(self, row, now, actor, sender=None):
+    def process(self, row, now, actor, sender=None, *, details=True):
         event = row["event"]
         if event in ("character", "cowerAvailability"):
             self.can_cower = self.role == "civilian" and valid_index(row.get("cowerActivities"))
             if event == "cowerAvailability":
                 return None, None, None
             self.identify(row, now)
-        # Surrender doesn't stop characters from perceiving events
+        # Surrendered actors still perceive events
         if self.stage in ("inactive", "unknown") and (
             event
             in (
@@ -258,14 +257,14 @@ class Mind:
             self.eligible = row["eligible"]
         if event == "socialSignal":
             self.freeze = self.character.expectation(FREEZE).influence
-            decision = self._receive(row, now, sender)
+            decision = self._receive(row, now, sender, details)
         elif event in ("moraleHistory", "encounter") or event in ENCOUNTERS:
             try:
-                decision, rejection = self.respond(row, experience, now)
+                decision, rejection = self.respond(row, experience, now, details=details)
             except ValueError:
                 self.decision = None
                 rejection = "invalid or out-of-order experience"
-        # Learning earlier would bias this event's appraisal
+        # Earlier learning would bias this appraisal
         update = evidence(self, row, now)
         if update and update.get("updated"):
             if update["witnessed"]:
@@ -424,7 +423,7 @@ class Mind:
             return
         demand, body_demand = self.demand, self.body_demand
         if self.stage in ("alert", "suspicious") and 0 < body_demand <= DEMAND[self.stage]:
-            # The mean decay factor between samples is (1-exp(-x))/x
+            # Demand uses the interval mean
             x = dt * log(2) / 18
             loss = -expm1(-x)
             demand *= loss / x
@@ -484,22 +483,16 @@ class Mind:
             self.pressure,
             abs(self.social),
         )
-        # Continued contact sustains the response without another stimulus
         if now <= self.engaged_until:
             strength = max(strength, 0.6)
         return min(1, strength) if strength >= 0.05 else 0
 
     def remember(self, seq, now, response):
-        if self.decision:
-            _, then, prior = self.decision
-            self.previous_response = (then, prior)
-        else:
-            self.previous_response = None
+        self.previous_response = self.decision[1:] if self.decision else None
         self.decision = seq, now, response
-        # Several earlier events can contribute to the same response
         self.evidence_seq = 0
 
-    def _receive(self, row, now, source):
+    def _receive(self, row, now, source, details):
         cue, episode = row["expression"], row["episode"]
         expression, intensity = SOCIAL[cue]
         modifier = self.scene.reassurance if expression == "reassurance" else self.scene.uncertainty
@@ -514,7 +507,7 @@ class Mind:
             now, f"{source}/{episode}", source, self.character.character_id, expression, intensity
         )
         target = EXPRESSION if cue in EXPRESSIONS else WITNESS
-        predicted = cue in EXPRESSIONS or cue in ("flight", "cooperation")
+        predicted = target == EXPRESSION or cue in ("flight", "cooperation")
         prior = self.character.expectation(target, witnessed=True) if predicted else None
         response = self.character.receive(signal, recall=self.recall, expectation=prior)
         if response is None:
@@ -534,6 +527,8 @@ class Mind:
         self.evidence_seq = max(
             self.updates.get(k, 0) for k in (target if prior else None, FREEZE, key)
         )
+        if not details:
+            return None
         return dict(
             signal=asdict(signal),
             composure=response.emotion.composure,
@@ -548,11 +543,12 @@ class Mind:
         self.pause_prior = self.character.expectation(key).influence if key else 0.0
         return key
 
-    def respond(self, row, event, now):
+    def respond(self, row, event, now, *, details=True):
         cue = row["event"]
-        key = row.get("kind"), row.get("reasonKey")
-        if key == ("damage", "Hesitate"):
-            return None, "native response, not a new stimulus"
+        if cue == "moraleHistory":
+            key = row.get("kind"), row.get("reasonKey")
+            if key == ("damage", "Hesitate"):
+                return None, "native response, not a new stimulus"
         if not event:
             return None, "unsupported observation"
         if event.time_seconds > now:
@@ -576,12 +572,13 @@ class Mind:
             return None, "duplicate stimulus or burst limit"
         before = self.character.emotion_at(event.time_seconds)
         intensity = max(abs(event.valence_delta), abs(event.arousal_delta))
-        scale = min(1.0, self.remaining / intensity)
+        available = self.remaining / intensity
+        scale = min(1.0, available)
         if event.valence_delta:
             room = 1 - before.valence if event.valence_delta > 0 else 1 + before.valence
             scale = min(scale, room / abs(event.valence_delta))
-        # Peak arousal must still allow changes in valence
-        if event.arousal_delta > 0 and not event.valence_delta:
+        # Valence can change at peak arousal
+        elif event.arousal_delta > 0:
             scale = min(scale, (1 - before.arousal) / event.arousal_delta)
         if scale <= 0:
             return None, "no emotional headroom"
@@ -598,7 +595,7 @@ class Mind:
             )
         if event.arousal_delta > 0:
             sensitivity = 1 + scene * self.scene.uncertainty * (1 - self.resilience)
-            scale = min(self.remaining / intensity, scale * sensitivity)
+            scale = min(available, scale * sensitivity)
         self.remaining = max(0, self.remaining - intensity * scale)
         target = STRESS_CUES.get(cue)
         if cue == "visualContact" and row.get("localPlayer") is True:
@@ -656,10 +653,15 @@ class Mind:
         load = max(0, -stimulus.valence_delta, stimulus.arousal_delta)
         self.pressure += (1 - self.pressure) * load * (1 - 0.5 * response.appraisal.familiarity)
         self.remember(row["seq"], event.time_seconds, response)
-        used = [FREEZE, target, pause_target]
-        if uses_response:
-            used.append(RESPONSE)
-        self.evidence_seq = max(witness_seq or 0, *(self.updates.get(k, 0) for k in used))
+        self.evidence_seq = max(
+            witness_seq or 0,
+            self.updates.get(FREEZE, 0),
+            self.updates.get(target, 0),
+            self.updates.get(pause_target, 0),
+            self.updates.get(RESPONSE, 0) if uses_response else 0,
+        )
+        if not details:
+            return None, None
         inputs = asdict(stimulus)
         if stimulus.stimulus is None:
             inputs.pop("stimulus")

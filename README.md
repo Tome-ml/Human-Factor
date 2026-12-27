@@ -4,51 +4,67 @@
 
 <div align="center">
 
-![version](https://img.shields.io/badge/version-0.1.0-111111?style=flat-square&labelColor=555555) ![game](https://img.shields.io/badge/game-Ready%20or%20Not-111111?style=flat-square&labelColor=555555) ![lua](https://img.shields.io/badge/lua-5.4-111111?style=flat-square&labelColor=555555) ![C++](https://img.shields.io/badge/C%2B%2B-23-111111?style=flat-square&labelColor=555555) ![license](https://img.shields.io/badge/license-MIT-111111?style=flat-square&labelColor=555555)
+![version](https://img.shields.io/badge/version-0.1.1-111111?style=flat-square&labelColor=555555) ![game](https://img.shields.io/badge/game-Ready%20or%20Not-111111?style=flat-square&labelColor=555555) ![lua](https://img.shields.io/badge/lua-5.4-111111?style=flat-square&labelColor=555555) ![C++](https://img.shields.io/badge/C%2B%2B-23-111111?style=flat-square&labelColor=555555) ![license](https://img.shields.io/badge/license-MIT-111111?style=flat-square&labelColor=555555)
 
 </div>
 
-Human Factor is a single-player Ready or Not AI overhaul. It uses machine learning to adapt NPC behavior during each mission.
+Human Factor changes how suspects, civilians and SWAT officers react in single-player
+Ready or Not. It targets the Windows version of the game, build 155543.
 
-After seeing someone flee, a civilian may hesitate to comply. While you cover a doorway, an officer can secure a dropped weapon.
+Under stress, a suspect may take longer to aim. A civilian who sees someone flee may hesitate
+to comply. [Semblance](https://github.com/Tome-ml/Semblance) tracks how often each character
+hesitates after spotting an officer. That history can affect their next response.
 
-## Features
+Idle officers can explore, restrain suspects and secure dropped weapons. Your orders take
+priority. Officers can retry blocked routes and step aside for teammates.
 
-- **Suspect AI.** Under stress, suspects may turn more slowly or take longer to aim.
-- **Civilian AI.** Frightened civilians may cower longer. Seeing others cooperate can calm them.
-- **Adaptive AI.** [Semblance](https://github.com/Tome-ml/Semblance) learns how often characters hesitate after spotting an officer. That can affect their next response.
-- **SWAT AI.** Idle officers can explore rooms and restrain suspects. Your orders come first.
-- **Navigation.** Stuck officers can retry a route. Teammates can step aside.
+## Install the player ZIP
 
-## Installation
+Close the game first. Other mods that replace the same difficulty settings, action presets
+or Blueprints can conflict with Human Factor.
 
-Avoid any Ready or Not AI mod that replaces the same difficulty settings, action presets or Blueprints.
+1. Look for `HumanFactor-0.1.1.zip` in [Releases](https://github.com/Tome-ml/Human-Factor/releases).
+   If it's unavailable, [build from source](#build-from-source).
+2. In Steam, right-click **Ready or Not** and select **Manage → Browse local files**.
+3. Back up any existing `dwmapi.dll` and `ue4ss` folder in `ReadyOrNot\Binaries\Win64`.
+4. Extract the ZIP's `ReadyOrNot` folder beside `ReadyOrNot.exe`. Merge folders.
+   **Stop if asked to replace files.**
+5. Start a single-player mission through Steam.
 
-From the project folder, run `.\build.ps1 -Local` in PowerShell to create a private ZIP in `dist\`. **This may launch the game.**
+## Configure SWAT
 
-1. Close the game. In Steam, right-click **Ready or Not** and select **Manage → Browse local files**.
-2. Back up any existing `dwmapi.dll` and `ue4ss` folder in `ReadyOrNot\Binaries\Win64`.
-3. Drag the ZIP's `ReadyOrNot` folder beside `ReadyOrNot.exe`. Merge folders. **Stop if asked to replace files.**
-4. Start a single-player mission through Steam.
-
-## Configuration
-
-With the game closed, use Notepad to save one line in `%LOCALAPPDATA%\Tome.ml\HumanFactor\autonomy.txt`.
+With the game closed, save one of these values on a single line in
+`%LOCALAPPDATA%\Tome.ml\HumanFactor\autonomy.txt`. Create the folder if needed.
 
 - `autonomous` (default) lets officers explore and handle tasks.
 - `assisted` lets officers help nearby without scouting ahead.
 - `player-directed` leaves scouting and task assignments to you.
 
-Recovery works in every mode. Delete `autonomy.txt` to restore the default.
+Movement recovery works in every mode. An invalid setting selects `player-directed`.
+Delete the file to restore the default.
 
-## Uninstallation
+## Uninstall the player ZIP
 
 Close the game and remove these two items.
 
 - `ReadyOrNot\Content\Paks\pakchunk99-HumanFactor-Psychology_P.pak`
 - `ReadyOrNot\Binaries\Win64\ue4ss\Mods\HumanFactor`
 
-Remove `dwmapi.dll` and `ue4ss` only if you added them for Human Factor and no other mod uses them. Restore your backups.
+Remove `dwmapi.dll` and `ue4ss` only if you added them for Human Factor and no other mod
+uses them. Restore your backups.
+
+## Build from source
+
+Run `.\build.ps1 -Local` in PowerShell from the project folder to create a private ZIP in
+`dist\`. Local compilation needs CMake 3.24+ and the Visual Studio x64 C++ tools (MSVC 19.43+).
+**The build may launch the game** to obtain mappings. Supply `-Mappings C:\path\155543.usmap`
+to use an existing mapping file.
+
+Add `-Development` for the inspectors. Use `Shift+F9` for the cinematic view, `Ctrl+F9` for
+the technical view and `Ctrl+Page Up` or `Ctrl+Page Down` to switch pages.
+
+If you used `-Install`, close the game and run `.\build.ps1 -Rollback` to restore the previous
+installation.
 
 ## License
 

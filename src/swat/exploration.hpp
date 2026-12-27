@@ -24,7 +24,7 @@ class Exploration {
             sample = target;
         }
         int offset() const {
-            if (sample >= 0 || conflict || obstruction || door || inaccessible || failures >= 3)
+            if (sample >= 0 || conflict || obstruction || door || inaccessible)
                 return 0;
             return failures == 1 ? 1 : failures == 2 ? -1 : 0;
         }
@@ -32,18 +32,22 @@ class Exploration {
     struct Site {
         double x, y, z;
         std::vector<Edge> edges = std::vector<Edge>(8);
-        int region = -1, officer = 0;
+        int officer = 0;
         double until = 0, overhead = 0;
-        bool visited = false, arrived = false, connector = false;
+        bool visited = false, arrived = false;
         int roof = -1, approach = -1;
         int volume = 0;
+#ifdef HF_DEVELOPMENT
+        int region = -1;
+        bool connector = false;
+#endif
         bool boundary(const Site &other) const {
             return roof != other.roof || (volume && other.volume && volume != other.volume);
         }
     };
     std::vector<Site> sites;
-    bool changed = false, capacity = false;
 #ifdef HF_DEVELOPMENT
+    bool capacity = false;
     struct Region {
         int samples = 0, gaps = 0, exits = 0, perimeter = 0, faces = 0;
         int roof = -1, building = -1, firstExit = -1, skySides = 0;
@@ -73,6 +77,11 @@ class Exploration {
     void regions();
     std::string coverage(double, const Navigation &);
 #endif
+    void invalidate_regions() {
+#ifdef HF_DEVELOPMENT
+        areas.clear();
+#endif
+    }
     int locate(double, double, double, double);
     static bool due(const Edge &, double, const Navigation &);
     std::string plan(int, int, double, double, int, const Navigation &);

@@ -1,4 +1,7 @@
-local life, channel, orders, metrics, helpers, telemetry, coordination, motion, readShadow, applyFrame, setMode = ... --@reference
+--@reference
+local life, channel, orders, metrics, helpers, telemetry, coordination, motion, readShadow, applyFrame, setMode =
+    ...
+--@end
 local announced
 local function current(frame, now)
     return frame
@@ -11,22 +14,37 @@ end
 local function shadowPoll()
     local frame = metrics.ready and helpers.attempt(readShadow)
     local now = os.time()
-    for _, entry in pairs(life.previous) do
-        entry.npc.shadow = nil
+    local first = not channel.connected
+    local valid = current(frame, now)
+    -- A lost event can be missed while submissions are offline
+    if valid and (first or frame.omitted) then
+        for id in pairs(frame.states) do
+            if id <= life.nextId and not life.previous[id] then
+                telemetry.emit("lost", ",\"id\":" .. id)
+                frame.states[id] = nil
+            end
+        end
     end
-    if not current(frame, now) then
-        if HFHealth then HFHealth("rejected " .. (not frame and "missing or malformed" or frame.session ~= life.session and "session" or frame.seq ~= life.sequence and "sequence" or "stale")) end --@debug
-        local connected = channel.connected
-        channel.adaptive, channel.connected, channel.tick, channel.incoming, channel.reportedSession =
-            false, nil, nil, nil, nil
-        if connected then
+    if not valid or not metrics.ready then
+        --@debug
+        if HFHealth then
+            local reason = not metrics.ready and "submission"
+                or not frame and "missing or malformed"
+                or frame.session ~= life.session and "session"
+                or frame.seq ~= life.sequence and "sequence"
+                or "stale"
+            HFHealth("rejected " .. reason)
+        end
+        --@end
+        channel.disconnect()
+        applyFrame()
+        if not first then
             orders.stackIntent, orders.appliedStacks = nil, {}
             coordination.endSweep("stale frame")
             motion.releaseAll(true)
         end
         return life.session ~= nil
     end
-    local first = not channel.connected
     --@debug
     if HFHealth then HFHealth("accepted") end
     if HFHealth and frame.omitted then HFHealth("capacity " .. frame.omitted) end
@@ -55,6 +73,7 @@ local function shadowPoll()
         pulse = nil
     end
     local count = applyFrame(frame, pulse)
+    --@debug
     if pulse and count > 0 then
         telemetry.emit(
             "frameReceived",
@@ -68,6 +87,7 @@ local function shadowPoll()
                 .. helpers.number((life.gameSeconds - pulse.started) * 1000)
         )
     end
+    --@end
     return first
 end
 
@@ -87,7 +107,7 @@ local function refresh()
             npc.shadow = state
         end
         npc.refreshForecast = nil
-        -- Unchanged actors recover on their original tick
+        -- Unchanged actors keep their recovery tick
         frame.states[id] = npc.shadow
     end
     channel.incoming = frame

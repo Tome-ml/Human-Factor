@@ -1,7 +1,7 @@
 from typing import NamedTuple
 
 
-# Native offsets use hundredths unless marked otherwise
+# Native offsets default to hundredths
 class Native(NamedTuple):
     civilian_min: int
     civilian_max: int
@@ -16,7 +16,7 @@ class Native(NamedTuple):
     ambient: int  # Activity count
 
 
-# Situation offsets use percentage points independently of native morale
+# Situation offsets use percentage points
 class Situation(NamedTuple):
     control: float = 0
     uncertainty: float = 0
@@ -77,7 +77,6 @@ MISSIONS = (
     Mission("wetmarket", "Exodus",             N(-11,  1,  4,  2,  0,  3, 11, -8, 14,   2,  0), S(-10, 16,  4,-14), S( 14, -2,  6, -7)),
 )
 
-# Civilian familiarity with the area and engagement in routine tasks
 ROUTINE = {
     "gas": (-24, 12), "streamer": (34, 42), "meth": (18, -13), "agency": (27, 24),
     "datacenter": (46, 53), "beachfront": (57, 8), "penthouse": (-31, -24),
@@ -136,7 +135,7 @@ DIRECTORIES = {
     "lantern": "/readyornotdlc5/level/ron_lantern/level",
     "wetmarket": "/readyornotdlc5/level/ron_wetmarket",
 }
-# Hotel has difficulty settings but no confirmed package path
+# Hotel lacks a confirmed package path
 if DIRECTORIES.keys() != BY_KEY.keys() - {"hotel"}:
     raise ValueError("Mission directory mismatch")
 ALIASES = {}

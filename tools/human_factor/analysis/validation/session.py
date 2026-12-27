@@ -1,5 +1,6 @@
 import hashlib
 import json
+import os
 import re
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -15,11 +16,14 @@ from .report import SCHEMA, Metrics, display, finite, report
 LOGS = ("human-factor.jsonl", "semblance-shadow.jsonl")
 
 
-def write(path, value, archive=False):
-    with NamedTemporaryFile(dir=path.parent, delete=False) as temp:
-        temp.write(json.dumps(value, indent=2).encode())
+def write(path, value, archive=False, *, allow_nan=True):
+    temp = NamedTemporaryFile(
+        mode="w", encoding="utf-8", newline="\n", dir=path.parent, delete=False
+    )
     source = Path(temp.name)
     try:
+        with temp:
+            json.dump(value, temp, indent=2, allow_nan=allow_nan)
         if archive:
             path.hardlink_to(source)
         else:
@@ -78,34 +82,39 @@ def rows(win, name, run, errors, positions, incremental):
         run["ends"][name] = 0
         errors["missing " + name] += 1
         return
-    inode, start = run["offsets"].get(name, (None, 0))
-    info = path.stat()
-    old_inode, cursor = positions.get(name, (inode, start))
-    if (old_inode is not None and info.st_ino != old_inode) or info.st_size < max(start, cursor):
-        errors["rotated " + name] += 1
-        return
-    if incremental:
-        start = cursor
-    hasher = hashlib.sha256() if run["finalized"] else None
     with path.open("rb") as stream:
-        stream.seek(start)
-        end = run.get("limits", {}).get(name, info.st_size)
+        info = os.fstat(stream.fileno())
+        inode, start = run["offsets"].get(name, (None, 0))
+        old_inode, cursor = positions.get(name, (inode, start))
+        rotated = old_inode is not None and info.st_ino != old_inode
+        if rotated or info.st_size < max(start, cursor):
+            errors["rotated " + name] += 1
+            return
+        if incremental:
+            start = cursor
+        hasher = hashlib.sha256() if run["finalized"] else None
+        end = info.st_size
+        if "limits" in run:
+            end = run["limits"].get(name)
+            if type(end) is not int or name not in run.get("hashes", {}):
+                raise ValueError(f"Incomplete archived evidence for {name}")
         if not start <= end <= info.st_size:
             errors["invalid archived bounds"] += 1
             return
+        stream.seek(start)
         run["ends"][name] = start
-        while stream.tell() < end:
-            line = stream.readline(end - stream.tell())
-            if not line.endswith(b"\n"):
-                if run["finalized"]:
-                    hasher.update(line)
-                    run["ends"][name] = stream.tell()
-                    errors["truncated " + name] += 1
-                break
+        while start < end:
+            line = stream.readline(end - start)
+            start += len(line)
             if hasher:
                 hasher.update(line)
-            run["ends"][name] = stream.tell()
-            positions[name] = [info.st_ino, run["ends"][name]]
+            if not line.endswith(b"\n"):
+                if hasher:
+                    run["ends"][name] = start
+                    errors["truncated " + name] += 1
+                break
+            run["ends"][name] = start
+            positions[name] = [info.st_ino, start]
             try:
                 row = json.loads(line)
                 if isinstance(row, dict):
@@ -116,9 +125,62 @@ def rows(win, name, run, errors, positions, incremental):
             errors["invalid " + name] += 1
     if hasher:
         actual = hasher.hexdigest()
-        expected = run.setdefault("hashes", {}).setdefault(name, actual)
-        if actual != expected:
+        if "limits" not in run:
+            run.setdefault("hashes", {})[name] = actual
+        elif actual != run["hashes"][name]:
             errors["modified archive input"] += 1
+
+
+def valid_observation(row):
+    event, actor = row.get("event"), row.get("id")
+    if not isinstance(event, str) or actor is not None and type(actor) is not int:
+        return False
+    if row.get("heldSeconds") is not None and not finite(row["heldSeconds"]):
+        return False
+    for key in (
+        "mode",
+        "action",
+        "field",
+        "result",
+        "reason",
+        "kind",
+        "officerKind",
+        "operation",
+        "stage",
+        "state",
+        "expression",
+        "endReason",
+    ):
+        value = row.get(key)
+        if value is not None and not isinstance(value, str):
+            return False
+    for key in (
+        "proposalSeq",
+        "targetId",
+        "officer",
+        "observedOwner",
+        "orderSeq",
+        "previousOrder",
+        "cowerActivities",
+        "frameSeq",
+        "decisionSeq",
+        "sender",
+        "episode",
+        "cueSeq",
+        "priorEpisode",
+        "moraleProposalSeq",
+        "adjustmentSeq",
+    ):
+        value = row.get(key)
+        if value is not None and (type(value) is not int or not 0 <= value <= 2**31 - 1):
+            return False
+    if event == "shadowTick":
+        for key in TICK_LISTS:
+            if key in row and (
+                not isinstance(row[key], list) or not all(map(valid_index, row[key]))
+            ):
+                return False
+    return True
 
 
 def read_native(stream, requested, native, metrics):
@@ -126,57 +188,11 @@ def read_native(stream, requested, native, metrics):
     current_mode, mode_recorded = requested, False
     errors = metrics.errors
     for row in stream:
-        event, actor, index = row.get("event"), row.get("id"), row.get("seq")
+        event, index = row.get("event"), row.get("seq")
         if not isinstance(row.get("session"), str) or not row["session"] or type(index) is not int:
             errors["invalid sequence"] += 1
             continue
-        if (
-            not isinstance(event, str)
-            or actor is not None
-            and type(actor) is not int
-            or any(
-                row.get(k) is not None and not isinstance(row[k], str)
-                for k in (
-                    "mode",
-                    "action",
-                    "field",
-                    "result",
-                    "kind",
-                    "operation",
-                    "state",
-                    "expression",
-                    "endReason",
-                )
-            )
-            or row.get("heldSeconds") is not None
-            and not finite(row["heldSeconds"])
-            or any(
-                row.get(k) is not None and (type(row[k]) is not int or not 0 <= row[k] <= 2**31 - 1)
-                for k in (
-                    "proposalSeq",
-                    "targetId",
-                    "officer",
-                    "observedOwner",
-                    "orderSeq",
-                    "previousOrder",
-                    "cowerActivities",
-                    "frameSeq",
-                    "decisionSeq",
-                    "sender",
-                    "episode",
-                    "cueSeq",
-                    "priorEpisode",
-                    "moraleProposalSeq",
-                    "adjustmentSeq",
-                )
-            )
-            or event == "shadowTick"
-            and any(
-                not isinstance(row[k], list) or not all(map(valid_index, row[k]))
-                for k in TICK_LISTS
-                if k in row
-            )
-        ):
+        if not valid_observation(row):
             errors["invalid native observation"] += 1
             continue
         if current != row["session"]:
@@ -267,24 +283,33 @@ def analyze(
         raise ValueError("Invalid launch identifier")
     archive = home / "archive" / (key + ".json")
     destination = home / "validation.json"
-    if recheck:
-        if not archive.is_file() or incremental or active:
-            raise ValueError("Recheck requires a finalized archive")
-        run = json.loads(archive.read_text(encoding="utf-8"))["launch"]
-        run["limits"] = run["ends"].copy()
-        finalize = True
-    elif archive.is_file():
+    archived = archive.is_file()
+    if recheck and (not archived or incremental or active):
+        raise ValueError("Recheck requires a finalized archive")
+    if archived:
         result = json.loads(archive.read_text(encoding="utf-8"))
-        print(result["state"], result["verdicts"], "Archived report", archive)
-        print(
-            "Execution",
-            result["execution"],
-            "Learning",
-            result["learning"],
-            "Issues",
-            result["issues"],
-        )
-        return result
+        launch = result.get("launch")
+        if (
+            not isinstance(launch, dict)
+            or launch.get("id") != key
+            or launch.get("directory") != directory
+            or launch.get("finalized") is not True
+        ):
+            raise ValueError("Archive does not match the finalized launch")
+        if not recheck:
+            if finalize and not run.get("finalized"):
+                write(session, launch)
+            print(result["state"], result["verdicts"], "Archived report", archive)
+            print("Execution", result["execution"], "Learning", result["learning"])
+            print("Issues", result["issues"])
+            return result
+        if not isinstance(launch.get("ends"), dict) or not isinstance(
+            launch.get("hashes", {}), dict
+        ):
+            raise ValueError("Incomplete archived evidence")
+        run = launch
+        run["limits"] = run.pop("ends")
+        finalize = True
     cursor = home / "cursor.json"
     snapshot = json.loads(cursor.read_text()) if cursor.exists() else {}
     previous = snapshot.get("positions", {}) if snapshot.get("id") == key else {}
@@ -310,12 +335,12 @@ def analyze(
     result = evaluate(win, run, previous)
     if recheck:
         destination = home / f"validation-{key}-v{SCHEMA}.json"
-    elif run["finalized"]:
-        archive.parent.mkdir(exist_ok=True)
-        write(archive, result, archive=True)
-        write(session, run)
     else:
-        write(cursor, dict(id=key, positions=previous))
+        if run["finalized"]:
+            archive.parent.mkdir(exist_ok=True)
+            write(archive, result, archive=True)
+        else:
+            write(cursor, dict(id=key, positions=previous))
         write(session, run)
     write(destination, result)
     display(result, destination)

@@ -1,5 +1,5 @@
 local saved, loops, keys, hooks = {}, {}, 0, 0
-local toggle
+local toggle, cinematic, nextPage, prevPage, stressTrial
 local callbacks, pre, post, health = {}, nil, nil, {}
 local constructors, possessPath = {}, "/Script/Engine.Controller:Possess"
 local endPlayPath = "/Script/Engine.ActorComponent:ReceiveEndPlay"
@@ -8,8 +8,8 @@ local env = setmetatable({
         SetSharedVariable = function(_, k, v) saved[k] = v end,
         GetSharedVariable = function(_, k) return saved[k] end,
     },
-    Key = { F9 = 9 },
-    ModifierKey = { CONTROL = 1 },
+    Key = { F6 = 6, F9 = 9, PAGE_UP = 33, PAGE_DOWN = 34 },
+    ModifierKey = { CONTROL = 1, SHIFT = 2 },
     EObjectFlags = { RF_ClassDefaultObject = 1, RF_ArchetypeObject = 2 },
     EInternalObjectFlags = { PendingKill = 4 },
     ExecuteInGameThread = function(fn) fn() end,
@@ -26,12 +26,31 @@ local env = setmetatable({
     IsInGameThread = function() return true end,
     RegisterKeyBind = function(key, mods, fn)
         keys = keys + 1
-        if key == 9 then
+        if key == 33 or key == 34 then
             assert(mods[1] == 1)
-            toggle = fn
+            if key == 33 then
+                prevPage = fn
+            else
+                nextPage = fn
+            end
+        elseif key == 6 then
+            assert(mods[1] == 1)
+            stressTrial = fn
+        elseif key == 9 then
+            if mods[1] == 1 then
+                toggle = fn
+            else
+                assert(mods[1] == 2)
+                cinematic = fn
+            end
         end
     end,
     LoopInGameThreadWithDelay = function(delay, fn)
+        if delay == 16 then
+            assert(not loops.animation)
+            loops.animation = fn
+            return "animation"
+        end
         assert(delay == 500)
         loops[#loops + 1] = fn
         return #loops
@@ -46,7 +65,7 @@ local env = setmetatable({
     end,
 }, { __index = _G })
 local start = assert(loadfile(arg[1], "b", env))
--- After return, debug.getlocal can't reach the loader's module table
+-- Loader locals expire on return
 local loaded
 debug.sethook(function()
     if debug.getinfo(2, "f").func ~= start then return end
@@ -57,7 +76,7 @@ debug.sethook(function()
 end, "r")
 start()
 debug.sethook()
-assert(#loops == 1 and hooks == (arg[2] == "1" and 8 or 6) and keys == (arg[2] == "1" and 9 or 0))
+assert(#loops == 1 and hooks == (arg[2] == "1" and 8 or 6) and keys == (arg[2] == "1" and 12 or 0))
 assert((next(constructors) ~= nil) == (arg[2] == "1"))
 local session, bridge = loaded["core/session"], loaded["core/bridge"]
 local emit = loaded["core/telemetry"].emit
@@ -104,6 +123,19 @@ emit(
 npc.refreshForecast = true
 bridge.refresh()
 assert(npc.shadow and npc.shadow.frameSeq == session.sequence)
+do
+    local name = arg[2] == "1" and "HFDevelopmentFrame" or "HFFrame"
+    local native = env[name]
+    local header =
+        string.format("0000000000000001 %d %s %d\n", os.time(), session.session, session.sequence)
+    env[name] = returns(header .. "2 calm 0 0\n")
+    bridge.shadowPoll()
+    assert(not npc.shadow and not session.channel.accepts(npc))
+    env[name] = returns(header .. "1 calm -9223372036854775808 0\n")
+    assert(bridge.shadowPoll() and not session.channel.incoming)
+    env[name] = native
+    assert(bridge.shadowPoll() and npc.shadow)
+end
 session.sequence = session.sequence + 1
 bridge.shadowPoll()
 assert(not session.channel.adaptive and not npc.shadow)
@@ -161,7 +193,22 @@ assert(ledger:choose(options, nil, nil, 5) == options[1])
 task.officer.duty.load = 1
 assert(ledger:choose(options, nil, nil, 5) == options[2])
 assert(ledger:choose(options, nil, "evidence", 5) == options[1])
+options[2].pathLength = 60
+assert(ledger:choose(options, nil, "evidence", 5, true) == options[2])
+options[2].task.partial = { [2] = 9 }
+assert(not ledger:choose(options, nil, nil, 5, true))
+assert(ledger:choose(options, nil, nil, 9, true) == options[2])
 
+do
+    local awaitResponse = loaded["npc/expressions"].awaitResponse
+    local observer, seq = {}, session.sequence
+    awaitResponse(observer, seq - 1)
+    assert(observer.pending.direct and observer.pending.first == seq - 1)
+    assert(observer.pending.last == seq and observer.requiredSeq == seq)
+    awaitResponse(observer)
+    assert(not observer.pending.direct and observer.pending.first == seq)
+    assert(observer.pending.last == seq and observer.pending.started == session.gameSeconds)
+end
 do
     local sample = loaded["npc/sampling"]
     local stale = { eligible = true, stage = "combat", npc = { role = "suspect", cleanSince = 1 } }
@@ -424,6 +471,21 @@ local seen = {
 }
 local opportunity = loaded["swat/coordination"].opportunity
 manager.ActiveCommandTeam = 5
+do
+    local officer, controller = object(7), object(8)
+    officer.Controller, controller.Pawn = controller, officer
+    controller.GetTeam, controller.IsActivelyMovingOnPath = c.GetTeam, no
+    controller.GetFallinActivity = noop
+    local missing = {
+        pawn = officer,
+        controller = controller,
+        npc = { officerKind = "squad" },
+        stage = "calm",
+        eligible = true,
+    }
+    opportunity({ missing, seen[1] }, 0, 0, player)
+    assert(orders.readySides == 0)
+end
 seen[1].npc.work = "waiting"
 for t = 0, 1, 0.5 do
     opportunity(seen, 0, t, player)
@@ -493,6 +555,17 @@ local function command(side, code, name, target, flags)
     if flags.reverse then issued() end
     call("DoCommand", value, ref(flags.queued or false), ref(side))
     if not flags.reverse then issued() end
+    if flags.style then
+        callbacks["/Script/ReadyOrNot.SWATManager:GiveStackUpCommand"](
+            ref(manager),
+            ref(target),
+            ref(side),
+            nil,
+            nil,
+            nil,
+            flags.style
+        )
+    end
     if flags.duplicate then issued() end
     if flags.menu then call("OnClose") end
     loaded.UEHelpers.GetKismetSystemLibrary, env.StaticFindObject = sys, find
@@ -500,6 +573,19 @@ end
 seen[1].npc.id, session.previous[2] = 2, seen[1]
 command(1, 103, "Cancel")
 assert(not orders.sweep)
+
+do
+    local target, frame = object(9), session.channel.incoming
+    target.GetFullName = returns("door")
+    frame.stamp = os.time()
+    frame.stacks.red = { style = "left", count = 8, probability = 0.9 }
+    local style = { value = 0, get = function(self) return self.value end }
+    function style:set(value) self.value = value == 2 and 3 or value end
+    command(1, 19, "StackUp", target, { style = style })
+    assert(style.value == 3 and not orders.appliedStacks[1])
+    frame.stacks.red = nil
+    loaded["swat/navigation"].cancel()
+end
 
 scenario("assistance", "navigation", {
     a = a,
@@ -531,8 +617,13 @@ loops[1]()
 loops[1]()
 assert(session.channel.adaptive and session.mission == 1)
 local nativeSubmit = env.HFSubmit
-env.HFSubmit = function() return false end
+local submitted
+env.HFSubmit = function(line)
+    submitted = line
+    return false
+end
 loaded["core/telemetry"].emit("commands")
+assert((submitted:find("\"utc\":", 1, true) ~= nil) == (arg[2] == "1"))
 env.HFSubmit = nativeSubmit
 loaded["core/telemetry"].emit("commands")
 assert(not session.channel.adaptive and not loaded["core/telemetry"].metrics.ready)
@@ -598,6 +689,15 @@ local function checkPerception()
     end
     local scan = loaded["core/lifecycle"].sample
     scan(true)
+    local api, reads = loaded["core/helpers"], 0
+    local pawnKey = api.pawnKey
+    api.pawnKey = function(pawn)
+        if pawn == member then reads = reads + 1 end
+        return pawnKey(pawn)
+    end
+    scan(true)
+    api.pawnKey = pawnKey
+    assert(reads == 1 and not session.sightCache)
     local function record(p) return session.ids[loaded["core/helpers"].pawnKey(p)] end
     local officer = assert(record(member))
     assert(session.nextId == 3 and not record(localPawn) and officer.officerKind == "squad")
@@ -690,8 +790,17 @@ local function checkPerception()
     replacement.IsValid = no
     assert(select(2, sight.sightActors(replacement, officer)) == "invalid owner")
     env.FindAllOf, helpers.GetPlayerController = find, noop
+    env.HFSubmit = function(line)
+        if line:find("\"event\":\"lost\"", 1, true) then return false end
+        return nativeSubmit(line)
+    end
     scan(true)
-    assert(not next(session.ids))
+    env.HFSubmit = nativeSubmit
+    assert(not next(session.ids) and not loaded["core/telemetry"].metrics.ready)
+    loops[1]()
+    loops[1]()
+    local frame = HFDevelopmentFrame or HFFrame
+    assert(session.channel.adaptive and not frame():find("\n%d+ "))
 end
 checkPerception()
 seconds = nil
@@ -768,6 +877,8 @@ loops[1]()
 assert(session.mission == 3 and session.channel.adaptive)
 assert(pre and post)
 pre()
+loops[1]()
+loaded["core/lifecycle"].sample(true)
 assert(not session.session and not session.channel.incoming)
 world.GameState, current = manager, world
 post()
@@ -777,9 +888,12 @@ loops[1]()
 assert(#loops == 1 and session.mission == 4 and session.channel.adaptive)
 pre()
 current = mission
+local expired = loops[1]
 loops[1] = false
 post()
 post()
+expired()
+assert(not session.session)
 loops[2]()
 loops[2]()
 assert(#loops == 2 and session.mission == 5 and session.channel.adaptive)
@@ -789,6 +903,10 @@ scenario("runtime", "diagnostics", {
     new = new,
     mission = mission,
     toggle = toggle,
+    stressTrial = stressTrial,
+    cinematic = cinematic,
+    nextPage = nextPage,
+    prevPage = prevPage,
     loops = loops,
     pre = pre,
     post = post,
@@ -800,6 +918,11 @@ scenario("runtime", "diagnostics", {
 })
 do
     local frame = HFDevelopmentFrame or HFFrame
+    assert(not HFSubmit("{"))
+    local sample = [[{"event":"snapshot","session":"812-5-0","seq":1,"gameSeconds":1}]]
+    sample = string.rep(" ", 262144 - #sample) .. sample
+    assert(not HFSubmit(" " .. sample))
+    assert(HFSubmit(sample))
     for test, first in ipairs({ 501, 2147483136 }) do
         local key = "812-5-" .. test
         local seq = test == 1 and 100000 or 2147482000
@@ -830,6 +953,7 @@ do
             submit("character", actor .. ",\"cowerActivities\":1")
             if role ~= "swat" then submit("encounter", actor .. ",\"hesitating\":false") end
         end
+        submit("character", ",\"id\":1,\"role\":\"civilian\",\"stage\":\"alert\"")
         local received = {}
         session.previous, session.session, session.gameSeconds = {}, key, 1
         for _ = 1, 6 do
@@ -839,6 +963,7 @@ do
             assert(#data < 65536 and #data > 60000 and data:match("C %d+ 512\n$"), #data)
             bridge.shadowPoll()
             local incoming = assert(session.channel.incoming)
+            assert(not incoming.states[1])
             local count = 0
             for id, state in pairs(incoming.states) do
                 assert(state.pace and state.duties or state.decision and state.pause)
@@ -852,9 +977,33 @@ do
         end
     end
 end
+local retired, unload = loops[2], env.ModRef.OnUnload
+session.previous[1] = { npc = { id = 1 } }
+orders.cachedManager = manager
+local removed = false
+if session.display then
+    session.display.panel = {
+        root = { IsValid = yes, RemoveFromParent = function() removed = true end },
+    }
+end
 start()
-loops[2]()
-assert(not loops[2] and loops[3])
+HFWork("visit 10 1 a 0 0 0 0")
+HFWork("visit 11 1 b 180 0 0 0")
+retired()
+unload()
+assert(removed == (arg[2] == "1"))
+assert(not loops[2] and loops[3] and not session.session and not session.channel.incoming)
+assert(not next(session.previous) and not orders.cachedManager and HFWork("route 11 a b") == "26")
+local queued
+env.IsInGameThread = no
+env.ExecuteInGameThread = function(fn) queued = fn end
+env.ModRef.OnUnload()
+env.ModRef.OnUnload()
+assert(queued and not loops[3])
+env.IsInGameThread = yes
+queued()
+post()
+assert(not loops[4] and HFWork("route 11 a b") == "0")
 env.HFFrame, env.HFDevelopmentFrame = false, false
 assert(not pcall(start))
 

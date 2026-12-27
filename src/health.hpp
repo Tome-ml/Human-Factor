@@ -6,7 +6,7 @@
 #include <fstream>
 #include <format>
 #include <mutex>
-#include <sstream>
+#include <spanstream>
 #include "runtime.hpp"
 
 namespace hf {
@@ -20,27 +20,34 @@ struct Health {
     std::deque<Json> morale_lifecycle;
     unsigned discarded = 0;
     string last_reason;
-    bool write_failed = false;
+    bool trace_failed = false;
 
     string inspection() {
         std::lock_guard guard(mutex);
         auto &stages = field(stats, "stages");
         auto count = [&](const char *key) { return index(field(stages, key), "count"); };
         auto mean = [&](const char *key) {
-            int n = count(key);
-            return n ? std::format("{:.3f}", field(stages, key).at("ms").get<double>() / n) : "-";
+            auto &stage = field(stages, key);
+            int n = index(stage, "count");
+            return n ? std::format("{:.3f}", stage.at("ms").get<double>() / n) : "-";
         };
         auto trace =
-            write_failed       ? "write failed"
+            trace_failed       ? "write failed"
             : !count("writes") ? "pending"
             : std::time(nullptr) - field(stages, "writes").at("last").get<std::time_t>() > 5
                 ? "idle"
                 : "writing";
         return std::format(
-            "time={:.3f}\nscans={}\nticks={}\ncost={}\nhud={}\ntrace={}\ndropped={}\n",
+            "time={:.3f}\nscans={}\nticks={}\ncost={}\nhud={}\ntrace={}\ndropped={}\n"
+            "submissions={}\nrejected={}\nevaluations={}\ndecisions={}\nframes={}\n"
+            "scanErrors={}\nhudErrors={}\nwrites={}\nwriteFailures={}\nframeCost={}\n"
+            "traceCost={}\nwriteCost={}\n",
             std::chrono::duration<double>(Clock::now().time_since_epoch()).count(),
             count("scanned"), count("ticks"), mean("submitted"), mean("hud"), trace,
-            count("dropped"));
+            count("dropped"), count("submitted"), count("rejectedSubmission"), count("evaluations"),
+            count("decisions"), count("generated"), count("scanError"), count("hudError"),
+            count("writes"), count("writeFailure"), mean("generated"), mean("telemetry"),
+            mean("writes"));
     }
 
     void archive(Json &record, Json end) {
@@ -52,14 +59,14 @@ struct Health {
         morale_history.push_back(std::move(record));
     }
 
-    void mark(const string &message, size_t count = 1, double ms = 0) noexcept {
+    void mark(std::string_view message, size_t count = 1, double ms = 0) noexcept {
         try {
             auto split = message.find(' ');
             auto name = message.substr(0, split);
             auto now = std::time(nullptr);
-            std::lock_guard guard(mutex);
             if (name == "morale" || name == "moraleLifecycle") {
                 auto record = Json::parse(message.substr(split + 1));
+                std::lock_guard guard(mutex);
                 record["monotonicSeconds"] =
                     std::chrono::duration<double>(Clock::now().time_since_epoch()).count();
                 if (name == "moraleLifecycle") {
@@ -76,36 +83,42 @@ struct Health {
                 }
                 auto key = std::to_string(index(record, "id"));
                 auto &active = stats["morale"];
-                if (active.contains(key)) {
-                    archive(active[key], record);
-                    active.erase(key);
+                auto it = active.find(key);
+                if (text(record, "status") == "ended") {
+                    if (it != active.end()) {
+                        archive(*it, std::move(record));
+                        active.erase(it);
+                    }
+                    return;
                 }
-                if (text(record, "status") != "ended") {
-                    record["first"] = now;
-                    record["last"] = now;
-                    active[key] = std::move(record);
-                }
+                if (it != active.end())
+                    archive(*it, record);
+                record["first"] = now;
+                record["last"] = now;
+                active[key] = std::move(record);
                 return;
             }
+            std::lock_guard guard(mutex);
             auto detail = split == string::npos ? "" : message.substr(split + 1, 200);
-            if (name == "writeFailure")
-                write_failed = true;
+            if (name == "writeFailure" && detail == "trace append")
+                trace_failed = true;
             if (name == "writes")
-                write_failed = false;
+                trace_failed = false;
             auto &stages = stats["stages"];
-            if (!stages.contains(name) && stages.size() >= 48)
+            auto it = stages.find(name);
+            if (it == stages.end() && stages.size() >= 48)
                 return;
-            auto &s = stages[name];
+            auto &s = it == stages.end() ? stages[name] : *it;
             if (s.is_null())
-                s = {{"count", 0}, {"ms", 0.}};
-            s["count"] = s["count"].get<uint64_t>() + count;
-            s["ms"] = s["ms"].get<double>() + ms;
+                s = {{"count", 0u}, {"ms", 0.}};
+            s.at("count").get_ref<Json::number_unsigned_t &>() += count;
+            s.at("ms").get_ref<double &>() += ms;
             s["last"] = now;
             if (name == "scanned") {
                 for (auto &record : stats["morale"])
                     record["last"] = now;
                 unsigned c, p, w;
-                if (std::istringstream(detail) >> c >> p >> w) {
+                if (std::ispanstream(detail) >> c >> p >> w) {
                     stats["roles"] = {{"civilian", c}, {"suspect", p}, {"swat", w}};
                     stats["actors"] = c + p + w;
                 }
@@ -155,7 +168,7 @@ struct Health {
         return bool(file);
     }
 
-    // The heartbeat must continue if Lua or tracing stalls
+    // Heartbeat must survive Lua or trace stalls
     void publish(const std::filesystem::path &dir, bool final) noexcept {
         if (dir.empty() || (!final && Clock::now() < next))
             return;

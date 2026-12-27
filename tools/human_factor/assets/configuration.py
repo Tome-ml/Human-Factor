@@ -35,8 +35,9 @@ def population(values):
 
 
 def counts(values, section, local, options=()):
+    use_groups = values.get("usespawngroups", ("true",))[-1].casefold() != "false"
     for field, group, grouped in population(values):
-        if grouped and values.get("usespawngroups", ["true"])[-1].casefold() == "false":
+        if grouped and not use_groups:
             continue
         for raw in values[field]:
             if not re.fullmatch(r"[0-9]+(?:\.0+)?", raw):
@@ -145,13 +146,12 @@ def encounter_settings(local, defaults, mission, options, inherited, plan, addit
                 optional[key] = rule
             elif key in local:
                 plan[key] = None
+    use_groups = effective.get("usespawngroups", ("true",))[-1].lower() != "false"
     for key, group, grouped in population(effective):
         if key not in local:
             continue
         module = "no-traps" if group.startswith("traps") else group
-        if module not in options or (
-            grouped and effective.get("usespawngroups", ["true"])[-1].lower() == "false"
-        ):
+        if module not in options or grouped and not use_groups:
             plan[key] = None
             continue
         optional[key] = (POPULATION_SCALE[module], 0)
@@ -186,7 +186,7 @@ def encounter_settings(local, defaults, mission, options, inherited, plan, addit
             and not (field == "MaxRoamingCivilians" and not candidates)
         ):
             raise ValueError(f"Missing or conflicting global property: {field}")
-        # Agency on Hard needs both cover exclusions in order
+        # Agency on Hard requires both cover exclusions in order
         results = plan[key] = []
         for original in originals or candidates:
             if field.startswith("SuspectGlobal"):
@@ -202,7 +202,7 @@ def encounter_settings(local, defaults, mission, options, inherited, plan, addit
                 )
             else:
                 base = float(original)
-                # Positive offsets must leave disabled responses at zero
+                # Zero disables the response
                 if base == 0:
                     if originals:
                         results.append(original)
@@ -362,7 +362,10 @@ def tune(text, options=(), coverage=None, audit=None):
         audit["absent"] = sorted(BY_KEY.keys() - set(seen.values()))
     for i, key in enumerate(keys):
         prior = originals[i]
-        actual = settings(parts[i]) if parts[i] != before[i] else prior
+        if i == index:
+            actual = after_global
+        else:
+            actual = settings(parts[i]) if parts[i] != before[i] else prior
         for rate in actual.get("moraledamagerate", ()):
             if not 0.70118 <= float(rate) <= 1.15115:
                 raise ValueError(f"{key}: MoraleDamageRate outside the runtime intervention bounds")

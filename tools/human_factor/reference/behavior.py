@@ -18,7 +18,7 @@ def expression(decision, traits, bias):
         (e.anger * (0.5 + traits.agency), 1),
     )[1]
     blend = 0.25 + 0.55 * min(1, 0.7 * e.arousal + 0.3 * (1 - control) + e.fear + e.distress)
-    # FacialAnimationOverrideTime doesn't control pose duration
+    # FacialAnimationOverrideTime does not set pose duration
     duration = 0.6 + 1.4 * (0.6 * decision.hesitation + 0.4 * (1 - control)) * (
         1 - 0.5 * a.familiarity
     )
@@ -26,10 +26,10 @@ def expression(decision, traits, bias):
     return face, blend, duration, willingness
 
 
-def task_performance(mind, now, emotion):
+def task_performance(mind, now, emotion, *, appraisal=None):
     return performance(
         mind.character.personality,
-        mind.appraisal(now, emotion),
+        mind.appraisal(now, emotion) if appraisal is None else appraisal,
         emotion,
         mind.practice,
         mind.resilience,
@@ -39,7 +39,7 @@ def task_performance(mind, now, emotion):
     )
 
 
-def combat_timing(mind, now, emotion):
+def combat_timing(mind, now, emotion, decision=None):
     if (
         mind.role != "suspect"
         or mind.protected
@@ -48,11 +48,14 @@ def combat_timing(mind, now, emotion):
         or not (mind.stage == "combat" or (mind.stage == "alert" and now <= mind.contact_until))
     ):
         return None
-    task = task_performance(mind, now, emotion)
-    # The engine already reduces accuracy while moving
+    appraisal = decision.appraisal if decision is not None else None
+    task = task_performance(mind, now, emotion, appraisal=appraisal)
+    # Movement already reduces native accuracy
     cone = -1
     if mind.weapon_skill >= 0:
-        preservation = mind.current(now, emotion).self_preservation if mind.decision else 0.0
+        if decision is None and mind.decision:
+            decision = mind.current(now, emotion)
+        preservation = decision.self_preservation if decision else 0.0
         load = (
             0.55 * task.load
             + 0.25 * (1 - task.attention_stability)
@@ -69,12 +72,14 @@ def combat_timing(mind, now, emotion):
     )
 
 
-def responsiveness(mind, now, emotion):
+def responsiveness(mind, now, emotion, strength=None, appraisal=None):
     traits = mind.character.personality
     control, uncertainty, familiarity = traits.agency, 0.5, 0.0
-    strength = mind.influence(now, emotion)
+    if strength is None:
+        strength = mind.influence(now, emotion)
     if strength:
-        appraisal = mind.appraisal(now, emotion)
+        if appraisal is None:
+            appraisal = mind.appraisal(now, emotion)
         familiarity = appraisal.familiarity
         control += strength * (appraisal.control - control)
         uncertainty += strength * (appraisal.uncertainty - uncertainty)
@@ -124,7 +129,7 @@ def proposal(mind, now, state, timing=None):
     restraint = max(d.self_preservation, d.avoidance, d.withdrawal, d.hesitation)
     factor = state.composure * (1 - restraint) * (0.5 + 0.5 * d.appraisal.control)
     traits = mind.character.personality
-    # The Beta prior already limits bias from small samples
+    # The Beta prior already tempers small samples
     bias = mind.bias * strength
     face, blend, duration, willingness = expression(d, traits, bias)
     duration += abs(bias) * ((2 if bias > 0 else 0.6) - duration)
@@ -147,8 +152,12 @@ def proposal(mind, now, state, timing=None):
         recovery=factor, face=face, blend=blend, duration=duration, willingness=willingness
     )
     if mind.role == "suspect":
-        result.update(timing or combat_timing(mind, now, state) or responsiveness(mind, now, state))
-        # Native morale determines whether a suspect surrenders
+        result.update(
+            timing
+            or combat_timing(mind, now, state, d)
+            or responsiveness(mind, now, state, strength, d.appraisal)
+        )
+        # Native morale controls suspect surrender
         strain = mind.pressure * state.distress * (1 - d.appraisal.control)
         result["willingness"] = min(
             1, willingness + strength * strain * d.withdrawal * (1 - 0.5 * mind.resilience)

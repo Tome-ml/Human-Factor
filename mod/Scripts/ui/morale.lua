@@ -10,8 +10,7 @@ local function activity(entry)
     if not a or not a:IsValid() then return end
     if
         a:HasAnyFlags(helpers.templates)
-        or not helpers.same(a:GetOwningController(), entry.controller)
-        or not helpers.same(a:GetCharacter(), entry.pawn)
+        or not helpers.ownsActivity(a, entry.controller, entry.pawn)
     then
         return "owner unverified"
     end
@@ -67,8 +66,9 @@ local function emit(channel, fields)
 end
 
 local function identity(object)
-    if not object or object:GetAddress() == 0 then return "null" end
-    return string.format("%s@%x", fullName(object) or "invalid", object:GetAddress())
+    local address = object and object:GetAddress()
+    if not address or address == 0 then return "null" end
+    return string.format("%s@%x", fullName(object) or "invalid", address)
 end
 
 local function template(controller)
@@ -76,42 +76,54 @@ local function template(controller)
     if valid(default) then return identity(default.MoraleComponent) end
 end
 
-local function inventory(actor)
+local function inventorySource()
     local class = StaticFindObject(helpers.moraleClass)
-    if not valid(actor) or not valid(class) then return "unavailable" end
+    if not valid(class) then return end
     for _, method in ipairs({ "K2_GetComponentsByClass", "GetComponentsByClass" }) do
-        if valid(StaticFindObject("/Script/Engine.Actor:" .. method)) then
-            local components = actor[method](actor, class)
-            local names = {}
-            if type(components) == "table" then
-                for _, item in ipairs(components) do
-                    local kind = item:type()
-                    if kind == "LocalUnrealParam" or kind == "RemoteUnrealParam" then
-                        item = item:get()
-                    end
-                    names[#names + 1] = identity(item)
+        if valid(StaticFindObject("/Script/Engine.Actor:" .. method)) then return class, method end
+    end
+    return class
+end
+
+local function inventory(actor, class, method)
+    if not valid(actor) or not valid(class) then return "unavailable" end
+    if method then
+        local components = actor[method](actor, class)
+        local names = {}
+        if type(components) == "table" then
+            for _, item in ipairs(components) do
+                local kind = item:type()
+                if kind == "LocalUnrealParam" or kind == "RemoteUnrealParam" then
+                    item = item:get()
                 end
-            else
-                components:ForEach(function(_, item) names[#names + 1] = identity(item:get()) end)
+                names[#names + 1] = identity(item)
             end
-            return #names == 0 and "empty" or table.concat(names, ", ")
+        else
+            components:ForEach(function(_, item) names[#names + 1] = identity(item:get()) end)
         end
+        return #names == 0 and "empty" or table.concat(names, ", ")
     end
     return "single lookup: " .. identity(actor:GetComponentByClass(class))
 end
 
 local function describe(fields, controller, pawn, component)
+    local ok, class, method
+    if controller or pawn then
+        ok, class, method = pcall(inventorySource)
+    end
     if helpers.attempt(valid, controller) then
         fields.controllerId = helpers.attempt(identity, controller)
         fields.possessed = helpers.attempt(function() return identity(controller.Pawn) end)
         fields.direct = helpers.attempt(function() return identity(controller.MoraleComponent) end)
             or "access failed"
-        fields.controllerComponents = helpers.attempt(inventory, controller) or "access failed"
+        fields.controllerComponents = ok and helpers.attempt(inventory, controller, class, method)
+            or "access failed"
     end
     if helpers.attempt(valid, pawn) then
         fields.pawnId = helpers.attempt(identity, pawn)
         fields.possessor = helpers.attempt(function() return identity(pawn.Controller) end)
-        fields.pawnComponents = helpers.attempt(inventory, pawn) or "access failed"
+        fields.pawnComponents = ok and helpers.attempt(inventory, pawn, class, method)
+            or "access failed"
     end
     if not component then return end
     fields.component = helpers.attempt(identity, component)
@@ -152,7 +164,7 @@ local function tracked(object, class)
         and not actor:IsA("/Script/ReadyOrNot.SWATCharacter")
 end
 
--- Objects can disappear before the first mission tick
+-- Objects can vanish before the first tick
 local function constructed(object, class)
     if not IsInGameThread() then return end
     if not helpers.active() then return true end
@@ -200,7 +212,7 @@ local function snapshot(event, class, context, argument)
     emit("moraleLifecycle", fields)
 end
 
--- Native calls can bypass hooks and Unreal may defer destruction
+-- Unreal sometimes skips hooks or delays destruction
 local function hook(path, class, both)
     if not valid(StaticFindObject(path)) then return false end
     local function capture(phase)
@@ -288,9 +300,8 @@ local function report(entry, status, reason, replaced, recovered, rejected, prev
     emit("morale", fields)
 end
 
-local function observe(entry, last, source, rejected)
+local function observe(entry, last, source, rejected, replaced)
     local npc, controller = entry.npc, entry.controller
-    local replaced = last and not helpers.same(last.controller, controller)
     if not npc.declaredBy or replaced then
         npc.controllerClass = helpers.attempt(className, controller)
         npc.characterClass = helpers.attempt(className, entry.pawn)
@@ -307,7 +318,7 @@ local function observe(entry, last, source, rejected)
         source = "no component found"
     end
     entry.moraleStatus, entry.moraleReason = status, source
-    -- Replacement components can fail for the same reason
+    -- The same failure may belong to a different component
     local rejectedId = rejected and helpers.attempt(function() return rejected:GetAddress() end)
     if
         replaced

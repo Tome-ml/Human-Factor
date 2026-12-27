@@ -38,7 +38,7 @@ foreach (var (name, fields) in JsonSerializer.Deserialize<Dictionary<string, str
             if (!names.Contains(field.Name))
                 continue;
             var key = FName.DefineDummy(asset, field.Name);
-            // UAssetGUI's zero mask follows GenerateUnversionedHeader's slot order
+            // The zero mask follows GenerateUnversionedHeader slot order
             if (!map.TryGetProperty<UsmapProperty>(key, ancestry, field.ArrayIndex, asset, out _, out int slot)
                 || slot != offset + index)
                 throw new InvalidDataException($"Ambiguous slot for {type}.{field.Name}");

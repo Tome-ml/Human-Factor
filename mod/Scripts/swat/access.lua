@@ -33,13 +33,19 @@ function Access.distance(p, q)
     return math.sqrt((p.X - q.X) ^ 2 + (p.Y - q.Y) ^ 2 + (p.Z - q.Z) ^ 2)
 end
 
-local function congested(path, goal, now, origin)
+local function congested(path, goal, now, origin, needEndpoint)
     local cells = { Access.cell(origin) }
+    local x, y, z
     path.PathPoints:ForEach(function(_, ref)
-        cells[#cells + 1] = Access.cell(ref:get())
+        local v = ref:get()
+        x, y, z = v.X, v.Y, v.Z
+        cells[#cells + 1] = cell(x, y, z)
         if #cells >= 16 then return true end
     end)
-    return HFWork("avoid " .. now .. " " .. goal .. " " .. table.concat(cells, " ")) == "yes"
+    local query = "avoid " .. now .. " " .. goal .. " " .. table.concat(cells, " ")
+    if HFWork(query) == "yes" then return true end
+    -- Longer paths still need the full endpoint walk
+    if needEndpoint and x and #cells < 16 then return false, { X = x, Y = y, Z = z } end
 end
 
 local function endpoint(path, segment)
@@ -92,7 +98,7 @@ function Access.destination(controller, segment)
 end
 
 local navigationSystem = "/Script/NavigationSystem.Default__NavigationSystemV1"
-function Access.path(officer, destination, goal, now, nav, origin)
+function Access.path(officer, destination, goal, now, nav, origin, needEndpoint)
     nav = nav or StaticFindObject(navigationSystem)
     if not nav or not nav:IsValid() then return end
     origin = origin or officer.pawn:K2_GetActorLocation()
@@ -110,8 +116,9 @@ function Access.path(officer, destination, goal, now, nav, origin)
     if partial == false and type(length) == "number" and length < math.huge then
         if length <= 0 then return "no path" end
         if HFWork and goal then
-            local ok, avoid = pcall(congested, path, goal, now, origin)
+            local ok, avoid, finish = pcall(congested, path, goal, now, origin, needEndpoint)
             if ok and avoid then return "busy approach" end
+            if finish then return length, path, nav, finish end
         end
         return length, path, nav
     end
@@ -158,14 +165,14 @@ function Access.approach(
     local origin = sweptFrom or pawn:K2_GetActorLocation()
     local start = { X = origin.X, Y = origin.Y, Z = origin.Z - half }
     local goal = { X = destination.X, Y = destination.Y, Z = destination.Z - half }
-    local length, path, nav =
-        Access.path(officer, goal, Access.cell(destination), now, navigation, origin)
+    local length, path, nav, finish =
+        Access.path(officer, goal, Access.cell(destination), now, navigation, origin, true)
     if type(length) ~= "number" then return nil, length or "path unavailable" end
     if length > 650 or length < (precise and radius / 4 or radius) then
         return nil, "invalid distance"
     end
-    -- The navmesh can route through closed doors
-    local finish = endpoint(path)
+    -- Navmesh paths can cross closed doors
+    finish = finish or endpoint(path)
     if
         not nav
         or not finish
@@ -195,8 +202,9 @@ local function owner(hit)
         if actor and actor:IsValid() then return actor end
     end
 end
+Access.hitOwner = owner --@debug
 
--- Closed doors can look like walls in traces
+-- Closed doors sometimes register as walls
 local function fixed(hit)
     if hit.bBlockingHit ~= true or hit.bStartPenetrating ~= false or not hit.Component then
         return false
@@ -217,7 +225,7 @@ local function wall(system, pawn, p, q, r)
     end
 end
 
--- Rooms in one group can lack a connecting passage
+-- A shared room group does not guarantee a passage
 local function roomGroup(pawn)
     if not pawn.GetOverlappingActors then return end
     local class = StaticFindObject("/Script/ReadyOrNot.RoomVolume")
@@ -260,6 +268,7 @@ local offsets = { 1, 2, 0.5, 1.5 }
 local function shifted(v, x, y)
     return { X = v.X + x, Y = v.Y + y, Z = v.Z }
 end
+Access.shifted = shifted
 
 local function doorOffset(doors, p, dx, dy, r, h, span)
     if not doors then return end
@@ -297,7 +306,7 @@ local function probe(entry, system, p, q, r, h, now, seen, anchor, outdoors, doo
             { X = r, Y = r, Z = 4 * r }
         )
     if projected then
-        -- Closed doors can shift projected points sideways
+        -- Projection near a closed door can shift the goal sideways
         projected = type(floor.Z) == "number"
             and type(floor.X) == "number"
             and type(floor.Y) == "number"
@@ -318,7 +327,7 @@ local function probe(entry, system, p, q, r, h, now, seen, anchor, outdoors, doo
         if not fixed(hit) or not hit.ImpactNormal or math.abs(hit.ImpactNormal.Z) > 0.25 then
             return "blocked"
         end
-        -- Door pivots suggest a direction but don't establish clearance
+        -- Door pivots only suggest where to check for clearance
         local hint = doorOffset(doors, p, dx, dy, r, h, span)
         local jamb = false
         for _, sign in ipairs(sides) do
@@ -338,22 +347,10 @@ local function probe(entry, system, p, q, r, h, now, seen, anchor, outdoors, doo
                         blocked, side = trace(system, pawn, finish, q, r)
                     end
                     if blocked == false then
-                        if
-                            projected == false
-                            or type(
-                                    Access.path(
-                                        entry,
-                                        { X = q.X, Y = q.Y, Z = q.Z - h },
-                                        nil,
-                                        nil,
-                                        nav,
-                                        p
-                                    )
-                                )
-                                ~= "number"
-                        then
-                            return "inaccessible"
-                        end
+                        if projected == false then return "inaccessible" end
+                        local goal = { X = q.X, Y = q.Y, Z = q.Z - h }
+                        local length = Access.path(entry, goal, nil, nil, nav, p)
+                        if type(length) ~= "number" then return "inaccessible" end
                         return "passage", nil, nil, scale * r
                     end
                     local read, kind, who, targetDoor = pcall(obstruction, side, seen)
@@ -396,14 +393,14 @@ local function probe(entry, system, p, q, r, h, now, seen, anchor, outdoors, doo
                 a = { X = p.X + t * dx, Y = p.Y + t * dy, Z = p.Z + t * (q.Z - p.Z) }
                 b = shifted(a, 4 * u, 4 * v)
             else
-                -- Sideways traces can miss both jambs at an angle
+                -- Angled traces can miss both jambs
                 a, b = shifted(p, 3 * u, 3 * v), shifted(q, 3 * u, 3 * v)
             end
             if not wall(system, pawn, a, b, r / 4) then return false end
         end
         return true
     end
-    -- A single cross section can't distinguish corridors from doorways
+    -- A single width check also catches narrow corridors
     local near, far = narrow(0), narrow(1)
     if
         math.abs(p.Z - q.Z) > r
@@ -462,7 +459,7 @@ function Access.survey(entry, now, system, heading, seen, doors)
             return q, leg, action == "via", d, measured
         end
         if not roof then
-            -- Short traces can misclassify atriums as outdoors
+            -- Atrium roofs need longer traces
             local top = { X = p.X, Y = p.Y, Z = p.Z + 128 * h }
             local contact, hit = trace(system, pawn, p, top, r / 4)
             roof = contact == false and 0 or 2
@@ -477,7 +474,6 @@ function Access.survey(entry, now, system, heading, seen, doors)
         end
         if action == "check" then
             local contact, hit = trace(system, pawn, anchor, q, r)
-            local floor = { X = q.X, Y = q.Y, Z = q.Z - h }
             local available = false
             local checkPath = contact == false
             if contact then
@@ -489,6 +485,7 @@ function Access.survey(entry, now, system, heading, seen, doors)
                 end
             end
             if checkPath then
+                local floor = { X = q.X, Y = q.Y, Z = q.Z - h }
                 available = type(Access.path(entry, floor, nil, nil, nav, p)) == "number"
             end
             HFWork("access " .. now .. " " .. leg .. " " .. (available and 1 or 0))

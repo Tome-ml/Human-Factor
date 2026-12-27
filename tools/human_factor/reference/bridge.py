@@ -29,7 +29,7 @@ def follow(path, initial=None):
                     while line := stream.readline():
                         if not line.endswith(b"\n"):
                             break
-                        offset = stream.tell()
+                        offset += len(line)
                         try:
                             row = json.loads(line)
                         except ValueError:
@@ -52,15 +52,14 @@ def frame(mind, actor, now):
         yield_pct = round(8 + 10 * mind.character.personality.affiliation)
         if strength:
             yield_pct += round(4 * mind.decision[2].hesitation * state.composure * strength)
-        timing = responsiveness(mind, now, state)
+        timing = responsiveness(mind, now, state, strength)
         scores = " ".join(map(str, duties(mind, now, state).values()))
         return (
             line
             + f"\nM {actor} swat 0 {min(19, yield_pct)} 0\nJ {actor} {scores}"
             + f"\nR {actor} 0 {timing['turn']} {timing['settle']} {timing['tracking']}"
         )
-    timing = combat_timing(mind, now, state)
-    p = proposal(mind, now, state, timing)
+    p = proposal(mind, now, state)
     if p:
         seq = mind.decision[0]
         line += (
@@ -70,9 +69,10 @@ def frame(mind, actor, now):
         if "cower" in p:
             line += f"\nM {actor} {mind.role} {seq} 0 0 {p['cower']}"
         line += f"\nH {actor} {seq} {p['pause']} {p['help']} {p.get('orient', 0)}"
-        if mind.role != "civilian" and not timing:
+        if mind.role != "civilian" and "cone" not in p:
             line += f"\nR {actor} {seq} {p['turn']} {p['settle']} {p['tracking']}"
-    if timing:
+    timing = p or combat_timing(mind, now, state)
+    if timing and "cone" in timing:
         line += (
             f"\nK {actor} {timing['turn']} {timing['settle']} {timing['tracking']} {timing['cone']}"
         )
@@ -134,8 +134,10 @@ def inspection(mind, now):
         key, old, new = mind.last_update
         estimates = []
         for label in mind.updates:
+            if label == key:
+                continue
             estimate = mind.character.expectation(label, witnessed=label in (WITNESS, EXPRESSION))
-            if estimate.observations and label != key:
+            if estimate.observations:
                 estimates.append(f"{label} {estimate.probability:.2f}")
         lines.append(
             f"LEARNED {mind.accepted}   last {key} {old:.2f} -> {new.probability:.2f}"
@@ -162,7 +164,7 @@ def publish(
     tick_start,
     replaying,
 ):
-    """Return False on permission errors, including Windows sharing violations."""
+    """Permission errors and Windows sharing violations return False"""
     session, seq = state.name, state.seq
     actors, inspect, observed = state.actors, state.inspect, state.clock.now
     temp = output.with_suffix(f".{token}.tmp")

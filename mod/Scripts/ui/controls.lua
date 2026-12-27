@@ -1,7 +1,6 @@
 local life = require("core/session")
 local channel = life.channel
 local orders = life.orders
-local UEHelpers = require("UEHelpers")
 local helpers = require("core/helpers")
 local telemetry = require("core/telemetry")
 local notifications = require("ui/notifications")
@@ -12,7 +11,6 @@ local coordination = require("swat/coordination")
 local scanner = require("core/lifecycle")
 local bridge = require("core/bridge")
 local inspector = require("ui/inspector")
-local metrics = telemetry.metrics
 
 local intervention = "HumanFactor.StressTrial"
 
@@ -22,11 +20,13 @@ local function civilian(controller, address, target)
     end
     local pawn = controller.Pawn
     if not helpers.inWorld(pawn, address) or pawn:HasAnyFlags(helpers.templates) then return end
-    local npc = life.ids[helpers.pawnKey(pawn)]
+    local entry = inspector.tracked(pawn)
+    local npc = entry and entry.npc
     if
         not npc
-        or not life.previous[npc.id]
+        or npc.role ~= "civilian"
         or (target and target ~= npc)
+        or not helpers.same(entry.controller, controller)
         or not helpers.same(pawn.Controller, controller)
     then
         return
@@ -41,73 +41,56 @@ local function civilian(controller, address, target)
     end
 end
 
-local function adjustStress(target, restoreAmount)
-    if
-        not target
-        and (
-            not channel.adaptive
-            or not life.enabled
-            or not channel.incoming
-            or channel.incoming.session ~= life.session
-            or channel.incoming.token ~= channel.connected
-            or math.abs(os.time() - channel.incoming.stamp) > 3
-        )
-    then
-        return
-    end
-    if not helpers.singlePlayer(UEHelpers.GetWorld()) then return end
+local function restoreStress(entry, amount)
     local key, address = helpers.missionKey()
-    if not key or key ~= life.current then return end
+    if not key then return end
+    local pawn, npc, before = civilian(entry.controller, address, entry.npc)
+    if not pawn then return end
+    local _, after, confirmed = relief.applyStress(pawn, npc, before, amount, "restore")
+    return confirmed and math.abs(after - before - amount) < 0.00001 and "restored" or "unconfirmed"
+end
+
+local function scheduleRestore(key, id, trial, amount)
+    local session = life.session
+    local function restore()
+        if not helpers.active() or life.session ~= session or life.current ~= key then return end
+        local entry = life.previous[id]
+        local npc = entry and entry.npc
+        if not npc or npc.trialSeq ~= trial or not npc.reduced then return end
+        local result = helpers.attempt(restoreStress, entry, amount)
+        telemetry.endTrial(npc, result or "restore skipped")
+        if not result then
+            print("[Human Factor] Civilian #" .. id .. " — restore skipped\n")
+        elseif life.enabled then
+            scanner.sample(false)
+        end
+    end
+    local ok, handle = pcall(ExecuteInGameThreadWithDelay, 10000, restore)
+    if ok and handle ~= false then return true end
+    restore()
+end
+
+local function adjustStress()
+    if not channel.adaptive or not inspector.synchronized() then return end
+    local key, address = helpers.missionKey()
+    if not key then return end
     for _, controller in ipairs(FindAllOf(scanner.classes.civilian) or {}) do
-        local valid, pawn, npc, before = pcall(civilian, controller, address, target)
-        if valid and pawn and npc then
-            local amount = restoreAmount or -math.min(0.10, before)
-            if not target then ModRef:SetSharedVariable(intervention, key) end
+        local valid, pawn, npc, before = pcall(civilian, controller, address)
+        if valid and pawn then
+            local amount = math.min(0.10, before)
+            ModRef:SetSharedVariable(intervention, key)
             npc.manual = true
-            local _, after, confirmed =
-                relief.applyStress(pawn, npc, before, amount, target and "restore" or "manual")
-            if not target then
-                if confirmed then
-                    npc.reduced, npc.trialSeq = after, life.sequence
-                    notifications.notify(
-                        string.format("Civilian #%d stress %.3f → %.3f", npc.id, before, after)
-                    )
-                    ExecuteInGameThreadWithDelay(10000, function()
-                        if helpers.active() and npc.reduced and life.current == key then
-                            if
-                                not helpers.attempt(
-                                    adjustStress,
-                                    npc,
-                                    math.min(-amount, before - after)
-                                )
-                            then
-                                telemetry.emit(
-                                    "manualEnd",
-                                    ",\"id\":" .. npc.id .. ",\"result\":\"restore skipped\""
-                                )
-                                print(
-                                    "[Human Factor] Civilian #"
-                                        .. npc.id
-                                        .. " — restore skipped\n"
-                                )
-                            end
-                            npc.reduced, npc.manual, npc.trialSeq = nil, nil, nil
-                        end
-                    end)
-                else
-                    notifications.notify("Civilian #" .. npc.id .. " — reduction unconfirmed")
-                end
-            end
-            if target or not npc.reduced then
-                npc.manual = nil
-                telemetry.emit(
-                    "manualEnd",
-                    ",\"id\":"
-                        .. npc.id
-                        .. ",\"result\":\""
-                        .. (target and confirmed and math.abs(after - before - amount) < 0.00001 and "restored" or "unconfirmed")
-                        .. "\""
+            local _, after, confirmed = relief.applyStress(pawn, npc, before, -amount, "manual")
+            if confirmed then
+                npc.reduced, npc.trialSeq = after, life.sequence
+                notifications.notify(
+                    string.format("Civilian #%d stress %.3f → %.3f", npc.id, before, after)
                 )
+                local restore = math.min(amount, before - after)
+                if not scheduleRestore(key, npc.id, npc.trialSeq, restore) then return true end
+            else
+                telemetry.endTrial(npc, "unconfirmed")
+                notifications.notify("Civilian #" .. npc.id .. " — reduction unconfirmed")
             end
             if life.enabled then scanner.sample(false) end
             return true
@@ -134,28 +117,18 @@ bind(Key.F6, ModifierKey.CONTROL, function()
 end)
 
 bind(Key.F5, ModifierKey.CONTROL, function()
-    local frame, now = channel.incoming, os.time()
     if channel.adaptive then
         channel.manualShadow = channel.connected
         ModRef:SetSharedVariable("HumanFactor.ManualShadow", channel.manualShadow)
         bridge.setMode(false, true)
-    elseif
-        life.enabled
-        and metrics.ready
-        and life.session
-        and channel.reportedSession == life.session
-        and frame
-        and frame.token == channel.connected
-        and frame.session == life.session
-        and frame.stamp <= now
-        and now - frame.stamp <= 3
-    then
+    elseif inspector.synchronized() then
         channel.manualShadow = nil
         ModRef:SetSharedVariable("HumanFactor.ManualShadow", nil)
         bridge.setMode(true, true)
     else
         notifications.notify("Human Factor — Shadow (waiting for Semblance and observation)")
     end
+    inspector.refreshOverlay()
 end)
 
 bind(Key.F11, ModifierKey.CONTROL, function() coordination.requestHelp(nil, true) end)
@@ -164,6 +137,9 @@ bind(Key.F10, ModifierKey.SHIFT, function() coordination.requestHelp("people") e
 bind(Key.F11, ModifierKey.SHIFT, function() coordination.requestHelp("evidence") end)
 
 bind(Key.F9, ModifierKey.CONTROL, inspector.toggle)
+bind(Key.F9, ModifierKey.SHIFT, function() inspector.toggle(true) end)
+bind(Key.PAGE_UP, ModifierKey.CONTROL, function() inspector.page(-1) end)
+bind(Key.PAGE_DOWN, ModifierKey.CONTROL, function() inspector.page(1) end)
 
 bind(Key.F7, ModifierKey.CONTROL, function()
     scanner.sample(true, true)
@@ -173,10 +149,14 @@ bind(Key.F8, ModifierKey.CONTROL, function()
     life.enabled = not life.enabled
     orders.selection = nil
     if not life.enabled then
-        motion.releaseAll()
-        channel.tick = nil
-        if channel.adaptive then bridge.setMode(false) end
+        if channel.adaptive then
+            bridge.setMode(false)
+        else
+            motion.releaseAll()
+        end
+        channel.tick, channel.incoming, channel.reportedSession = nil, nil, nil
     end
     notifications.notify(life.enabled and "Observation enabled" or "Observation disabled")
     if life.enabled then scanner.sample(true) end
+    inspector.refreshOverlay()
 end)

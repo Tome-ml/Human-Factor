@@ -1,7 +1,6 @@
 local life = require("core/session")
 local channel = life.channel
 local orders = life.orders
-local UEHelpers = require("UEHelpers")
 local helpers = require("core/helpers")
 local telemetry = require("core/telemetry")
 local notifications = require("ui/notifications") --@debug
@@ -36,10 +35,12 @@ end
 
 local function readShadow()
     --@reference
-    local stream = io.open("semblance-shadow.txt", "r")
-    if not stream then return end
-    local data = stream:read(65536)
-    stream:close()
+    local data
+    do
+        local stream <close> = io.open("semblance-shadow.txt", "r")
+        if not stream then return end
+        data = stream:read(65536)
+    end
     --@end
     --[[@production
     local data = HFFrame()
@@ -48,12 +49,17 @@ local function readShadow()
     local data = HFDevelopmentFrame()
     --]]
     if not data or #data >= 65536 or data:sub(-1) ~= "\n" then return end
-    local token, stamp, source, seq, body = data:match("^(%x+) (%d+) ([%d%-]+) (%d+)\n(.*)$")
+    local token, stamp, source, seq, body = data:match("^(%x+) (%d+) ([%d%-]+) (%d+)\n()")
     if not token or #token ~= 16 or #stamp > 12 or #seq > 12 then return end
+    stamp, seq = tonumber(stamp), tonumber(seq)
     local states, stacks, assistance = {}, {}, {}
+    local priorities = {} --@debug
     local actorCount = 0
-    local diagnostic, auto, omitted
-    for line in body:gmatch("[^\n]+") do
+    local omitted
+    local diagnostic --@debug
+    local auto --@reference
+    for line in data:gmatch("[^\n]+", body) do
+        if omitted then return end
         local prefix = line:sub(1, 2)
         --@reference
         if line == "A" and not auto then
@@ -85,13 +91,13 @@ local function readShadow()
             if role == "swat" then state.pace = pace end
             if extra ~= "" then
                 local cower = tonumber(extra:match("^ (%-?%d+)$"))
-                if role ~= "civilian" or not cower or math.abs(cower) > 20 then return end
+                if role ~= "civilian" or not cower or cower < -20 or cower > 20 then return end
                 state.cower = cower
             end
         elseif prefix == "C " then
             local sent, total = line:match("^C (%d+) (%d+)$")
             sent, total = tonumber(sent), tonumber(total)
-            if omitted or sent ~= actorCount or actorCount == 0 or total <= sent or total > 512 then
+            if sent ~= actorCount or actorCount == 0 or total <= sent or total > 512 then
                 return
             end
             omitted = total - sent
@@ -106,7 +112,8 @@ local function readShadow()
                 or not r
                 or not p
                 or not c
-                or math.max(math.abs(r), math.abs(p), math.abs(c)) > 20
+                or math.min(r, p, c) < -20
+                or math.max(r, p, c) > 20
             then
                 return
             end
@@ -126,8 +133,10 @@ local function readShadow()
                 or not orient
                 or pause < 320
                 or pause > 2100
-                or math.abs(help) > 16
-                or math.abs(orient) > 12
+                or help < -16
+                or help > 16
+                or orient < -12
+                or orient > 12
                 or (state.role ~= "civilian" and orient ~= 0)
             then
                 return
@@ -180,17 +189,9 @@ local function readShadow()
             state.turn, state.settle, state.tracking = turn, settle, tracking
         --@debug
         elseif prefix == "D " then
-            local choices, outcomes, actor, details = line:match("^D (%d+) (%d+) (%d+) (.*)$")
-            if actor and not diagnostic and #details <= 1024 then
-                diagnostic = {
-                    choices = choices,
-                    outcomes = outcomes,
-                    id = tonumber(actor),
-                    text = details:gsub("|", "\n"),
-                }
-            else
-                return
-            end
+            local actor, details = line:match("^D %d+ %d+ (%d+) (.*)$")
+            if not actor or diagnostic or #details > 1024 then return end
+            diagnostic = { id = tonumber(actor), text = details:gsub("|", "\n") }
         --@end
         elseif prefix == "L " or prefix == "P " then
             local team, choice, count, probability =
@@ -215,6 +216,7 @@ local function readShadow()
                     return
                 end
                 assistance[team] = choice
+                priorities[team] = { count = count, probability = probability } --@debug
             else
                 if
                     count < 8
@@ -236,14 +238,16 @@ local function readShadow()
                 or states[id]
                 or not v
                 or not a
-                or math.abs(v) > 1
+                or v < -1
+                or v > 1
                 or a > 1
             then
                 return
             end
-            if omitted then return end
             actorCount = actorCount + 1
-            states[id] = { profile = profile, valence = v, arousal = a }
+            local state = { profile = profile, arousal = a }
+            state.valence = v --@debug
+            states[id] = state
             if extra ~= "" then
                 local role, decision, factor, face, blend, duration, willingness =
                     extra:match("^ (%a+) (%d+) ([%d%.]+) ([1345]) ([%d%.]+) ([%d%.]+) ([%d%.]+)$")
@@ -252,44 +256,47 @@ local function readShadow()
                     (role ~= "civilian" and role ~= "suspect")
                     or not decision
                     or decision < 1
-                    or decision > tonumber(seq)
-                    or not readResponse(states[id], factor, face, blend, duration, willingness)
+                    or decision > seq
+                    or not readResponse(state, factor, face, blend, duration, willingness)
                 then
                     return
                 end
-                states[id].role, states[id].decision = role, decision
+                state.role, state.decision = role, decision
             end
         end
     end
     return {
         token = token,
-        stamp = tonumber(stamp),
+        stamp = stamp,
         session = source,
-        seq = tonumber(seq),
+        seq = seq,
         states = states,
         stacks = stacks,
         assistance = assistance,
-        diagnostic = diagnostic,
-        auto = auto,
+        priorities = priorities, --@debug
+        diagnostic = diagnostic, --@debug
+        auto = auto, --@reference
         omitted = omitted,
     }
 end
 
 local function applyFrame(frame, pulse)
-    local count = 0
-    for id, state in pairs(frame.states) do
-        local npc = life.previous[id] and life.previous[id].npc
+    local count = 0 --@debug
+    for id, entry in pairs(life.previous) do
+        local npc, state = entry.npc, frame and frame.states[id]
         if
-            npc
+            state
             and frame.seq >= (npc.requiredSeq or 1)
             and (not state.role or state.role == npc.role)
         then
             state.tick, state.frameSeq = pulse, frame.seq
             npc.shadow = state
-            count = count + 1
+            count = count + 1 --@debug
+        else
+            npc.shadow = nil
         end
     end
-    return count
+    return count --@debug
 end
 
 --@reference
@@ -324,10 +331,13 @@ end
 --@end
 
 --@reference
-local accepted = { retired = {} }
 local function shadowPoll()
     local now, frame = os.time(), channel.candidate
-    if accepted.session ~= life.session then accepted = { session = life.session, retired = {} } end
+    local accepted = channel.accepted
+    if not accepted or accepted.session ~= life.session then
+        accepted = { session = life.session, retired = {} }
+        channel.accepted = accepted
+    end
     if frame and (frame.stamp > now or now - frame.stamp > 3) then frame = nil end
     local wake = false
     if
@@ -356,6 +366,7 @@ local function shadowPoll()
             end
             accepted.rejected, frame = true, nil
         elseif prior and prior.token == frame.token and prior.seq == frame.seq then
+            prior.stamp = frame.stamp
             frame = prior
         else
             if prior and prior.token ~= frame.token then accepted.retired[prior.token] = true end
@@ -364,21 +375,26 @@ local function shadowPoll()
     else
         frame = nil
     end
-    channel.incoming = frame
-    for _, last in pairs(life.previous) do
-        last.npc.shadow = nil
-    end
     if not frame then
         if channel.connected then
             if life.session and metrics.ready then telemetry.emit("staleFrame") end
             print("[Human Factor] Semblance offline\n")
         end
-        if channel.adaptive then setMode(false) end
-        channel.connected, channel.reportedSession, channel.tick = nil, nil, nil
+        if channel.adaptive then
+            setMode(false)
+        else
+            applyFrame()
+        end
+        channel.disconnect()
         return wake
     end
+    channel.incoming = frame
     if channel.connected ~= frame.token then
-        if channel.adaptive then setMode(false) end
+        if channel.adaptive then
+            setMode(false)
+        else
+            applyFrame()
+        end
         channel.connected, channel.reportedSession, channel.tick = frame.token, nil, nil
         print("[Human Factor] Semblance connected\n")
         return true
@@ -399,11 +415,7 @@ local function shadowPoll()
     end
     local count = applyFrame(frame, pulse)
     if pulse and count > 0 then
-        local clock = pulse.started
-            and helpers.attempt(function()
-                return UEHelpers.GetKismetSystemLibrary():GetGameTimeInSeconds(UEHelpers.GetWorld())
-            end)
-        local delay = clock and clock - pulse.started
+        local delay = helpers.elapsed(pulse)
         telemetry.emit(
             "frameReceived",
             ",\"tickSeq\":"

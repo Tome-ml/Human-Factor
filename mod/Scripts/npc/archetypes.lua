@@ -68,35 +68,39 @@ local function actionSettings(containers)
     containers:ForEach(function(_, entry)
         local container = entry:get()
         local preset = container.Preset
-        local data, source = container.Data, "inline"
+        local data, source
         if preset and preset:IsValid() then
             data, source = preset.Action, preset:GetFullName()
+        else
+            data, source = container.Data, "inline"
         end
-        local action = actionNames[data.ActionType]
-        if preset and preset:IsValid() and not action then
+        local kind = data.ActionType
+        local action = actionNames[kind]
+        if source ~= "inline" and not action then
             local leaf = source:match("/ActionPresets/([^./]+)%.%1$")
             if tunedPresets[leaf] then action = leaf end
         end
         if action then
-            local weights = {}
+            local weights
             if
                 source:find("AP_Cover_Precombat", 1, true)
                 or source:find("AP_GiveUp", 1, true)
                 or source:find("AP_HesitateMove_Civ", 1, true)
             then
+                weights = {}
                 local readable = pcall(function()
                     data.Considerations:ForEach(function(_, ref)
                         local value = ref:get()
                         weights[#weights + 1] = helpers.number(value.Weight)
                     end)
                 end)
-                if not readable then weights = {} end
+                if not readable then weights = nil end
             end
             local list = (
-                data.ActionType == 3
-                or data.ActionType == 4
-                or data.ActionType == 14
-                or data.ActionType == 18
+                kind == 3
+                or kind == 4
+                or kind == 14
+                or kind == 18
                 or action == "AP_SuppressingFire"
             )
                     and combat
@@ -114,9 +118,9 @@ local function actionSettings(containers)
                 helpers.number(helpers.attempt(function() return #data.Considerations end)),
                 helpers.number(helpers.attempt(function() return #data.Gates end)),
                 type(data.bCommitUntilEnd) == "boolean" and tostring(data.bCommitUntilEnd) or "null",
-                table.concat(weights, ",")
+                weights and table.concat(weights, ",") or ""
             )
-        elseif not helpers.finite(data.ActionType) then
+        elseif not helpers.finite(kind) then
             error("unreadable action type")
         end
     end)
@@ -211,7 +215,16 @@ local function nativeArchetype(pawn, npc, snapshot)
     return life.archetypes[assetKey], leaf
 end
 
--- Newly spawned actions may still lack a data binding
+local actionGroups = {
+    "AlertActions",
+    "SquadActions",
+    "SuspiciousActions",
+    "UnalertActions",
+    "CombatMoveActions",
+    "ContinuousActionsCache",
+}
+
+-- New actions can lack bindings
 local function ownedActions(controller, pawn, visit, filter)
     assert(helpers.possesses(controller, pawn))
     local owned, classes = {}, {}
@@ -243,10 +256,11 @@ local function ownedActions(controller, pawn, visit, filter)
             local owner = key:get()
             if not helpers.same(owner, controller) and not helpers.same(owner, pawn) then return end
             local candidate = value:get()
-            local action = candidate and candidate:IsValid() and owned[candidate:GetAddress()]
+            local address = candidate and candidate:IsValid() and candidate:GetAddress()
+            local action = owned[address]
             if not action or not helpers.same(action:GetClass(), kind) then return end
             local count
-            -- RunCount uses OwningController even for pawn-bound actions
+            -- RunCount uses OwningController even for pawn actions
             data.RunCount:ForEach(function(k, v)
                 if helpers.same(k:get(), controller) then
                     count = v:get()
@@ -254,24 +268,18 @@ local function ownedActions(controller, pawn, visit, filter)
                 end
             end)
             visit(action, class, data, count)
-            owned[action:GetAddress()] = nil
+            owned[address] = nil
         end)
     end
     local function scan(_, ref)
         local container = ref:get()
         local preset = container.Preset
         if preset and preset:IsValid() then read(preset.Action) end
-        if next(owned) then read(container.Data) end
+        if not next(owned) then return true end
+        read(container.Data)
         if not next(owned) then return true end
     end
-    for _, field in ipairs({
-        "AlertActions",
-        "SquadActions",
-        "SuspiciousActions",
-        "UnalertActions",
-        "CombatMoveActions",
-        "ContinuousActionsCache",
-    }) do
+    for _, field in ipairs(actionGroups) do
         asset[field]:ForEach(scan)
         if not next(owned) then return true end
     end
@@ -341,5 +349,5 @@ return {
     cowerCount = cowerCount,
     hesitationRuns = hesitationRuns,
     nativeArchetype = nativeArchetype,
-    ownedActions = ownedActions,
+    ownedActions = ownedActions, --@debug
 }

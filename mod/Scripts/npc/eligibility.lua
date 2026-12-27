@@ -8,7 +8,7 @@ local function combatActivity(controller, pawn)
         not helpers.same(current, combat)
         and not current:IsA("/Script/ReadyOrNot.BaseCombatActivity")
     then
-        -- CurrentActivity can point to a move while combat continues
+        -- CurrentActivity can show movement during combat
         if
             not combat
             or not combat:IsValid()
@@ -34,6 +34,16 @@ local function combatActivity(controller, pawn)
     return nil
 end
 
+local function ownedCombat(controller, pawn)
+    local combat = controller:GetCombatActivity()
+    return combat
+        and combat:IsValid()
+        and not combat:HasAnyFlags(helpers.templates)
+        and combat:IsA("/Script/ReadyOrNot.BaseCombatActivity")
+        and helpers.ownsActivity(combat, controller, pawn)
+        and combat
+end
+
 local function freeToAim(controller, pawn)
     if
         not pawn:IsA("/Script/ReadyOrNot.SuspectCharacter")
@@ -46,18 +56,15 @@ local function freeToAim(controller, pawn)
     then
         return false
     end
-    local combat = controller:GetCombatActivity()
-    return combat
-        and combat:IsValid()
-        and not combat:HasAnyFlags(helpers.templates)
-        and combat:IsA("/Script/ReadyOrNot.BaseCombatActivity")
-        and helpers.ownsActivity(combat, controller, pawn)
-        and combat.CurrentScriptedFireAt.TimeRemaining <= 0
+    local combat = ownedCombat(controller, pawn)
+    if not combat then return combat end
+    local fire = combat.CurrentScriptedFireAt
+    return fire.TimeRemaining <= 0
         and combat.CurrentScriptedLookAt.TimeRemaining <= 0
-        and combat.CurrentScriptedFireAt.bOverrideTargetedEnemy == false
+        and fire.bOverrideTargetedEnemy == false
 end
 
-local function encounterStage(controller, pawn)
+local function encounterStage(controller, pawn, active)
     if pawn:IsDeadOrUnconscious() or pawn:IsIncapacitated() or pawn:IsArrested() then
         return "inactive"
     end
@@ -71,7 +78,7 @@ local function encounterStage(controller, pawn)
         end
         return "inactive"
     end
-    local active = combatActivity(controller, pawn)
+    if active == nil then active = combatActivity(controller, pawn) end
     if active == true then return "combat" end
     if active == nil then return "unknown" end
     local awareness = controller:GetAwarenessState()
@@ -95,7 +102,14 @@ local function travelActivity(controller, pawn, activity)
         )
 end
 
-local function canReact(controller, pawn, role, allowCombat)
+local function civilianTravel(controller, pawn)
+    return pawn.bIsMoving == true
+        and pawn.bIsFleeing == false
+        and travelActivity(controller, pawn, controller.CurrentActivity)
+        and controller:GetMoveStatus() == 3
+end
+
+local function canReact(controller, pawn, role, allowCombat, active)
     if
         not controller:IsValid()
         or not pawn:IsValid()
@@ -105,7 +119,7 @@ local function canReact(controller, pawn, role, allowCombat)
         return false
     end
     if role ~= "swat" then
-        local active = combatActivity(controller, pawn)
+        if active == nil then active = combatActivity(controller, pawn) end
         if active == nil or (active and (not allowCombat or pawn:IsActiveForCombat() ~= true)) then
             return false
         end
@@ -135,7 +149,7 @@ local function canReact(controller, pawn, role, allowCombat)
             end
         end
     end
-    return controller:IsValid()
+    local ready = controller:IsValid()
         and pawn:IsValid()
         and not controller:HasAnyFlags(helpers.templates)
         and not pawn:HasAnyFlags(helpers.templates)
@@ -155,6 +169,7 @@ local function canReact(controller, pawn, role, allowCombat)
         and pawn.bIsPlayingSurrenderAnim == false
         and pawn.bIsPairedInteractionPlaying == false
         and pawn:IsExitingSurrender() == false
+    return ready, active
 end
 
 local function officerStage(controller, pawn)
@@ -182,5 +197,7 @@ return {
     encounterStage = encounterStage,
     officerStage = officerStage,
     travelActivity = travelActivity,
+    civilianTravel = civilianTravel,
+    ownedCombat = ownedCombat,
     freeToAim = freeToAim,
 }

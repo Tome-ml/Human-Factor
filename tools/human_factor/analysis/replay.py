@@ -1,12 +1,10 @@
 import argparse
 import json
 from collections import Counter, defaultdict
-from io import StringIO
-from itertools import pairwise
+from itertools import chain, pairwise
 from math import hypot
 from pathlib import Path
 
-from human_factor.data.psychology import EFFECTS
 from semblance import Character, PreferenceLearner
 
 from human_factor.reference import bridge, learning
@@ -24,7 +22,7 @@ from human_factor.reference.session import Session
 
 
 def recorded(paths):
-    sessions = {}
+    sessions = defaultdict(dict)
     duplicates = 0
     for path in paths:
         with path.open(encoding="utf-8-sig") as source:
@@ -34,7 +32,7 @@ def recorded(paths):
                 row = json.loads(line)
                 if not obs.valid_header(row):
                     raise ValueError(f"Invalid replay observation in {path.name}")
-                events = sessions.setdefault(row["session"], {})
+                events = sessions[row["session"]]
                 seq = row["seq"]
                 if seq in events:
                     if events[seq] != row:
@@ -43,27 +41,35 @@ def recorded(paths):
                 events[seq] = row
     print("Distinct observations", sum(map(len, sessions.values())), "Duplicates", duplicates)
 
-    # Files can record player decisions out of order
     def start(world):
         events = sessions[world]
         first = obs.timestamp(events[min(events)].get("utc"))
         return first if first is not None else float("inf"), tuple(map(int, world.split("-")))
 
     for world in sorted(sessions, key=start):
-        events = sessions[world]
+        events = sessions.pop(world)
         for seq in sorted(events):
-            yield events[seq]
-            if events[seq]["event"] == "shadowTick":
+            row = events.pop(seq)
+            yield row
+            if row["event"] == "shadowTick":
                 yield None
         yield None
 
 
 def trajectory(values):
-    valid = [v for v in values if obs.reading(v)]
-    if not valid:
+    low = high = None
+    for i, value in enumerate(values):
+        if i == 0:
+            first = value
+        if obs.reading(value):
+            if low is None or value < low:
+                low = value
+            if high is None or value > high:
+                high = value
+    if low is None:
         return "unavailable"
-    first, last = (f"{v:.3f}" if obs.reading(v) else "?" for v in (values[0], values[-1]))
-    return f"{first} -> {last} [{min(valid):.3f}, {max(valid):.3f}]"
+    start, end = (f"{v:.3f}" if obs.reading(v) else "?" for v in (first, value))
+    return f"{start} -> {end} [{low:.3f}, {high:.3f}]"
 
 
 def native_interval(start, samples):
@@ -71,31 +77,32 @@ def native_interval(start, samples):
         return
     print(f"  native samples after #{start['seq']} through #{samples[-1]['seq']}")
     for field in obs.native_fields(start):
-        values = [start.get(field)] + [row.get(field) for row in samples]
-        pairs = []
-        for before, row in zip(values, samples):
+        changes = steps = 0
+        for prior, row in pairwise(chain((start,), samples)):
             if field == "morale" and "moraleProposalSeq" in row:
                 continue
+            before = prior.get(field)
             if field == "stress" and "adjustmentSeq" in row:
                 before = row.get("postAdjustmentStress")
             if obs.reading(before) and obs.reading(row.get(field)):
-                pairs.append((before, row[field]))
-        changes = sum(a != b for a, b in pairs)
-        flag = "CHANGING" if changes else "no observed change" if pairs else "unavailable"
-        print(f"    {field}: {flag}, {changes}/{len(pairs)} comparable steps, {trajectory(values)}")
+                steps += 1
+                changes += before != row[field]
+        flag = "CHANGING" if changes else "no observed change" if steps else "unavailable"
+        values = trajectory(row.get(field) for row in chain((start,), samples))
+        print(f"    {field}: {flag}, {changes}/{steps} comparable steps, {values}")
 
 
 def report(session, actor, rows, totals):
     observations = []
     samples = []
-    histories = []
+    ignored = []
     gaps = Counter()
     buckets = defaultdict(list)
     mapped = {}
     intervals = []
     approximate = 0
     clock = obs.ObservationClock()
-    previous_seq = None
+    previous_seq = last_sample = longest = None
     for row in rows:
         if previous_seq is not None and row["seq"] <= previous_seq:
             gaps["duplicate sequence skipped"] += 1
@@ -109,11 +116,15 @@ def report(session, actor, rows, totals):
         if observed is None:
             gaps["observation time"] += 1
             continue
-        row = dict(row, observed=observed)
         if event != "moraleHistory":
+            if last_sample is not None:
+                gap = observed - last_sample
+                if longest is None or gap > longest:
+                    longest = gap
+            last_sample = observed
             samples.append(row)
             if intervals:
-                intervals[-1].append(row)
+                intervals[-1][1].append(row)
             for field in obs.native_fields(row):
                 if not obs.reading(row.get(field)):
                     gaps[field] += 1
@@ -121,34 +132,32 @@ def report(session, actor, rows, totals):
 
         if row.get("role") == "swat":
             continue
-        histories.append(row)
         buckets[observed].append(row)
-        key = row.get("kind"), row.get("reasonKey")
-        if key not in EFFECTS:
-            continue
         experience = obs.translate(row, observed)
-        if experience is None or (
-            observations and experience.time_seconds < observations[-1].time_seconds
-        ):
+        if experience is None:
+            ignored.append((row, "unmapped"))
+            continue
+        if observations and experience.time_seconds < observations[-1].time_seconds:
+            ignored.append((row, "skipped"))
             gaps["unusable event time"] += 1
             continue
         approximate += obs.timestamp(row.get("eventTime")) is None
         mapped[row["seq"]] = len(observations)
         observations.append(experience)
-        intervals.append([])
+        intervals.append((row, []))
 
     role = rows[0].get("role") or "unknown"
+    total = len(mapped) + len(ignored)
     print(
-        f"\n{session} / {actor} ({role})  replayed {len(mapped)}/{len(histories)} history rows, approximate {approximate}"
+        f"\n{session} / {actor} ({role})  replayed {len(mapped)}/{total} history rows, "
+        f"approximate {approximate}"
     )
-    times = [row["observed"] for row in samples]
-    longest = max((b - a for a, b in pairwise(times)), default=None)
     spacing = f"{longest:g}s" if longest is not None else "unknown"
     print(
         f"  {len(samples)} state rows, longest interval between records {spacing}, gaps {dict(gaps)}"
     )
     for field in obs.native_fields(rows[0]):
-        print(f"  recorded {field} {trajectory([row.get(field) for row in samples])}")
+        print(f"  recorded {field} {trajectory(row.get(field) for row in samples)}")
     for row in samples:
         if role != "swat" and "moraleProposalSeq" in row:
             print(
@@ -156,63 +165,60 @@ def report(session, actor, rows, totals):
             )
         if "adjustmentSeq" in row:
             print(
-                f"  stress adjustment #{row['adjustmentSeq']} ({row['stressSource']}) before #{row['seq']}"
+                f"  stress adjustment #{row['adjustmentSeq']} "
+                f"({row.get('stressSource', 'unknown')}) before #{row['seq']}"
             )
-    for row in histories:
-        if row["seq"] not in mapped:
-            status = (
-                "unmapped" if (row.get("kind"), row.get("reasonKey")) not in EFFECTS else "skipped"
-            )
-            print(
-                f"  {status} #{row['seq']} {row.get('utc')} {row.get('kind')}/{row.get('reasonKey')}"
-            )
+    for row, status in ignored:
+        print(f"  {status} #{row['seq']} {row.get('utc')} {row.get('kind')}/{row.get('reasonKey')}")
 
     clusters = []
-    for group in buckets.values():
+    for observed, group in buckets.items():
         if len(group) > 1:
             labels = [f"#{r['seq']} {r.get('reasonKey')}" for r in group]
-            print(f"  same observation time {group[0]['observed']}: {', '.join(labels)}")
+            print(f"  same observation time {observed}: {', '.join(labels)}")
             indices = [mapped[r["seq"]] for r in group if r["seq"] in mapped]
             if len(indices) > 1:
                 clusters.append(indices)
     if not observations:
         return
 
-    inputs = [row for row in histories if row["seq"] in mapped]
-    for start, interval in zip(inputs, intervals):
+    for start, interval in intervals:
         native_interval(start, interval)
 
     last = observations[-1].time_seconds
-    end = intervals[-1][-1]["observed"] if intervals[-1] else None
+    end = last_sample if intervals[-1][1] else None
     later = end is not None and end > last
     elapsed = f"{end - last:g}s" if later else "no later timed state"
     print(f"  elapsed since last mapped experience to last state: {elapsed}")
+    clustered = set(chain.from_iterable(clusters))
     for name, personality in obs.PROFILES.items():
         character = Character(f"{session}/{actor}", personality)
-        states = []
+        states = {}
+        peak = 0.0
         counts = Counter(events=len(observations))
-        for event in observations:
+        for i, event in enumerate(observations):
             before = character.emotion_at(event.time_seconds)
             state = character.observe(event)
-            states.append(state)
+            peak = max(peak, hypot(state.valence, state.arousal))
+            if i in clustered:
+                states[i] = state
             for field, limit in obs.LIMITS:
                 if getattr(state, field) == limit:
                     counts[field, limit] += 1
                     if getattr(before, field) != limit:
                         counts[field, limit, "new"] += 1
-        peak = max(hypot(s.valence, s.arousal) for s in states)
         totals[name].update(counts)
         print(f"  {name} peak distance {peak:.3f}, {bounds(counts)}")
         for indices in clusters:
             steps = [
-                f"#{inputs[j]['seq']} ({states[j].valence:.3f}, {states[j].arousal:.3f})"
+                f"#{intervals[j][0]['seq']} ({states[j].valence:.3f}, {states[j].arousal:.3f})"
                 for j in indices
             ]
             print("    " + " -> ".join(steps))
         if later:
             final = character.emotion_at(end)
             print(
-                f"    modeled decay ({states[-1].valence:.3f}, {states[-1].arousal:.3f})"
+                f"    modeled decay ({state.valence:.3f}, {state.arousal:.3f})"
                 f" -> ({final.valence:.3f}, {final.arousal:.3f})"
             )
 
@@ -264,6 +270,8 @@ def history(argv):
                 continue
             if args.id is not None and args.id != actor:
                 continue
+            for field in ("diagnostic", "model", "nativeArchetype"):
+                row.pop(field, None)
             groups[session, actor].append(row)
 
     print(f"{len(groups)} character records, {skipped} malformed or unidentified rows skipped")
@@ -273,9 +281,11 @@ def history(argv):
         "History keys can miss repeated stimuli. Modeled decay assumes no further inputs; recovery is unverified."
     )
     totals = defaultdict(Counter)
-    for (session, actor), rows in groups.items():
+    for session, actor in list(groups):
+        rows = groups.pop((session, actor))
+        rows.sort(key=lambda row: row["seq"])
         lifetime = []
-        for row in sorted(rows, key=lambda row: row["seq"]):
+        for row in rows:
             lifetime.append(row)
             if row["event"] == "lost":
                 report(session, actor, lifetime, totals)
@@ -287,14 +297,14 @@ def history(argv):
 
 
 def replay(args, parser):
-    if not all(p.is_file() for p in [args.file, *args.merge]) or args.output.exists():
+    paths = [args.file, *args.merge]
+    if not all(p.is_file() for p in paths) or args.output.exists():
         parser.error("Replay requires input files and a new output directory")
-    capture = recorded([args.file, *args.merge])
+    capture = recorded(paths)
     try:
         first = next(capture, None)
     except ValueError as error:
         parser.error(str(error))
-    from itertools import chain
 
     args.output.mkdir(parents=True)
     run(
@@ -305,6 +315,15 @@ def replay(args, parser):
         stream=chain([first], capture),
         seed=args.seed,
     )
+
+
+FRAME_FIELDS = {
+    "H": ("hesitationMs", "help", "orientation"),
+    "R": ("turn", "settle", "tracking"),
+    "K": ("turn", "settle", "tracking", "cone"),
+    "J": obs.DUTIES,
+}
+THRESHOLDS = dict(stress=0.05, blend=0.05, duration=0.05, cooperation=0.05, hesitationMs=50)
 
 
 def frame_values(frame):
@@ -321,13 +340,7 @@ def frame_values(frame):
             out["pace" if parts[0] == "swat" else "cower"] = float(
                 parts[2] if parts[0] == "swat" else parts[-1]
             )
-        elif tag in ("H", "R", "K", "J"):
-            fields = {
-                "H": ("hesitationMs", "help", "orientation"),
-                "R": ("turn", "settle", "tracking"),
-                "K": ("turn", "settle", "tracking", "cone"),
-                "J": obs.DUTIES,
-            }[tag]
+        elif fields := FRAME_FIELDS.get(tag):
             out.update(zip(fields, map(float, parts[-len(fields) :])))
             if out.get("cone") == -1:
                 del out["cone"]
@@ -335,8 +348,7 @@ def frame_values(frame):
 
 
 def differences(a, b):
-    thresholds = dict(stress=0.05, blend=0.05, duration=0.05, cooperation=0.05, hesitationMs=50)
-    return {k: [a[k], b[k]] for k in a if k in b and abs(a[k] - b[k]) >= thresholds.get(k, 1)}
+    return {k: [a[k], b[k]] for k in a if k in b and abs(a[k] - b[k]) >= THRESHOLDS.get(k, 1)}
 
 
 def reconstruct(rows):
@@ -353,36 +365,32 @@ def reconstruct(rows):
         performance=dict(compared=0, AB=0, BC=0, coneAB=0, coneBC=0),
     )
     for row in rows:
-        frames = []
-        if row.get("event") == "shadowTick":
+        tick = row["event"] == "shadowTick"
+        if tick:
             row = obs.index_tick(row)
+        model = row.get("model")
+        frames = [{}, {}, {}] if tick or model is not None else None
         for i, state in enumerate(states):
-            model = {}
-            frames.append(model)
             if not state.accept(row):
                 continue
-            event = (
-                learning.work_outcome(state, row, StringIO())
-                if row["event"].startswith("admin")
-                else row
-            )
+            event = learning.work_outcome(state, row)
             if not event:
                 continue
             actors, source = state.targets(event)
             for actor in actors:
                 mind = state.actors[actor]
                 mind.recall, mind.character.learning = i > 0, i == 2
-                _, decision, update = mind.process(event, state.clock.now, actor, source)
+                _, _, update = mind.process(event, state.clock.now, actor, source, details=False)
                 if i == 2 and update and update.get("rejection"):
                     result["rejections"][update["rejection"]] += 1
-                if decision or row["event"] == "shadowTick" or row.get("model"):
-                    model[actor] = bridge.frame(mind, actor, state.clock.now)
-        if row["event"] == "shadowTick":
+                if tick or model:
+                    frames[i][actor] = bridge.frame(mind, actor, state.clock.now)
+        if tick:
             result["actorTicks"] += len(frames[2])
             samples = {int(k): v for k, v in (row.get("diagnostic") or {}).items()}
             result["missing"] += len(frames[2].keys() - samples.keys())
-        elif row.get("model") is not None:
-            samples = {row.get("modelActor", row.get("id")): row["model"]}
+        elif model is not None:
+            samples = {row.get("modelActor", row.get("id")): model}
         else:
             continue
         for actor, sample in samples.items():
@@ -404,14 +412,12 @@ def reconstruct(rows):
             if sample.get("eligible") is not True or any(actor not in f for f in frames):
                 continue
             result["compared"] += 1
-            a, b = frame_values(frames[0][actor]), frame_values(frames[1][actor])
-            ab, bc = (
-                differences(a, b),
-                differences(b, frame_values(proposal) if legacy else recorded),
-            )
+            first, second = frames[0][actor], frames[1][actor]
+            b = recorded if second == sample["proposal"] else frame_values(second)
+            ab = {} if first == second else differences(frame_values(first), b)
+            bc = {} if b is recorded else differences(b, recorded)
             if legacy:
                 ab.pop("cone", None)
-                bc.pop("cone", None)
             if "\nK " in sample["proposal"]:
                 effects = result["performance"]
                 effects["compared"] += 1

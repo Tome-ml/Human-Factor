@@ -1,7 +1,6 @@
 local life = require("core/session")
 local channel = life.channel
 local orders = life.orders
-local UEHelpers = require("UEHelpers")
 local Assistance = require("swat/assistance")
 local approach = require("swat/approach")
 local helpers = require("core/helpers")
@@ -12,20 +11,25 @@ local expressionOps = require("npc/expressions")
 local perceptionOps = require("npc/perception")
 local metrics = telemetry.metrics
 
-local function commandState(address, known)
+local function findManager(address, known)
     local manager = known or orders.cachedManager
-    if not helpers.attempt(helpers.inWorld, manager, address) then
-        if known then return end
-        manager = nil
-        for _, candidate in ipairs(helpers.attempt(FindAllOf, "SWATManager") or {}) do
-            if helpers.attempt(helpers.inWorld, candidate, address) then
-                manager = candidate
-                break
-            end
-        end
-        if not manager then return end
+    if manager and helpers.attempt(helpers.inWorld, manager, address) then
+        orders.cachedManager = manager
+        return manager
     end
-    orders.cachedManager = manager
+    orders.cachedManager = nil
+    if known then return end
+    for _, candidate in ipairs(helpers.attempt(FindAllOf, "SWATManager") or {}) do
+        if helpers.attempt(helpers.inWorld, candidate, address) then
+            orders.cachedManager = candidate
+            return candidate
+        end
+    end
+end
+
+local function commandState(address, known)
+    local manager = findManager(address, known)
+    if not manager then return end
     local team = helpers.attempt(function() return manager.ActiveCommandTeam end)
     local count = helpers.attempt(function() return #manager.QueuedSwatCommandMap end)
     return team, count, manager
@@ -76,7 +80,7 @@ local function adminReady(job, address, side)
     if
         #manager.ClearingQueue ~= 0
         or (job.team ~= 5 and manager:IsSWATTeamHoldingPosition(job.team) ~= false)
-        or (side and manager:IsSWATTeamHoldingPosition(side) ~= false)
+        or (side and side ~= job.team and manager:IsSWATTeamHoldingPosition(side) ~= false)
     then
         return false, "waiting"
     end
@@ -87,10 +91,11 @@ local function coordinator()
     if not orders.coordinator then
         orders.coordinator = Assistance.new({
             emit = telemetry.emit,
-            notify=notifications.notify, --@debug
+            notify = notifications.notify, --@debug
             teams = teams,
             templates = helpers.templates,
             same = helpers.same,
+            possesses = helpers.possesses,
             active = adminActive,
             ready = adminReady,
             approach = approach.choose,
@@ -165,14 +170,7 @@ local function requestHelp(priority, persistent)
         return notifications.notify("Local tasks stopped")
     end
     local key, address = helpers.missionKey()
-    if
-        not orders.orderHooks
-        or not channel.adaptive
-        or not key
-        or key ~= life.current
-        or not metrics.ready
-        or not helpers.singlePlayer(UEHelpers.GetWorld())
-    then
+    if not orders.orderHooks or not channel.adaptive or not key or not metrics.ready then
         return notifications.notify("Local tasks need Adaptive and command hooks")
     end
     local team, queued, manager = commandState(address)
@@ -196,6 +194,7 @@ return {
     opportunity = opportunity,
     --]]
     administer = administer,
+    manager = findManager,
     commandState = commandState,
     endSweep = endSweep,
     choice = choice,

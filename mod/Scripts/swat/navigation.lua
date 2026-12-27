@@ -30,12 +30,16 @@ local function undo(npc)
         npc.routeEdit = nil
     elseif not edit.failed then
         edit.failed = true
-        telemetry.navigation(npc,"restore unavailable") --@debug
+        telemetry.navigation(npc, "restore unavailable") --@debug
     end
 end
 
 local function release(npc, reason)
-    if npc.recovery then telemetry.route(npc.recovery,reason or "observation ended",life.gameSeconds) end --@debug
+    --@debug
+    if npc.recovery then
+        telemetry.route(npc.recovery, reason or "observation ended", life.gameSeconds)
+    end
+    --@end
     npc.recovery, npc.watch = nil, nil
     undo(npc)
 end
@@ -102,11 +106,11 @@ local function enable(npc, t, now)
         if a[field] == false then fields[#fields + 1] = field end
     end
     if #fields == 0 then return end
-    telemetry.route(t,"proposed",now,"path policy") --@debug
+    telemetry.route(t, "proposed", now, "path policy") --@debug
     local edit =
         { activity = a, controller = t.controller, pawn = t.pawn, fields = {}, untilTime = now + 4 }
     npc.routeEdit = edit
-    telemetry.route(t,"attempted",now,"path policy") --@debug
+    telemetry.route(t, "attempted", now, "path policy") --@debug
     for _, field in ipairs(fields) do
         if a[field] == false then
             edit.fields[#edit.fields + 1] = field
@@ -117,7 +121,7 @@ local function enable(npc, t, now)
     if #edit.fields > 0 then
         t.acted = true
         npc.nextRoute = now + 20
-        telemetry.route(t,"accepted",now,"path policy") --@debug
+        telemetry.route(t, "accepted", now, "path policy") --@debug
     end
 end
 
@@ -159,21 +163,21 @@ local function sidestep(t, now)
         local q = { X = p.X + 2 * radius * x, Y = p.Y + 2 * radius * y, Z = p.Z }
         local finish, _, _, nav = Access.approach(t, q, now, system)
         if finish and nav and nav:NavigationRaycast(pawn, finish, goal, {}, nil, c) == false then
-            telemetry.route(t,"proposed",now,"walking input") --@debug
-            telemetry.route(t,"attempted",now,"walking input") --@debug
+            telemetry.route(t, "proposed", now, "walking input") --@debug
+            telemetry.route(t, "attempted", now, "walking input") --@debug
             pawn:AddMovementInput({ X = x, Y = y, Z = 0 }, 1, false)
             local after = pawn:GetPendingMovementInputVector()
             if after.X * x + after.Y * y > 0 then
                 t.acted = true
-                telemetry.route(t,"accepted",now,"walking input") --@debug
+                telemetry.route(t, "accepted", now, "walking input") --@debug
             else
-                telemetry.route(t,"input ignored",now) --@debug
+                telemetry.route(t, "input ignored", now) --@debug
             end
             t.nextStep = now + 3
             return
         end
     end
-    telemetry.route(t,"no clear sidestep",now) --@debug
+    telemetry.route(t, "no clear sidestep", now) --@debug
 end
 
 local function refresh(t, now)
@@ -231,13 +235,13 @@ local function refresh(t, now)
         if not (distance(goal, origin) > radius) then return end
         if type(Access.path(t, goal, nil, nil, nil, origin)) ~= "number" then return false end
     end
-    telemetry.route(t,"proposed",now,"activity refresh") --@debug
-    telemetry.route(t,"attempted",now,"activity refresh") --@debug
+    telemetry.route(t, "proposed", now, "activity refresh") --@debug
+    telemetry.route(t, "attempted", now, "activity refresh") --@debug
     local requested = { X = goal.X, Y = goal.Y, Z = goal.Z }
     a:SetLocation(requested, true, { X = radius, Y = radius, Z = half })
     if status == 0 then t.destination = requested end
     --@debug
-    -- SetLocation doesn't report whether movement started
+    -- SetLocation cannot confirm movement
     telemetry.route(t, "request sent", now, "activity refresh")
     if
         helpers.same(c.CurrentActivity, a)
@@ -250,15 +254,15 @@ local function refresh(t, now)
     return true
 end
 
-local function cornerGain(origin, p, corner, current)
+local function cornerGain(origin, p, corner, current, displacement)
     if not corner or not current then return end
     if distance(current, corner) <= 15 then
         return distance(origin, corner) - distance(p, corner)
     end
     if corner.next and distance(current, corner.next) <= 15 then
-        -- The path index can advance while the officer stands still
+        -- Path indices can advance without movement
         local gain = distance(origin, corner) + distance(corner, current) - distance(p, current)
-        if gain <= distance(origin, p) + 15 then return gain end
+        if gain <= (displacement or distance(origin, p)) + 15 then return gain end
     end
 end
 
@@ -270,7 +274,7 @@ local function follow(npc, t, now)
     end
     if t.displacement > 15 and not t.moved then
         t.moved = true
-        telemetry.route(t,"displacement",now) --@debug
+        telemetry.route(t, "displacement", now) --@debug
         undo(npc)
     end
     if t.destination and t.displacement > 18 and (t.gain > 18 or t.corner) then
@@ -278,7 +282,7 @@ local function follow(npc, t, now)
         if current and distance(current, t.destination) > 15 then
             return release(npc, "destination changed")
         end
-        t.segmentGain = cornerGain(t.origin, p, t.corner, corner)
+        t.segmentGain = cornerGain(t.origin, p, t.corner, corner, t.displacement)
         if current and (t.gain > 18 or (t.segmentGain or 0) > 18) then
             npc.obstruction.advanced = true
             return release(
@@ -516,7 +520,6 @@ local function recover(entry, manager, now, bound)
                 purpose = #manager.ClearingQueue > 0 and "clearing" or stack and "stack" or "move"
             end
         end
-        local p = pawn:K2_GetActorLocation()
         local objective = door or task and task.order or intent
         local prior = npc.obstruction
         local repeated = prior
@@ -529,31 +532,30 @@ local function recover(entry, manager, now, bound)
         if not watch.idle then
             goal, status, corner = Access.destination(c, watch.goal)
         end
-        if repeated then
-            if not goal then
-                prior.delay = math.min((prior.delay or 0.5) * 2, 8)
-                prior.check = now + prior.delay
-                if status ~= prior.status then telemetry.navigation(npc,status) end --@debug
-                prior.status = status
-                prior.unavailable = true
-                return
-            end
-            if prior.goal then
-                if distance(goal, prior.goal) <= 15 then
-                    if
-                        distance(p, goal) >= prior.remaining - 18
-                        and (cornerGain(prior.origin, p, prior.corner, corner) or 0) <= 18
-                    then
-                        prior.check = now + 8
-                        local reachable = type(helpers.attempt(Access.path, entry, goal))
-                            == "number"
-                        local reopened = reachable and prior.unavailable
-                        prior.unavailable = not reachable
-                        if not reopened then return end
-                    end
-                elseif not prior.advanced then
-                    return
+        if repeated and not goal then
+            prior.delay = math.min((prior.delay or 0.5) * 2, 8)
+            prior.check = now + prior.delay
+            if status ~= prior.status then telemetry.navigation(npc, status) end --@debug
+            prior.status = status
+            prior.unavailable = true
+            return
+        end
+        local p = pawn:K2_GetActorLocation()
+        local remaining = goal and distance(p, goal)
+        if repeated and prior.goal then
+            if distance(goal, prior.goal) <= 15 then
+                if
+                    remaining >= prior.remaining - 18
+                    and (cornerGain(prior.origin, p, prior.corner, corner) or 0) <= 18
+                then
+                    prior.check = now + 8
+                    local path = helpers.attempt(Access.path, entry, goal, nil, nil, nil, p)
+                    local wasUnavailable = prior.unavailable
+                    prior.unavailable = type(path) ~= "number"
+                    if prior.unavailable or not wasUnavailable then return end
                 end
+            elseif not prior.advanced then
+                return
             end
         end
         t = {
@@ -572,7 +574,7 @@ local function recover(entry, manager, now, bound)
             last = now,
             segment = watch.goal,
             intent = intent,
-            command = not task and intent and intent.command or nil,
+            command = intent and intent.command, --@debug
             origin = { X = p.X, Y = p.Y, Z = p.Z },
             destination = goal,
             corner = corner,
@@ -588,11 +590,11 @@ local function recover(entry, manager, now, bound)
             corner = corner,
             origin = t.origin,
             status = status,
-            remaining = goal and distance(t.origin, goal),
+            remaining = remaining,
         }
-        telemetry.route(t,"stall",now) --@debug
-        if repeated and not prior.goal then telemetry.route(t,"destination observed",now) end --@debug
-        if status then telemetry.route(t,status,now) end --@debug
+        telemetry.route(t, "stall", now) --@debug
+        if repeated and not prior.goal then telemetry.route(t, "destination observed", now) end --@debug
+        if status then telemetry.route(t, status, now) end --@debug
         if now >= (npc.nextRoute or 0) then enable(npc, t, now) end
     end
     if HFWork and now >= (t.pathCheck or t.started + 2) and (not t.reachable or t.deferred) then
@@ -614,14 +616,14 @@ local function recover(entry, manager, now, bound)
                 t.origin, t.destination = { X = p.X, Y = p.Y, Z = p.Z }, current
                 npc.obstruction.origin, npc.obstruction.goal, npc.obstruction.remaining =
                     t.origin, current, distance(p, current)
-                telemetry.route(t,"destination observed",now) --@debug
+                telemetry.route(t, "destination observed", now) --@debug
             end
             status = helpers.attempt(Access.path, entry, current)
             t.reachable = type(status) == "number"
             if t.reachable and t.deferred then
                 t.started, t.deferred = now, nil
                 t.checkedRefresh = t.refreshed
-                telemetry.route(t,"route available",now) --@debug
+                telemetry.route(t, "route available", now) --@debug
             end
         end
         t.delay = math.min((t.delay or 1) * 2, 8)
@@ -631,14 +633,14 @@ local function recover(entry, manager, now, bound)
         if t.destination and (status == "partial" or status == "no path") then
             local goal = task and task.cell or Access.cell(t.destination)
             Access:block(Access.cell(t.origin), goal, now)
-            telemetry.route(t,status,now) --@debug
+            telemetry.route(t, status, now) --@debug
         end
     end
     if not t.yielded and now - t.started < 12 and now >= (t.retry or 0) then
         t.retry = now + 2
         if approach.yield(entry, manager, now, t.episode) then
             t.yielded, t.acted = true, true
-            telemetry.route(t,"teammate yielding",now) --@debug
+            telemetry.route(t, "teammate yielding", now) --@debug
         end
     end
     if now - t.started >= (t.yielded and 5 or 2) then
@@ -670,12 +672,20 @@ local function recover(entry, manager, now, bound)
         local p = pawn:K2_GetActorLocation()
         t.accepted, t.origin, t.moved = now, { X = p.X, Y = p.Y, Z = p.Z }, nil
     end
-    if HFHealth and (t.acted or t.refreshed) and not task and not door and t.destination then npc.finishWatch = t end --@debug
+    --@debug
+    if HFHealth and (t.acted or t.refreshed) and not task and not door and t.destination then
+        npc.finishWatch = t
+    end
+    --@end
 end
 
 local function step(entry, manager, now)
     local npc = entry.npc
-    if HFHealth and npc.finishWatch then helpers.attempt(telemetry.followActivity,entry,now,Access) end --@debug
+    --@debug
+    if HFHealth and npc.finishWatch then
+        helpers.attempt(telemetry.followActivity, entry, now, Access)
+    end
+    --@end
     if not npc.recovery and npc.routeEdit then undo(npc) end
     if not now then return release(npc) end
     local bound = next(orders.intents) and helpers.attempt(bind, entry, manager, now)
@@ -688,4 +698,9 @@ local function step(entry, manager, now)
     end
 end
 
-return { step = step, release = release, cancel = cancel }
+return {
+    step = step,
+    release = release,
+    cancel = cancel,
+    assignment = assignment, --@debug
+}

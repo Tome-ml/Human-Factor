@@ -66,6 +66,31 @@ class Fixture(unittest.TestCase):
 
 
 class BuildWorkflow(Fixture):
+    def test_generated_file_survives_failed_replacement(self):
+        target = self.root / "receipt.json"
+        acquire.write_changed(target, b"old")
+        with patch.object(Path, "replace", side_effect=OSError):
+            acquire.write_changed(target, b"old")
+            with self.assertRaises(OSError):
+                acquire.write_changed(target, b"new")
+        self.assertEqual(target.read_bytes(), b"old")
+
+    def test_sdk_extraction_keeps_lua_build_inputs(self):
+        path = self.root / "sdk.zip"
+        needed = {
+            "cmake/modules/IDEVisibility.cmake",
+            "deps/first/LuaRaw/CMakeLists.txt",
+            "deps/first/LuaRaw/src/lua.c",
+            "UE4SS/include/GUI/GUITab.hpp",
+        }
+        with zipfile.ZipFile(path, "w") as archive:
+            for name in needed | {"deps/first/CMakeLists.txt", "deps/first/example/Cargo.lock"}:
+                archive.writestr("sdk/" + name, b"input")
+        acquire.extract_inputs(path, self.root)
+        sdk = self.root / "sdk"
+        extracted = {p.relative_to(sdk).as_posix() for p in sdk.rglob("*") if p.is_file()}
+        self.assertEqual(extracted, needed)
+
     def test_standalone_checkout(self):
         self.assertEqual(build.ROOT, Path(__file__).resolve().parents[2])
         self.assertEqual(build.DIST, build.ROOT / "dist")
@@ -157,7 +182,7 @@ class BuildWorkflow(Fixture):
         version = acquire.pin()["version"]
         inputs = {
             "pyproject.toml": (
-                f'[project]\nname="tome-ml-semblance"\nversion="{version}"\n'
+                f'[project]\nname="tome-ml-semblance"\nversion = "{version}"\n'
                 'license="Apache-2.0"\nlicense-files=["LICENSE"]'
             ),
             "CMakeLists.txt": f"project(Semblance VERSION {version} LANGUAGES CXX)",
@@ -165,8 +190,10 @@ class BuildWorkflow(Fixture):
             "native/src/semblance.cpp": "model\n",
             "native/src/random.cpp": "random\n",
             "native/src/state.cpp": "state\n",
+            "native/src/outcomes.cpp": "outcomes\n",
             "src/semblance/__init__.py": "reference\n",
             "src/semblance/learning/__init__.py": "learning\n",
+            "src/semblance/learning/outcomes.py": "outcomes\n",
             "LICENSE": "a",
             "README.md": "c",
         }
@@ -177,6 +204,9 @@ class BuildWorkflow(Fixture):
         return root, inputs
 
     def test_dependency_pin(self):
+        self.assertIn(
+            "tome-ml-semblance==" + pin()["version"], project()["project"]["dependencies"]
+        )
         for change in (
             dict(repository="fork/Semblance"),
             dict(revision="main"),
@@ -188,6 +218,28 @@ class BuildWorkflow(Fixture):
                 self.assertRaisesRegex(ValueError, "commit and source SHA-256"),
             ):
                 pin()
+
+    def test_sdk_version_from_metadata(self):
+        root, _ = self.prepared_source()
+        cmake = root / "CMakeLists.txt"
+        project_line = "project(Semblance VERSION ${CMAKE_MATCH_1} LANGUAGES CXX)"
+        cmake.write_text(project_line)
+        with self.assertRaisesRegex(ValueError, "Semblance"):
+            acquire.inspect_semblance(root)
+        cmake.write_text(
+            'file(STRINGS pyproject.toml package_version REGEX "^version = ")\n'
+            'if(NOT package_version MATCHES "^version = \\"([0-9.]+)\\"$")\nendif()\n'
+            + project_line
+        )
+        acquire.inspect_semblance(root)
+        metadata = root / "pyproject.toml"
+        original = metadata.read_text()
+        metadata.write_text(original.replace("version = ", "version="))
+        with self.assertRaisesRegex(ValueError, "Semblance"):
+            acquire.inspect_semblance(root)
+        metadata.write_text(original.replace(pin()["version"], "0.0.0"))
+        with self.assertRaisesRegex(ValueError, "Semblance"):
+            acquire.inspect_semblance(root)
 
     def test_dependency_content(self):
         root, inputs = self.prepared_source()
@@ -210,8 +262,10 @@ class BuildWorkflow(Fixture):
             for name in (
                 "src/semblance/__init__.py",
                 "src/semblance/learning/__init__.py",
+                "src/semblance/learning/outcomes.py",
                 "native/include/semblance/semblance.hpp",
                 "native/src/state.cpp",
+                "native/src/outcomes.cpp",
                 "LICENSE",
                 "README.md",
             ):
@@ -365,6 +419,17 @@ class BuildWorkflow(Fixture):
 
 
 class RuntimeArtifacts(Fixture):
+    def test_build_requires_one_cache_path(self):
+        cache = self.root / "CMakeCache.txt"
+        for settings in ("", "HF_CACHE:PATH=", "HF_CACHE:PATH=a\nHF_CACHE:PATH=b"):
+            cache.write_text(settings)
+            with self.assertRaisesRegex(ValueError, "HF_CACHE"):
+                release.build_settings(self.root)
+        cache.write_text("HF_CACHE:PATH=cache=1\nHF_WORK:PATH=custom")
+        path, settings = release.build_settings(self.root)
+        self.assertEqual(path, Path("cache=1"))
+        self.assertEqual(release.cmake_value(settings, "HF_WORK:PATH"), "custom")
+
     def test_selection(self):
         def select(run=RUN, items=None):
             responses = [dict(workflow_runs=[run])]
@@ -407,7 +472,7 @@ class RuntimeArtifacts(Fixture):
                 select(items=items)
 
     def test_malformed_runtime_is_an_integrity_error(self):
-        # A 127-byte header truncates the import directory entry
+        # The import entry needs all 128 header bytes
         header = bytearray(216)
         header[:2] = b"MZ"
         struct.pack_into("<I4sHH12xHHH", header, 60, 64, b"PE\0\0", 0x8664, 0, 127, 0x2000, 0x20B)
@@ -457,6 +522,29 @@ class RuntimeArtifacts(Fixture):
         self.assertEqual(artifacts.unpack(path, item, SHA, "production", target), data)
         validate.assert_called_once_with(b"fixture", b"fixture loader", False)
         licenses.assert_called_once_with(files, self.root)
+        for marker in (
+            b"ui/cinematic",
+            b"ui/technical",
+            b"INTERVENTIONS",
+            b"EVENT LOG",
+            b"pendingCount",
+            b"combatSample",
+            b"RECENT EXPERIENCE",
+            b"UPDATED ESTIMATE",
+            b"MODEL SCORES",
+            b"Rajdhani/rajdhani.rajdhani",
+            b"recentA",
+            b"stressResponse",
+            b"learnedAt",
+            b"meanPollMs",
+            b"roundTripGameMs",
+            b"frameReceived",
+            b"adminEligible",
+            b"trialSeq",
+            b"specialty",
+        ):
+            with self.subTest(marker=marker), self.assertRaisesRegex(ValueError, "Development"):
+                artifacts.bundle.check(files["Scripts/main.lua"] + marker)
         licenses.side_effect = ValueError("Invalid runtime license")
         with self.assertRaisesRegex(ValueError, "runtime license"):
             artifacts.unpack(path, item, SHA, "production", target)
@@ -497,6 +585,32 @@ class RuntimeArtifacts(Fixture):
 
 
 class LocalBuild(Fixture):
+    def test_interrupted_configuration_is_replaced_then_reused(self):
+        (self.root / "CMakeCache.txt").touch()
+        (self.root / "configure.json").write_bytes(b"[")
+        with patch.object(release, "run") as run:
+            release.compile_project(self.root, self.root, testing=False)
+            release.compile_project(self.root, self.root, testing=False)
+        commands = [call.args[1] for call in run.call_args_list]
+        self.assertEqual(commands, ["-S", "--build", "--build"])
+
+    def test_reused_dependency_still_checks_each_import(self):
+        system = self.root / "System32"
+        system.mkdir()
+        (system / "shared.dll").touch()
+        with (
+            patch.dict(os.environ, SystemRoot=str(self.root)),
+            patch.object(distribution, "Image") as image,
+        ):
+            image.return_value.imports.side_effect = [
+                [("shared.dll", {"first"})],
+                [("shared.dll", {"missing"})],
+            ]
+            image.return_value.exports.return_value = {"first"}
+            with self.assertRaisesRegex(ValueError, "shared.dll for second.dll"):
+                distribution.dependencies(self.root, {"first.dll": b"1", "second.dll": b"2"})
+            image.return_value.exports.assert_called_once_with(ordinals=True)
+
     def test_arguments_and_fallback(self):
         for argv in (
             "--launch",
@@ -614,6 +728,17 @@ class LocalBuild(Fixture):
 
 
 class RecordingWorkflow(Fixture):
+    def test_live_listener_uses_no_replay_seed(self):
+        from human_factor.cli import main
+
+        path = self.root / "human-factor.jsonl"
+        with patch("human_factor.reference.engine.run", autospec=True) as run:
+            main(["listen", str(path), "--adaptive"])
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0], path)
+        self.assertTrue(run.call_args.kwargs["adaptive_start"])
+        self.assertNotIn("seed", run.call_args.kwargs)
+
     def test_latest_native_session(self):
         folder = self.root / "Development"
         folder.mkdir()
@@ -731,26 +856,99 @@ class RecordingWorkflow(Fixture):
             with patch.object(distribution, "running", return_value=True):
                 self.assertEqual(distribution.analyze(), 0)
 
-    def test_invalid_observation_invalidates_the_capture(self):
+    def test_new_launch_without_a_world_does_not_reuse_an_old_mission(self):
+        from human_factor.analysis.recording import health_snapshot
+
+        groups = {"1-2-3": [dict(utc="2026-01-01T00:00:00Z")]}
+        health = dict(started=1800000000, updated=1800000001)
+        (self.root / "health.json").write_text(json.dumps(health))
+        health_snapshot(self.root, groups, False)
+        self.assertFalse(groups)
+
+    def test_malformed_health_cannot_discard_the_recording(self):
+        from human_factor.analysis.recording import health_snapshot
+
+        groups = {"1-2-3": [dict(utc="2026-01-01T00:00:00Z")]}
+        path = self.root / "health.json"
+        health = dict(started=1800000000, updated=1800000001)
+        for invalid in (
+            dict(stages=[]),
+            dict(stages={"poll": dict(last=1800000001)}),
+            dict(session=13),
+            dict(started="yesterday"),
+            dict(updated=10**30),
+            dict(transitions=[{}]),
+            dict(moraleHooks={"Possess": True}),
+        ):
+            with self.subTest(invalid=invalid):
+                path.write_text(json.dumps(health | invalid))
+                self.assertEqual(
+                    health_snapshot(self.root, groups, False)["warnings"],
+                    ["unreadable health snapshot"],
+                )
+                self.assertIn("1-2-3", groups)
+
+    def invalid_recording(self, rows):
         from human_factor.analysis.recording import analyze_recording
 
-        rows = [
-            dict(event="character", id=1, role="swat"),
-            dict(event="adminOwner", targetId=1.0),
-            dict(event="responseProposal", id=1, field=["bad"]),
-            dict(event="shadowTick", contactIds=[True]),
-            dict(event="shadowTick", travel=1),
-        ]
         (self.root / "human-factor.jsonl").write_text(
             "".join(
-                json.dumps(dict(r, session="1-2-3", seq=i, gameSeconds=i)) + "\n"
+                json.dumps({"session": "1-1-1", "seq": i, "gameSeconds": i, **r}) + "\n"
                 for i, r in enumerate(rows, 1)
             )
         )
         with redirect_stdout(io.StringIO()):
             self.assertEqual(analyze_recording(self.root, False, False), 2)
-        result = json.loads((self.root / "analysis.json").read_bytes())
-        self.assertEqual(result["issues"]["invalid native observation"], 4)
+        return json.loads((self.root / "analysis.json").read_bytes())
+
+    def test_recording_requires_ticks_and_clean_interventions(self):
+        sample = {"proposal": "1 sensitive 0.00000000 0.00000000"}
+        actor = dict(event="character", id=1, role="suspect", stage="calm", model=sample)
+        tick = dict(event="shadowTick", mode="shadow", diagnostic={"1": sample})
+        malformed = dict(fear=0.3, arousal=0.2, learning=[{"target": []}])
+        for rows, failed in (
+            ([actor, dict(event="snapshot")], "sufficientEvidence"),
+            ([actor, tick, dict(event="stackPreferenceApplied")], "runtime"),
+            ([actor, tick, dict(event="responseUnresolved", id=1)], "runtime"),
+            ([actor, tick | {"diagnostic": {"1": {"fear": 0.3}}}], "integrity"),
+            ([actor | {"model": malformed}, tick], "integrity"),
+            ([actor | {"nativeArchetype": ["bad"]}, tick], "integrity"),
+            ([actor, tick | {"ownerPrediction": {"issued": 1}}], "integrity"),
+            ([actor, tick | {"stages": ["combat"]}], "integrity"),
+            ([actor, tick | {"stages": {"2147483648": "combat"}}], "integrity"),
+            ([actor, tick | {"combatNative": {"1": {"shotConeSeq": []}}}], "integrity"),
+        ):
+            with self.subTest(rows=rows):
+                result = self.invalid_recording(rows)
+                self.assertFalse(result["checks"][failed])
+
+    def test_invalid_observation_invalidates_the_capture(self):
+        rows = [
+            dict(event="character", id=1, role="swat"),
+            dict(event="adminOwner", targetId=1.0),
+            dict(event="character", id=2, role="swat", officerKind=[]),
+            dict(event="actionObservationUnavailable", reason={}),
+            dict(event="change", id=1, stage=[]),
+            dict(event="responseProposal", id=1, field=["bad"]),
+            dict(event="shadowTick", contactIds=[True]),
+            dict(event="shadowTick", travel=1),
+        ]
+        result = self.invalid_recording(rows)
+        self.assertEqual(result["issues"]["invalid native observation"], len(rows) - 1)
+        self.assertTrue(result["registrationOnly"])
+        self.assertEqual(result["modes"], {})
+
+    def test_preference_replay_includes_other_sessions_in_the_launch(self):
+        choice = dict(event="commandChoice", team="red", source="player", action="explicit")
+        rows = [
+            dict(choice, session="1-1-1", seq=1, gameSeconds=1, style="left"),
+            dict(session="1-1-1", event="character", seq=2, gameSeconds=2, id=1, role="swat"),
+            dict(choice, session="1-1-2", seq=1, gameSeconds=1, style="right"),
+        ]
+        result = self.invalid_recording(rows)
+        self.assertEqual(result["session"], "1-1-1")
+        self.assertEqual(result["coverage"]["recordedEvents"], 3)
+        self.assertEqual([r["priorCount"] for r in result["preferenceReplay"]], [0, 1])
 
     def test_overlapping_forecasts_freeze_the_baseline_at_issue(self):
         from collections import Counter
@@ -781,6 +979,8 @@ class RecordingWorkflow(Fixture):
         self.assertEqual((learning["accepted"], len(learning["unpaired"])), (2, 1))
         scores = learning["scores"]["seen flight"]
         self.assertEqual((scores["n"], scores["priorRateBrier"]), (2, 0.25))
+        self.assertEqual((scores["meanPrediction"], scores["meanPosterior"]), (0.5, 0.6))
+        self.assertIsNone(scores["meanUncertaintyChange"])
 
     def test_learning_link_requires_matching_recorded_update(self):
         from human_factor.analysis.recording import highlights
@@ -1025,6 +1225,9 @@ def check_package(out, source):
         assert f"name: {runtime}-{config}" in workflow
     assert f'ModVersion = STR("{version}")' in (ROOT / "src/mod.cpp").read_text(encoding="utf-8")
     assert "DEV  " + version in (ROOT / "mod/Scripts/ui/inspector.lua").read_text(encoding="utf-8")
+    assert f"badge/version-{version}-" in (ROOT / "README.md").read_text(encoding="utf-8")
+    schema = ROOT / "tools/human_factor/assets/Schema.csproj"
+    assert f"<Version>{version}</Version>" in schema.read_text(encoding="utf-8")
     base = "tome_ml_human_factor-" + version
     with (
         tarfile.open(out / (base + ".tar.gz")) as src,

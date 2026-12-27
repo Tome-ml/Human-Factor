@@ -43,7 +43,8 @@ class Session:
                 self.assignments.clear()
                 for mind in self.actors.values():
                     mind.discontinuity(moment)
-        self.seq, self.wall = index, timestamp(row.get("utc"))
+        self.seq = index
+        self.wall = self.clock.now if self.clock.game is None else timestamp(row.get("utc"))
         return True
 
     def release_work(self, actor):

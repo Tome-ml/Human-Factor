@@ -17,10 +17,12 @@ local function number(value)
     return finite(value) and tostring(value) or "null"
 end
 
+--@debug
 local faces = { [1] = "angry", [3] = "sad", [4] = "afraid", [5] = "alert" }
 local function display(value)
     return finite(value) and string.format("%.4f", value) or "-"
 end
+--@end
 
 local function inWorld(object, address)
     if not object or not object:IsValid() then return false end
@@ -28,12 +30,12 @@ local function inWorld(object, address)
     return world and world:IsValid() and world:GetAddress() == address
 end
 
+local function escape(c)
+    return string.format("\\u%04x", c:byte())
+end
+
 local function quote(text)
-    return "\""
-        .. text:gsub("[%c\"\\]", function(c)
-            return string.format("\\u%04x", c:byte())
-        end)
-        .. "\""
+    return "\"" .. text:gsub("[%c\"\\]", escape) .. "\""
 end
 
 local cooperationReason = "HumanFactorCooperation"
@@ -109,7 +111,7 @@ local function moraleComponent(controller, pawn)
         return component, "property"
     end
 
-    -- The reflected property can lag behind component replacement
+    -- Reflection can lag behind component swaps
     local class = StaticFindObject(moraleClass)
     if not class or not class:IsValid() then return nil, reason or "class unavailable", rejected end
     for index = 1, 2 do
@@ -142,19 +144,16 @@ local function worldKey(world)
     if not world or not world:IsValid() then return end
     local game = world.GameState
     if not game or not game:IsValid() then return end
-    local address = world:GetAddress()
-    return world:GetFullName() .. "@" .. address .. "/" .. game:GetAddress(), address
-end
-
-local function missionKey()
-    return worldKey(UEHelpers.GetWorld())
+    local address, name = world:GetAddress(), world:GetFullName()
+    return name .. "@" .. address .. "/" .. game:GetAddress(), address, name
 end
 
 local function sessionMode(world)
-    local standalone = UEHelpers.GetKismetSystemLibrary():IsStandalone(world)
-    if standalone == true then return true, "standalone" end
+    local system = UEHelpers.GetKismetSystemLibrary()
+    local standalone = system:IsStandalone(world)
+    if standalone == true then return true, "standalone", system end
     if standalone ~= false then return false, "net mode unavailable" end
-    -- Single-player Commander sessions can use network travel
+    -- Solo Commander sessions can use network travel
     local instance = world.OwningGameInstance
     if
         not instance
@@ -169,7 +168,7 @@ local function sessionMode(world)
     local authority = world.AuthorityGameMode
     if not authority or not authority:IsValid() then return false, "no game authority" end
     if world.GameState.bPvPMode ~= false then return false, "PvP or unverified mode" end
-    -- Replay controllers don't count as local players
+    -- Replay controllers are excluded from local counts
     if #instance.LocalPlayers ~= 1 then return false, "waiting for one local player" end
     local driver = world.NetDriver
     if driver and driver:IsValid() and not same(driver, world.DemoNetDriver) then
@@ -178,14 +177,22 @@ local function sessionMode(world)
             return false, "network peers"
         end
     end
-    return true, "single player"
+    return true, "single player", system
 end
 
 local function singlePlayer(world)
-    local ok, allowed, reason = pcall(sessionMode, world)
+    local ok, allowed, reason, system = pcall(sessionMode, world)
     if not ok then return false, "session check failed " .. tostring(allowed):sub(1, 120) end
-    return allowed, reason
+    return allowed, reason, system
 end
+
+--@debug
+local function missionKey()
+    local world = UEHelpers.GetWorld()
+    local key, address = worldKey(world)
+    if key and key == life.current and singlePlayer(world) then return key, address end
+end
+--@end
 
 local function elapsed(change)
     local start = change.start or change.started
@@ -194,23 +201,24 @@ local function elapsed(change)
     end
 end
 
-local function active()
-    return ModRef:GetSharedVariable("HumanFactor.Generation") == life.generation
+local function active(generation)
+    generation = generation or life.generation
+    return generation and ModRef:GetSharedVariable("HumanFactor.Generation") == generation
 end
 
 return {
     active = active,
     attempt = attempt,
     cooperationReason = cooperationReason,
-    display = display,
+    display = display, --@debug
     elapsed = elapsed,
-    faces = faces,
+    faces = faces, --@debug
     finite = finite,
     groundSpeed = groundSpeed,
     inWorld = inWorld,
-    missionKey = missionKey,
+    missionKey = missionKey, --@debug
     singlePlayer = singlePlayer,
-    moraleClass = moraleClass,
+    moraleClass = moraleClass, --@debug
     moraleComponent = moraleComponent,
     number = number,
     pawnKey = pawnKey,

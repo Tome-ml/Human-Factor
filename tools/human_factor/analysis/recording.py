@@ -5,11 +5,10 @@ import time
 from collections import Counter, defaultdict
 from datetime import datetime
 from itertools import chain, pairwise
-from pathlib import Path
-from tempfile import TemporaryDirectory
 from xml.etree import ElementTree
 
 from human_factor.data.missions import resolve
+from human_factor.data.psychology import SOCIAL
 
 from human_factor.reference import observations
 
@@ -18,11 +17,68 @@ from .validation.administration import navigation
 from .validation.behavior import RESPONSE_FIELDS, Behavior, combat_psychology, effects
 from .validation.learning import ROLES, linked_edits, research
 from .validation.report import Metrics, display_recording, finite, utc
-from .validation.session import read_native
+from .validation.session import read_native, valid_observation, write
+
+
+def valid_update(update):
+    if not isinstance(update, dict) or not isinstance(update.get("target"), str):
+        return False
+    if "issued" in update:
+        if not observations.valid_index(update["issued"]):
+            return False
+    elif "rejected" in update:
+        return isinstance(update["rejected"], str)
+    elif (
+        not observations.valid_index(update.get("forecastSeq"))
+        or type(update.get("witnessed")) is not bool
+        or not finite(update.get("posterior"))
+        or any(
+            not finite(update[k]) for k in ("uncertaintyBefore", "uncertaintyAfter") if k in update
+        )
+    ):
+        return False
+    return (
+        finite(update.get("prediction"))
+        and 0 <= update["prediction"] <= 1
+        and type(update.get("eligible")) is bool
+    )
 
 
 def valid_sample(data):
-    return isinstance(data, dict) and isinstance(data.get("proposal", ""), str)
+    if not isinstance(data, dict) or not isinstance(data.get("proposal", ""), str):
+        return False
+    if type(data.get("evidenceSeq", 0)) is not int:
+        return False
+    if not isinstance(data.get("performance", {}), dict):
+        return False
+    if "fear" not in data:
+        return True
+    decision = data.get("decision", {})
+    required = ("familiarity", "rememberedAdversity", "hesitation")
+    if not isinstance(decision, dict):
+        return False
+    if decision and (
+        not isinstance(decision.get("experience"), str)
+        or not all(finite(decision.get(k)) for k in required)
+    ):
+        return False
+    updates = data.get("learning", [])
+    return (
+        finite(data["fear"])
+        and finite(data.get("arousal"))
+        and isinstance(updates, list)
+        and all(map(valid_update, updates))
+    )
+
+
+def valid_actor_data(field, key, value):
+    if not re.fullmatch(r"[1-9][0-9]{0,9}", key) or not observations.valid_index(int(key)):
+        return False
+    if field == "stages":
+        return isinstance(value, str)
+    if field == "combatNative":
+        return isinstance(value, dict) and type(value.get("shotConeSeq", 0)) is int
+    return valid_sample(value)
 
 
 def snapshot(path, active):
@@ -31,9 +87,10 @@ def snapshot(path, active):
     if not path.exists():
         return groups, issues, per_session
     with path.open("rb") as stream:
-        end = os.fstat(stream.fileno()).st_size
-        while stream.tell() < end:
-            line = stream.readline(end - stream.tell())
+        remaining = os.fstat(stream.fileno()).st_size
+        while remaining:
+            line = stream.readline(remaining)
+            remaining -= len(line)
             if not line.endswith(b"\n"):
                 issues["incomplete live tail" if active else "truncated record"] += 1
                 break
@@ -48,27 +105,45 @@ def snapshot(path, active):
                 or row["gameSeconds"] < 0
             ):
                 key = row.get("session") if isinstance(row, dict) else None
-                scope = (
-                    per_session[key]
-                    if isinstance(key, str) and re.fullmatch(r"[0-9]+-[0-9]+-[0-9]+", key)
-                    else issues
-                )
+                scope = per_session[key] if observations.valid_session(key) else issues
                 scope["malformed record"] += 1
                 continue
             session = row["session"]
-            samples = row.get("diagnostic")
-            if samples is not None and (
-                not isinstance(samples, dict)
-                or any(
-                    not re.fullmatch(r"[1-9][0-9]{0,9}", k) or not valid_sample(v)
-                    for k, v in samples.items()
+            archetype = row.get("nativeArchetype")
+            if archetype is not None and not isinstance(archetype, dict):
+                per_session[session]["malformed record"] += 1
+                del row["nativeArchetype"]
+            for field in ("diagnostic", "stages", "combatNative"):
+                values = row.get(field)
+                if values is None:
+                    continue
+                if not isinstance(values, dict) or any(
+                    not valid_actor_data(field, key, value) for key, value in values.items()
+                ):
+                    per_session[session]["malformed record"] += 1
+                    del row[field]
+            model = row.get("model")
+            if model is not None and (
+                not valid_sample(model)
+                or not observations.valid_index(row.get("modelActor", row.get("id")))
+                or row["event"] == "socialSignal"
+                and model.get("decision")
+                and (
+                    not isinstance(row.get("expression"), str)
+                    or row["expression"] not in SOCIAL
+                    or not finite(model.get("distress"))
                 )
             ):
                 per_session[session]["malformed record"] += 1
-                del row["diagnostic"]
-            if row.get("model") is not None and not valid_sample(row["model"]):
-                per_session[session]["malformed record"] += 1
                 del row["model"]
+            prior = row.get("ownerPrediction")
+            if prior is not None and (
+                not valid_update(prior)
+                or "issued" not in prior
+                or not observations.valid_index(prior.get("id"))
+            ):
+                per_session[session]["malformed record"] += 1
+                del row["ownerPrediction"]
             run = session.rsplit("-", 1)[0]
             if run != launch:
                 if launch is not None and "malformed record" in issues:
@@ -137,7 +212,7 @@ def crash_metadata(folder, health, last):
             if health.get("pid") and info.findtext("ProcessId") != str(health["pid"]):
                 continue
             seconds = int(info.findtext("SecondsSinceStart", ""))
-            # Without a PID, startup time distinguishes nearby launches
+            # Launch time distinguishes sessions without a PID
             if abs(end - seconds - started) > (30 if health.get("pid") else 5):
                 continue
             code = re.search(r"\bEXCEPTION_[A-Z_]+\b", info.findtext("ErrorMessage") or "")
@@ -148,19 +223,61 @@ def crash_metadata(folder, health, last):
             continue
 
 
+def read_health(path):
+    def valid_time(value):
+        return finite(value) and (value == 0 or value > 0 and utc(value) is not None)
+
+    data = json.loads(path.read_bytes())
+    if (
+        not isinstance(data, dict)
+        or not valid_time(data.get("updated"))
+        or not valid_time(data.get("started", 0))
+        or ("session" in data and not observations.valid_session(data["session"]))
+    ):
+        raise ValueError("Invalid health session")
+    stages = data.get("stages", {})
+    if not isinstance(stages, dict) or any(
+        not isinstance(stage, dict)
+        or not valid_time(stage.get("last"))
+        or type(stage.get("count")) is not int
+        or stage["count"] < 0
+        for stage in stages.values()
+    ):
+        raise ValueError("Invalid health stages")
+    transitions = data.get("transitions", [])
+    if not isinstance(transitions, list) or any(
+        not isinstance(item, dict)
+        or not valid_time(item.get("time"))
+        or not isinstance(item.get("event"), str)
+        or not isinstance(item.get("detail"), str)
+        for item in transitions
+    ):
+        raise ValueError("Invalid health transitions")
+    if data.get("moraleHooks") and (
+        not isinstance(data["moraleHooks"], dict)
+        or not isinstance(data.get("moraleLifecycle"), list)
+        or type(data.get("moraleDiscarded")) is not int
+    ):
+        raise ValueError("Invalid morale history")
+    return data
+
+
 def health_snapshot(folder, groups, active):
     path = folder / "health.json"
     if not path.is_file():
         return {}
     try:
-        data = json.loads(path.read_bytes())
-    except (OSError, ValueError):
+        data = read_health(path)
+    except (OSError, OverflowError, ValueError):
         return {"warnings": ["unreadable health snapshot"]}
+    stages = data.get("stages", {})
     latest = next(reversed(groups), None)
     first = observations.timestamp(next(iter(groups.values()))[0].get("utc")) if groups else None
-    if active and first and data.get("started", 0) > first and not data.get("session"):
-        groups.clear()
-    if first and data.get("updated", 0) < first:
+    if latest and not data.get("session"):
+        last = observations.timestamp(groups[latest][-1].get("utc")) or first
+        if last and data.get("started", 0) > last:
+            groups.clear()
+    if first and data["updated"] < first:
         return {}
     if (
         latest
@@ -171,7 +288,6 @@ def health_snapshot(folder, groups, active):
             groups.clear()
         else:
             return {}
-    stages = data.get("stages", {})
     warnings = data["warnings"] = []
     now = time.time() if active else data["updated"]
     for stage in stages.values():
@@ -197,19 +313,27 @@ def highlights(result):
     differences = result.get("offline", {}).get("differences", [])
     linked = result.get("offline", {}).get("learningLinkedEdits", [])
     people = result["characters"]
-    ranks = Counter(d["id"] for d in memory)
+    ranks = Counter()
+    example, first, last = {}, {}, {}
+    for decision in memory:
+        key = decision["id"]
+        ranks[key] += 1
+        if key not in example or decision["recalled"] and not example[key]["recalled"]:
+            example[key] = decision
+        pair = key, decision["experience"]
+        first.setdefault(pair, decision["hesitation"])
+        last[pair] = decision["hesitation"]
     for key, p in people.items():
         if key in ranks:
             ranks[key] += p["recalls"] + p["updates"] + 2 * len(p["effects"])
-    # Location changes can explain replay differences without learning
+    # Location alone can change replay results
     for key in {diff["id"] for diff in differences} & ranks.keys():
         ranks[key] += 1
     examples = []
     priority = {edit["id"] for edit in linked}
     for key in sorted(ranks, key=lambda k: (k not in priority, -ranks[k], k))[:5]:
         p = people[key]
-        events = [e for e in memory if e["id"] == key]
-        e = next((d for d in events if d["recalled"]), events[0])
+        e = example[key]
         role = (
             f"SWAT ({p.get('officerKind', 'unclassified')})"
             if p["role"] == "swat"
@@ -230,9 +354,12 @@ def highlights(result):
             line += f" Its estimate for {update['target']} went from {update['prediction']:.0%} to {update['posterior']:.0%}."
         else:
             line += " No expectation update could be paired with a forecast."
-        related = [d for d in events if d["experience"] == e["experience"]]
-        if len(related) > 1 and abs(related[0]["hesitation"] - related[-1]["hesitation"]) >= 0.01:
-            line += f" Across those events, modeled hesitation went from {related[0]['hesitation']:.2f} to {related[-1]['hesitation']:.2f}."
+        pair = key, e["experience"]
+        if abs(first[pair] - last[pair]) >= 0.01:
+            line += (
+                " Across those events, modeled hesitation went from "
+                f"{first[pair]:.2f} to {last[pair]:.2f}."
+            )
         diff = next((d for d in differences if d["id"] == key and d["seq"] >= e["seq"]), None)
         if edit:
             a, b = edit["BC"]
@@ -333,7 +460,7 @@ def analyze_recording(folder, active, show_preferences):
     last = observations.timestamp(timeline[-1]["lastUtc"]) if timeline else None
     demos = replay_metadata(folder, first, last, active)
     crash = None if active else crash_metadata(folder, health, last)
-    # Missions can end before any characters appear in the log
+    # Missions can end before any actors appear
     chosen = next((s for s in reversed(timeline) if s["mission"]), None)
     if not chosen:
         chosen = next(
@@ -347,14 +474,36 @@ def analyze_recording(folder, active, show_preferences):
     issues.update(per_session[session])
     latest = session == next(reversed(groups), None)
     gaps = recording_gaps(groups, demos, last, active, health)
-    validation, native = Metrics(), Behavior({})
+    stages = {name: utc(stage["last"]) for name, stage in health.get("stages", {}).items()}
+    choices = []
+    for row in chain.from_iterable(groups.values()):
+        if row["event"] in ("shadowTick", "frameReceived", "character"):
+            stages[row["event"]] = row.get("utc")
+        elif row["event"] in ("commandChoice", "adminChoice"):
+            choices.append(row)
+    del groups
+
+    validation, native = Metrics(), Behavior({}, index_sources=False)
     read_native(rows, "adaptive", native, validation)
     issues.update(validation.errors)
     if validation.errors["invalid native observation"]:
-        rows = [r for r in rows if (r["session"], r["seq"]) in native.sources]
+        rows = list(filter(valid_observation, rows))
     routes = navigation(rows, native.admin, validation)
-    first_actor = next((r for r in rows if r["event"] == "character"), None)
-    registration_only = bool(rows and first_actor is rows[-1])
+    first_actor = None
+    unavailable, restoration, modes = Counter(), Counter(), Counter()
+    runtime_errors = []
+    for row in rows:
+        event = row["event"]
+        if event == "character" and first_actor is None:
+            first_actor = row
+        elif event == "actionObservationUnavailable":
+            unavailable[row.get("reason", "unspecified")] += 1
+        elif event in ("responseEnd", "restoration"):
+            restoration[row.get("result", "unknown")] += 1
+        elif event == "shadowTick":
+            modes[row.get("mode", "unknown")] += 1
+        elif event == "runtimeError":
+            runtime_errors.append(row)
     result = dict(
         schema=1,
         live=active,
@@ -364,33 +513,22 @@ def analyze_recording(folder, active, show_preferences):
         lastObservation=utc(last),
         health=health,
         crash=crash,
-        registrationOnly=registration_only,
+        registrationOnly=bool(rows and first_actor is rows[-1]),
         gaps=gaps,
         issues=issues,
         counts=validation.counts,
-        unavailableActions=Counter(
-            r.get("reason", "unspecified")
-            for r in rows
-            if r["event"] == "actionObservationUnavailable"
-        ),
-        restoration=Counter(
-            r.get("result", "unknown") for r in rows if r["event"] in ("responseEnd", "restoration")
-        ),
+        unavailableActions=unavailable,
+        restoration=restoration,
         timing=validation.summary(),
         navigation=routes,
         gameplay=effects(rows, native),
         outcomes=native.effects,
-        modes=Counter(r.get("mode", "unknown") for r in rows if r["event"] == "shadowTick"),
-        runtimeErrors=[r for r in rows if r["event"] == "runtimeError"],
+        modes=modes,
+        runtimeErrors=runtime_errors,
     )
     result.update(research(rows, native, issues))
     result["combat"] = combat_psychology(rows, native)
-    result["lastStages"] = {
-        name: utc(stage["last"]) for name, stage in health.get("stages", {}).items()
-    }
-    for row in chain.from_iterable(groups.values()):
-        if row["event"] in ("shadowTick", "frameReceived", "character"):
-            result["lastStages"][row["event"]] = row.get("utc")
+    result["lastStages"] = stages
     result["observedEdits"] = [
         dict(
             id=actor,
@@ -405,7 +543,7 @@ def analyze_recording(folder, active, show_preferences):
         sequenceFraction=len(rows) / (len(rows) + missing) if rows else None,
         wallSeconds=last - first if last and first else None,
         recordedSeconds=sum(s["duration"] for s in timeline),
-        recordedEvents=sum(map(len, groups.values())),
+        recordedEvents=sum(s["events"] for s in timeline),
     )
     if chosen.get("characters"):
         try:
@@ -439,22 +577,22 @@ def analyze_recording(folder, active, show_preferences):
         and not any(g.get("session") == session or latest and g.get("source") for g in gaps),
         runtime=not (
             result["runtimeErrors"]
+            or issues["shadow intervention"]
+            or issues["cleanup"]
             or latest
             and crash
             or health.get("session", session) == session
             and health.get("warnings")
         ),
         replayAgreement=offline["mismatched"] == 0 if compared else None,
-        sufficientEvidence=bool(compared and not registration_only and not offline["missing"]),
+        sufficientEvidence=bool(compared and offline["actorTicks"] and not offline["missing"]),
     )
     result.update(checks=checks, valid=all(checks.values()))
+    del rows, native, validation
     display_recording(result)
-    result["preferenceReplay"] = preferences(chain.from_iterable(groups.values()), show_preferences)
+    result["preferenceReplay"] = preferences(choices, show_preferences)
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / "analysis.json"
-    with TemporaryDirectory(dir=folder) as tmp:
-        report = Path(tmp) / target.name
-        report.write_text(json.dumps(result, indent=2, allow_nan=False), encoding="utf-8")
-        report.replace(target)
+    write(target, result, allow_nan=False)
     print("Analysis", target)
     return 0 if result["valid"] else 2

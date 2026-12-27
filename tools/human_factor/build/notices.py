@@ -24,20 +24,20 @@ LICENSES = {
 }
 
 
-def runtime_notices(cache):
-    # Standalone builds still embed UEHelpers and use UE4SS headers
+def runtime_prefix(cache):
+    # Standalone builds embed UEHelpers and use UE4SS headers
     with zipfile.ZipFile(download(cache, RUNTIME)) as loader:
         ue = loader.read("ue4ss/LICENSE").decode()
     with zipfile.ZipFile(download(cache, "fmt.zip")) as archive:
         fmt = archive.read("fmt-11.2.0/LICENSE").decode()
     return "\n\n".join(
         [
-            "Human Factor uses the MIT License (LICENSE). The runtime statically links Semblance "
-            "(Copyright 2026 Tome.ml) under Apache-2.0 (Semblance-LICENSE). "
+            "Human Factor uses the MIT License (LICENSE). "
             "These licenses do not cover Ready or Not content.",
             "UE4SS 4.0.0 (including UEHelpers with Human Factor world lookup)\n" + ue,
             "nlohmann/json 3.12.0\n" + download(cache, "json-license").read_text(encoding="utf-8"),
             "fmt 11.2.0\n" + fmt,
+            "Human Factor statically links Semblance (Copyright 2026 Tome.ml) under Apache-2.0.\n",
         ]
     ).encode()
 
@@ -61,7 +61,7 @@ def notices(cache):
         ofl = read("UE4SS/include/fonts/LICENSE_Roboto.txt")
     items = [
         "UE4SS 4.0.0 and its dwmapi proxy (Copyright (C) 2023) use the bundled ue4ss/LICENSE.\n"
-        "UE4SS dependencies retain their own terms. See also Runtime-NOTICE.",
+        "UE4SS dependencies retain their own terms.",
         "Lua 5.4.7\n" + lua,
         "Khronos headers\n" + khr,
         "USMapGenerator\n" + usmap,
@@ -109,4 +109,5 @@ def notices(cache):
 
 
 if __name__ == "__main__":
-    write_changed(Path(sys.argv[2]), runtime_notices(Path(sys.argv[1])))
+    cache, license_path, output = map(Path, sys.argv[1:])
+    write_changed(output, runtime_prefix(cache) + license_path.read_bytes().replace(b"\r\n", b"\n"))

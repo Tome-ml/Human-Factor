@@ -13,7 +13,14 @@ hf::Runtime runtime;
 hf::Coordination work;
 
 int submit(lua_State *state) {
-    lua_pushboolean(state, runtime.observe(hf::Json::parse(luaL_checkstring(state, 1))));
+    size_t size;
+    auto line = luaL_checklstring(state, 1, &size);
+    bool accepted = false;
+    if (size <= hf::Runtime::max_sample_bytes) {
+        auto row = hf::Json::parse(line, line + size, nullptr, false);
+        accepted = !row.is_discarded() && runtime.observe(row);
+    }
+    lua_pushboolean(state, accepted);
     return 1;
 }
 int frame(lua_State *state) {
@@ -31,7 +38,9 @@ int frame(lua_State *state) {
     return 1;
 }
 int schedule(lua_State *state) {
-    auto data = work.evaluate(luaL_checkstring(state, 1));
+    size_t size;
+    auto request = luaL_checklstring(state, 1, &size);
+    auto data = work.evaluate({request, size});
     lua_pushlstring(state, data.data(), data.size());
     return 1;
 }
@@ -39,6 +48,8 @@ int schedule(lua_State *state) {
 
 int main(int argc, char **argv) {
     auto state = luaL_newstate();
+    if (!state)
+        return 1;
     luaL_openlibs(state);
     lua_register(state, "HFSubmit", submit);
     lua_register(state, "HFReload", [](lua_State *) {

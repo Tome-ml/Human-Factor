@@ -3,7 +3,6 @@ import os
 import re
 import time
 from pathlib import Path
-from tempfile import TemporaryDirectory
 
 from human_factor.assets.verification import fingerprint
 from human_factor.build import release
@@ -22,7 +21,7 @@ STOCK_SETTINGS = {
 
 
 def targets(game):
-    files = sorted(release.FILES, key=lambda name: name.endswith("dwmapi.dll"))
+    files = sorted(release.FILES, key=lambda name: (name.endswith("dwmapi.dll"), name))
     return {game / Path(name).relative_to("ReadyOrNot"): name for name in files}
 
 
@@ -40,15 +39,20 @@ def restore(game):
 
 
 def dependencies(game, files):
-    for name in (k for k in files if k.endswith(".dll")):
-        for dll, symbols in Image(files[name]).imports():
+    exports = {}
+    for name, data in files.items():
+        if not name.endswith(".dll"):
+            continue
+        for dll, symbols in Image(data).imports():
             if dll.startswith("api-ms-win-") or dll == "ue4ss.dll":
                 continue
             local = game / WIN / dll
             path = Path(os.environ["SystemRoot"]) / "System32" / dll
             if dll.startswith(("msvcp", "vcruntime")) and local.is_file():
                 path = local
-            if not path.is_file() or symbols - Image(path.read_bytes()).exports(ordinals=True):
+            if path not in exports and path.is_file():
+                exports[path] = Image(path.read_bytes()).exports(ordinals=True)
+            if path not in exports or not symbols <= exports[path]:
                 raise ValueError(
                     f"Missing or incompatible {dll} for {name}. Check Windows and the x64 Visual C++ runtime."
                 )
@@ -95,9 +99,10 @@ def inspect(game, hashes, repak, package, assets, *, verify=False, previous=()):
             script = entry / "Scripts/main.lua"
             if script.exists() and b"HFSubmit" not in script.read_bytes():
                 raise ValueError(f"Unrecognized Human Factor script at {script}")
-            legacy = game / install.LEGACY_NOTICE
-            if not verify and legacy in previous:
-                paths[legacy] = None
+            if not verify:
+                for name in install.LEGACY_NOTICES:
+                    if game / name in previous:
+                        paths[game / name] = None
             if any(install.linked(p) or (p.is_file() and p not in paths) for p in entry.rglob("*")):
                 raise ValueError(f"Unrecognized Human Factor installation at {entry}")
             continue
@@ -149,9 +154,7 @@ def inspect(game, hashes, repak, package, assets, *, verify=False, previous=()):
 
 def deploy(game, files, receipt, repak, package, assets):
     closed()
-    session = HOME / "session.json"
-    if session.exists() and not json.loads(session.read_bytes()).get("finalized"):
-        raise ValueError("Finalize the previous session with human-factor analyze --finalize first")
+    install.require_finalized(HOME)
     hashes = json.loads(receipt.read_bytes())["files"]
     if set(hashes) != release.FILES or hashes != release.file_hashes(files):
         raise ValueError("Distribution files differ from the verified receipt")
@@ -172,27 +175,23 @@ def deploy(game, files, receipt, repak, package, assets):
             print("Already installed and verified")
             return
         backup = install.managed(backup, backup / "next")
-    with TemporaryDirectory() as tmp:
-        sources = dict.fromkeys(old)
-        if game / install.LEGACY_NOTICE in installed:
-            sources[game / install.LEGACY_NOTICE] = None
-        if flat.exists():
-            sources[flat] = None
-        for path, name in paths.items():
-            source = Path(tmp) / name
-            source.parent.mkdir(parents=True, exist_ok=True)
-            source.write_bytes(files[name])
-            sources[path] = source
-        closed()
-        install.commit(
-            game,
-            backup,
-            "distribution",
-            sources,
-            receipt,
-            distribution=expected,
-            junction_target=junction,
-        )
+    sources = dict.fromkeys(old)
+    for name in install.LEGACY_NOTICES:
+        if game / name in installed:
+            sources[game / name] = None
+    if flat.exists():
+        sources[flat] = None
+    sources.update((path, files[name]) for path, name in paths.items())
+    closed()
+    install.commit(
+        game,
+        backup,
+        "distribution",
+        sources,
+        receipt,
+        distribution=expected,
+        junction_target=junction,
+    )
 
 
 def launch(game, development):

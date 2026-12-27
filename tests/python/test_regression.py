@@ -8,7 +8,7 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from human_factor.analysis.replay import native_interval, recorded
+from human_factor.analysis.replay import history, native_interval, recorded
 from human_factor.analysis.validation import session as validation
 from human_factor.analysis.validation.learning import native_outcome
 from human_factor.reference.behavior import combat_timing, task_performance
@@ -40,6 +40,7 @@ class SessionReplay(unittest.TestCase):
             self.assertFalse(state.accept(row))
         self.assertTrue(state.accept(event("character", 1)))
         self.assertEqual(state.targets(event("character", 1, role="swat", id=2**31)), ((), None))
+        self.assertTrue(state.accept(event("snapshot", 1) | {"session": "1-1-" + "2" * 60}))
 
     def test_tick_membership_is_local_to_the_sample(self):
         m = Mind("1", "civilian", "default")
@@ -110,6 +111,35 @@ class SessionReplay(unittest.TestCase):
             self.assertFalse(actor.process(row, i + 2, i, "3")[2]["updated"])
             self.assertEqual(actor.character.expectation(WITNESS, witnessed=True).observations, 1)
 
+    def test_decision_details_do_not_change_replay(self):
+        from human_factor.reference.bridge import frame
+
+        full, replay = (Mind("1", "civilian", "default") for _ in range(2))
+        rows = [
+            event("character", 1, stage="alert", eligible=True),
+            event("encounter", 2, stage="alert", eligible=True),
+            event(
+                "socialSignal",
+                3,
+                sender=2,
+                episode=1,
+                expression="flight",
+                sense="sight",
+                influenced=False,
+            ),
+        ]
+        for row in rows:
+            now = row["gameSeconds"]
+            _, decision, update = full.process(row, now, 1, "2")
+            _, omitted, actual = replay.process(row, now, 1, "2", details=False)
+            if row["event"] != "character":
+                self.assertIsNotNone(decision)
+            self.assertIsNone(omitted)
+            self.assertEqual(actual, update)
+            self.assertEqual(replay.evidence_seq, full.evidence_seq)
+            self.assertEqual(frame(replay, 1, now), frame(full, 1, now))
+        self.assertTrue(update["updated"])
+
 
 class Recording(unittest.TestCase):
     def setUp(self):
@@ -128,6 +158,31 @@ class Recording(unittest.TestCase):
     def report(self, **kwargs):
         return validation.analyze(self.home, self.home, **kwargs)
 
+    def test_failed_report_write_leaves_previous_result_intact(self):
+        path = self.home / "analysis.json"
+        path.write_bytes(b"{}")
+        with self.assertRaises(ValueError):
+            validation.write(path, [1, float("nan")], allow_nan=False)
+        self.assertEqual(path.read_bytes(), b"{}")
+        self.assertEqual(list(self.home.iterdir()), [path])
+
+    def test_history_keeps_adjusted_samples_with_their_lifetime(self):
+        rows = [
+            event("character", 1, stress=1),
+            event("moraleHistory", 2, kind="damage", reasonKey="Yell", stress=1),
+            event("change", 3, stress=2, adjustmentSeq=2, postAdjustmentStress=2),
+            event("lost", 4),
+            event("character", 5, stress=5),
+        ]
+        path = self.home / "history.jsonl"
+        path.write_text("".join(json.dumps(dict(row, id=1)) + "\n" for row in reversed(rows)))
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            history([str(path)])
+        text = output.getvalue()
+        self.assertIn("stress: no observed change, 0/1 comparable steps", text)
+        self.assertIn("last state: 1s", text)
+        self.assertIn("recorded stress 5.000 -> 5.000", text)
+
     def test_preference_after_actor(self):
         rows = [
             event("character", 1, id=1, role="civilian"),
@@ -142,6 +197,9 @@ class Recording(unittest.TestCase):
         saved.write_text(json.dumps(dict(old, version=1)))
         self.assertEqual(load_preferences(saved, None)[0].predict("red", "stackUp").observations, 0)
         self.assertIn("1-2-3 3", (self.home / "semblance-shadow.txt").read_text())
+        original = saved.read_bytes()
+        run(self.home / "input", ["default"], "1" * 16, stream=iter(rows))
+        self.assertEqual(saved.read_bytes(), original)
 
     def test_priority_requires_explicit_available_choices(self):
         rows = [
@@ -251,6 +309,23 @@ class Recording(unittest.TestCase):
         self.assertTrue(self.report(recheck=True)["issues"]["modified archive input"])
         self.assertEqual(original, archive.read_bytes())
 
+    def test_finalize_recovers_an_archived_launch(self):
+        path = self.trace(event("character", 1, role="civilian", id=1))
+        session = self.home / "session.json"
+        pending = session.read_bytes()
+        result = self.report(finalize=True)
+        archive = next((self.home / "archive").glob("*.json"))
+        session.write_bytes(pending)
+        self.report(finalize=True)
+        self.assertEqual(json.loads(session.read_bytes()), result["launch"])
+        original = archive.read_bytes()
+        for field in ("hashes", "ends"):
+            damaged = json.loads(original)
+            del damaged["launch"][field][path.name]
+            archive.write_text(json.dumps(damaged))
+            with self.assertRaisesRegex(ValueError, "Incomplete archived evidence"):
+                self.report(recheck=True)
+
     def test_administration(self):
         self.trace(
             event("shadowTick", 1, mode="adaptive"),
@@ -357,7 +432,7 @@ class Recording(unittest.TestCase):
         update = next(r["learning"]["update"] for r in data if r.get("source") == "playerNoise")
 
         def check_rejection(reason):
-            # Shorter rewrites would look like log rotation
+            # Pad edits so a shorter record does not look like log rotation
             log.write_text("".join(json.dumps(r).ljust(4096) + "\n" for r in data))
             result = self.report()
             self.assertFalse(result["learning"].get("accepted"))
@@ -622,6 +697,26 @@ class CharacterBehavior(unittest.TestCase):
         m.process(event("character", 10, stage="combat", eligible=True, protected=True), 10, 1)
         self.assertIsNone(combat_timing(m, 10, m.character.emotion_at(10)))
 
+    def test_stress_forecast_requires_numeric_history_and_a_known_stage(self):
+        for before, stage in ((True, "combat"), (1, [])):
+            m = Mind("forecast", "suspect", "default")
+            m.process(event("character", 1, stage="combat", eligible=True, stress=1), 1, 1)
+            m.process(event("shadowTick", 2, stages={"1": "combat"}, eligibleIds=[1]), 2, 1)
+            self.assertIn(DIRECTION, m.forecasts)
+            row = event(
+                "change",
+                3,
+                stage=stage,
+                eligible=True,
+                stressSource="native",
+                previousStress=before,
+                stress=2,
+            )
+            m.process(row, 3, 1)
+            self.assertNotIn(DIRECTION, m.forecasts)
+            self.assertEqual(m.accepted, 0)
+            self.assertIsNone(native_outcome(1, row, DIRECTION, 2, {}, {"anchor": 1}))
+
     def test_pre_event_expectations_and_intervention_censoring(self):
         m = Mind("forecast", "suspect", "default")
         m.process(event("character", 1, stage="combat", eligible=True, stress=3), 0, 1)
@@ -751,6 +846,9 @@ class CharacterBehavior(unittest.TestCase):
         )
         self.assertTrue(native_outcome(1, sample, key, 2, cue, {}))
         self.assertIsNone(native_outcome(1, sample, key, 2, dict(cue, sender=1), {}))
+        self.assertTrue(native_outcome(1, cue, WITNESS, 1, {}, {}))
+        for invalid in (dict(cue, influenced=True), dict(cue, sense="sound"), dict(cue, sender=1)):
+            self.assertIsNone(native_outcome(1, invalid, WITNESS, 1, {}, {}))
         self.assertGreater(agent.pause_prior, 0)
         self.assertFalse(agent.process(sample, 3, 1)[2]["updated"])
         agent.process(dict(cue, seq=4, gameSeconds=4, episode=2), 4, 1, "b")

@@ -117,7 +117,6 @@ def _listen(args, parser, lock):
             adaptive_start=args.adaptive,
             launched=bool(args.launch),
             initial=initial,
-            seed=args.seed,
         )
     except KeyboardInterrupt:
         print("Semblance stopped")

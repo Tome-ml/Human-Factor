@@ -15,8 +15,10 @@ class Navigation {
         std::string destination;
         std::map<std::string, double> paths, avoid;
         bool blocked(const std::string &cell, double now) const {
+            if (review > now)
+                return true;
             auto it = avoid.find(cell);
-            return review > now || (it != avoid.end() && it->second > now);
+            return it != avoid.end() && it->second > now;
         }
         void connect(const std::string &cell, double now) {
             paths[cell] = now;
@@ -28,7 +30,7 @@ class Navigation {
     std::map<std::string, Node> nodes;
     std::map<int, double> relocated;
     double cleanup = 0;
-    void remove(std::string);
+    void remove(decltype(nodes)::iterator);
 
 public:
     int estimate(const std::string &, const std::string &, double) const;
