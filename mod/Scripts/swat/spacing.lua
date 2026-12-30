@@ -127,7 +127,7 @@ local function teamActivity(c, a)
     end
 end
 
-local function teammate(controller, pawn, npc, now)
+local function teammate(controller, pawn, npc, now, entry)
     npc.movementPurpose = nil
     local activity = controller.CurrentActivity
     local old = npc.activity
@@ -229,6 +229,7 @@ local function teammate(controller, pawn, npc, now)
         return false
     end
     local door, position = doors.sample(npc, pawn, path, now)
+    if entry and HFWork then entry.routePoint = position end
     local searching = activity.bSearchingPath ~= false
         or activity.bLastRequestedLocationWaitingForRepath ~= false
         or stopped >= 0.5

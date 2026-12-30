@@ -159,3 +159,10 @@ analysis.json
 session.json
 cursor.json
 incremental.json
+/worker/node_modules/
+/worker/.wrangler/
+/worker/.dev.vars*
+/Research/
+**/state.bin
+**/gameplay.local.json
+**/research-cache/

@@ -349,6 +349,20 @@ class BuildWorkflow(Fixture):
                 build.build(build.arguments(["--review", "review.json"]), self.root)
         game.assert_not_called()
 
+    def test_research_build_is_explicit_and_separate(self):
+        self.assertFalse(build.arguments([]).research)
+        self.assertTrue(build.arguments(["--verify", "--research"]).research)
+        with self.assertRaises(SystemExit), redirect_stderr(io.StringIO()):
+            build.arguments(["--research", "--development"])
+        with patch.object(release, "compile_project") as compile_project:
+            for enabled in (True, False):
+                folder = release.compile_runtime(self.root, self.root, self.root, research=enabled)
+                self.assertEqual(folder.name, "production-research" if enabled else "production")
+                flag = "ON" if enabled else "OFF"
+                self.assertIn(f"-DHF_RESEARCH_APPROVED={flag}", compile_project.call_args.args)
+            with self.assertRaises(ValueError):
+                release.compile_runtime(self.root, self.root, self.root, True, research=True)
+
     def test_review_required(self):
         self.assertEqual(release.distribution_name(False, None), ARCHIVE_BASE + "-private")
         self.assertEqual(release.distribution_name(True, None), ARCHIVE_BASE + "-development")
@@ -492,6 +506,7 @@ class RuntimeArtifacts(Fixture):
         path = self.root / "actions.zip"
         files = {
             "Scripts/main.lua": b"\x1bLua\x54 HFSubmit HFFrame HFWork HFCombatLayout HFShotConeScale RegisterCustomProperty"
+            b" HFSettings W_Options_UE5_C StaticConstructObject"
             b" FindPathToLocationSynchronously bRecalculatePathOnBlocked"
             b" MoveToLocation NavigationRaycast GetCurrentPath autonomous"
             b" SWAT command hooks GiveCollectEvidenceCommand GiveRestrainCommand"
@@ -1263,6 +1278,8 @@ def check_package(out, source):
         resources = [
             "mod/enabled.txt",
             "data/action_presets.csv",
+            "data/gameplay.json",
+            "data/research.json",
             "tools/human_factor/analysis/probe.lua",
             "tools/human_factor/assets/Schema.cs",
             "tools/human_factor/assets/Schema.csproj",

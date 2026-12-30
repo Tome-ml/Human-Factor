@@ -106,16 +106,16 @@ function Crew.observe(entry, now, snapshot, sources, emit)
 end
 
 function Crew.available(api, entry, manager, team)
-    local c, pawn, npc = entry.controller, entry.pawn, entry.npc
+    local controller, pawn, npc = entry.controller, entry.pawn, entry.npc
     if entry.stage == "inactive" or (npc.condition and npc.condition.unavailable) then
         return "unavailable"
     end
-    if entry.stage ~= "calm" or entry.recentEnemy or api.combat(c, pawn) ~= false then
+    if entry.stage ~= "calm" or entry.recentEnemy or api.combat(controller, pawn) ~= false then
         return "engaged"
     end
     if entry.eligible ~= true then return "unavailable" end
     if
-        c:GetActivityQueueCount() ~= 0
+        controller:GetActivityQueueCount() ~= 0
         or pawn.bIsWaiting ~= false
         or pawn:IsPlayingCarryAnims() ~= false
     then
@@ -125,31 +125,38 @@ function Crew.available(api, entry, manager, team)
     return "available"
 end
 
-local function activity(api, entry, reports, following)
-    local c, pawn = entry.controller, entry.pawn
-    local a = c.CurrentActivity
-    if not a or not a:IsValid() then return end
+local function currentActivity(api, entry, reports, following)
+    local controller, pawn = entry.controller, entry.pawn
+    local activity = controller.CurrentActivity
+    if not activity or not activity:IsValid() then return end
     if
-        a:HasAnyFlags(api.templates)
-        or not api.same(a:GetOwningController(), c)
-        or not api.same(a:GetCharacter(), pawn)
+        activity:HasAnyFlags(api.templates)
+        or not api.same(activity:GetOwningController(), controller)
+        or not api.same(activity:GetCharacter(), pawn)
     then
         return "unknown"
     end
-    local complete = a:IsActivityComplete()
+    local complete = activity:IsActivityComplete()
     if complete == true then return end
     if complete ~= false then return "unknown" end
     if
-        api.same(a, c:GetFallinActivity())
-        and a:IsActivityPaused() == false
-        and (c:IsActivelyMovingOnPath() == false or following and entry.npc.work == "travel")
+        api.same(activity, controller:GetFallinActivity())
+        and activity:IsActivityPaused() == false
+        and (
+            controller:IsActivelyMovingOnPath() == false
+            or following and entry.npc.work == "travel"
+        )
     then
         return
     end
-    if api.same(a, c:GetArrestTargetActivity()) then return "restrain", a.ArrestTarget, a end
-    if api.same(a, c:GetCollectEvidenceActivity()) then return "collect", a.EvidenceItem, a end
-    if api.same(a, c:GetReportTargetActivity()) then
-        return "report", reports[pawn:GetAddress()], a
+    if api.same(activity, controller:GetArrestTargetActivity()) then
+        return "restrain", activity.ArrestTarget, activity
+    end
+    if api.same(activity, controller:GetCollectEvidenceActivity()) then
+        return "collect", activity.EvidenceItem, activity
+    end
+    if api.same(activity, controller:GetReportTargetActivity()) then
+        return "report", reports[pawn:GetAddress()], activity
     end
     return "occupied"
 end
@@ -193,7 +200,8 @@ function Crew.scan(api, job, seen, address, now)
             if selected and job.team == 5 and not job.free then
                 selected = job.manager:IsSWATTeamHoldingPosition(membership) == false
             end
-            local ok, kind, target, a = pcall(activity, api, entry, reports, job.automatic)
+            local ok, kind, target, activity =
+                pcall(currentActivity, api, entry, reports, job.automatic)
             if not ok then kind = "unknown" end
             local report = reports[pawn:GetAddress()]
             if
@@ -202,54 +210,60 @@ function Crew.scan(api, job, seen, address, now)
             then
                 kind = "occupied"
             end
-            local role = npc.duty
-            if not role then
-                role = { experience = {}, completed = 0, load = 0 }
-                role.interrupted = 0 --@debug
-                npc.duty = role
-            elseif role.time ~= now then
-                role.load = role.load * 0.5 ^ ((now - role.time) / 35)
+            local duty = npc.duty
+            if not duty then
+                duty = { experience = {}, completed = 0, load = 0 }
+                duty.interrupted = 0 --@debug
+                npc.duty = duty
+            elseif duty.time ~= now then
+                duty.load = duty.load * 0.5 ^ ((now - duty.time) / 35)
             end
-            role.time = now
-            local o = {
+            duty.time = now
+            local officer = {
                 id = id,
                 side = membership,
                 npc = npc,
-                duty = role,
+                duty = duty,
                 pawn = pawn,
                 controller = entry.controller,
                 selected = selected,
                 disabled = entry.stage == "inactive"
                     or (npc.condition and npc.condition.unavailable),
                 work = npc.work,
-                activity = a,
+                activity = activity,
                 kind = kind,
                 scores = npc.shadow and npc.shadow.duties,
             }
             if target and api.attempt(api.inWorld, target, address) then
                 local key = target:GetAddress()
-                reserved[key] = type(reserved[key]) == "table" or o
+                reserved[key] = type(reserved[key]) == "table" or officer
             end
             if selected then
-                o.point = Access.position(pawn)
-                job.map:visit(id, o.point, now, npc.passage and npc.passage.at == now)
-                team[id] = o
-                o.state = job.automatic and entry.idle == false and "unavailable"
+                -- Player commands can arrive between polls and need a fresh position
+                officer.point = job.automatic and entry.routePoint
+                if not officer.point then
+                    officer.point = Access.position(pawn)
+                    job.map:visit(id, officer.point, now, npc.passage and npc.passage.at == now)
+                end
+                team[id] = officer
+                officer.state = job.automatic and entry.idle == false and "unavailable"
                     or api.attempt(Crew.available, api, entry, job.manager, membership)
                     or "unavailable"
-                if o.state == "available" and not kind then ready = true end
+                if officer.state == "available" and not kind then ready = true end
                 --@debug
-                role.state = o.disabled and "unavailable" or kind or o.state
-                role.specialty = nil
-                if o.scores then
-                    role.specialty = "report"
+                duty.state = officer.disabled and "unavailable" or kind or officer.state
+                duty.specialty = nil
+                if officer.scores then
+                    duty.specialty = "report"
                     for _, k in ipairs({ "collect", "restrain" }) do
-                        if o.scores[k] > o.scores[role.specialty] then role.specialty = k end
+                        if officer.scores[k] > officer.scores[duty.specialty] then
+                            duty.specialty = k
+                        end
                     end
                 end
                 --@end
             else --@debug
-                role.state, role.specialty = "other team", nil --@debug
+                duty.state, duty.specialty = "other team", nil --@debug
             end
         end
         ::continue::

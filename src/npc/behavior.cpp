@@ -1,164 +1,186 @@
 #include "runtime.hpp"
+#include "metrics.hpp"
 #include <format>
 #include <iterator>
 
 namespace hf {
 
-Appraisal Mind::appraisal(double now, const Emotion &e) const {
+Appraisal Mind::appraisal(double now, const Emotion &emotion) const {
     if (!intent)
         return {character.traits().agency, .5, 0., 0., demand * .55};
-    auto a = intent->decision.appraisal;
+    auto assessment = intent->decision.appraisal;
     double decay = fade(now - intent->time, 30);
-    a.danger *= decay;
-    a.danger += (1 - a.danger) * demand * .55;
-    a.control *= 1 - .45 * (pressure * e.distress);
-    a.uncertainty = .5 + (a.uncertainty - .5) * decay;
-    return a;
+    assessment.danger *= decay;
+    assessment.danger += (1 - assessment.danger) * demand * .55;
+    assessment.control *= 1 - .45 * (pressure * emotion.distress);
+    assessment.uncertainty = .5 + (assessment.uncertainty - .5) * decay;
+    return assessment;
 }
 
-Performance Mind::task(double now, const Emotion &e) const {
-    return performance(character.traits(), appraisal(now, e), e, practice, resilience, pressure,
+Performance Mind::task(const Appraisal &assessment, const Emotion &emotion) const {
+    return performance(character.traits(), assessment, emotion, practice, resilience, pressure,
                        intent ? strain : 0., character.body());
 }
 
-Decision Mind::current(double now, const Emotion &e) const {
-    auto a = appraisal(now, e);
-    auto d = character.tendencies(a, e);
-    if (previous) {
-        double inertia = (.12 + .15 * practice + .19 * patience) * (1 - a.danger) *
+Decision Mind::current(double now, const Emotion &emotion) const {
+    auto assessment = appraisal(now, emotion);
+    auto decision = character.tendencies(assessment, emotion);
+    if (previous && tuning.memory) {
+        double inertia = (.12 + .15 * practice + .19 * patience) * (1 - assessment.danger) *
                          fade(now - previous->time, 5);
         for (auto k : {&Decision::hesitation, &Decision::cooperation, &Decision::withdrawal,
                        &Decision::initiative})
-            d.*k = (1 - inertia) * (d.*k) + inertia * (previous->decision.*k);
+            decision.*k = (1 - inertia) * (decision.*k) + inertia * (previous->decision.*k);
     }
-    return d;
+    if (role == "suspect") {
+        decision.self_preservation = unit(decision.self_preservation + .11 * tuning.preservation);
+        decision.hesitation = unit(decision.hesitation + .10 * tuning.hesitation);
+    } else if (role == "civilian")
+        decision.withdrawal = unit(decision.withdrawal + .14 * tuning.flight);
+    return decision;
 }
 
-Proposal Mind::propose(const Emotion &e, double now) const {
-    Proposal p;
+Proposal Mind::propose(const Emotion &emotion, double now) const {
+    Proposal proposal;
     if (protected_actor || observation_only || unavailable(stage))
-        return p;
+        return proposal;
     auto &traits = character.traits();
     const bool officer = role == "swat";
     double strength = 0;
     int seq = intent ? intent->seq : 0;
     if (intent) {
         double dt = now - intent->time;
-        strength =
-            unit(std::max({fade(dt, 10), 2 * std::max({e.arousal, e.distress, e.fear, e.anger}),
-                           pressure, std::abs(social), now <= engaged ? .6 : 0.}));
+        strength = unit(std::max(
+            {fade(dt, 10),
+             2 * std::max({emotion.arousal, emotion.distress, emotion.fear, emotion.anger}),
+             pressure, std::abs(social), now <= engaged ? .6 : 0.}));
         if (strength < .05)
             strength = 0;
     }
-    p.active = officer || strength > 0;
-    p.combat_timing = role == "suspect" && eligible == true && now <= valid_until &&
-                      (stage == "combat" || (stage == "alert" && now <= contact));
-    if (!p.active && !p.combat_timing)
-        return p;
-    const double calm = e.composure();
-    const auto d = intent && !officer ? current(now, e) : Decision{};
-    if (p.combat_timing) {
-        auto t = task(now, e);
+    proposal.active = officer || strength > 0;
+    proposal.combat_timing = role == "suspect" && eligible == true && now <= valid_until &&
+                             (stage == "combat" || (stage == "alert" && now <= contact));
+    if (!proposal.active && !proposal.combat_timing)
+        return proposal;
+    const double calm = emotion.composure();
+    const auto decision = intent && !officer ? current(now, emotion) : Decision{};
+    const auto assessment = intent && !officer ? decision.appraisal : appraisal(now, emotion);
+    if (proposal.combat_timing) {
+        auto performance = task(assessment, emotion);
         double reserve = (practice - .5) * .10 + (traits.agency - .5) * .06;
-        p.turn = std::max(-20, nearest(100 * reserve - 20 * (1 - t.motor_stability)));
-        p.settle = std::min(38, nearest(36 * t.latency_cost - 120 * reserve));
-        p.tracking = -nearest(18 * (1 - t.attention_stability));
+        proposal.turn =
+            std::max(-20, nearest(100 * reserve - 20 * (1 - performance.motor_stability)));
+        proposal.settle = std::clamp(
+            nearest(36 * performance.latency_cost - 120 * reserve) + 6 * tuning.reaction, -16, 38);
+        proposal.tracking = -nearest(18 * (1 - performance.attention_stability));
         if (weapon_skill >= 0) {
-            double load = .55 * t.load + .25 * (1 - t.attention_stability) + .20 * (1 - calm);
-            load = unit(load * (1 + .2 * d.self_preservation));
-            p.cone = nearest(60 * load * load * (1 - .5 * weapon_skill));
+            double load = .55 * performance.load + .25 * (1 - performance.attention_stability) +
+                          .20 * (1 - calm);
+            load = unit(load * (1 + .2 * decision.self_preservation));
+            proposal.cone = nearest(60 * load * load * (1 - .5 * weapon_skill));
         }
     }
-    if (!p.active)
-        return p;
-    const auto a = officer ? appraisal(now, e) : d.appraisal;
+    if (!proposal.active)
+        return proposal;
     if (officer) {
         int yield = nearest(8 + 10 * traits.affiliation);
         if (strength)
             yield += nearest(4 * intent->decision.hesitation * calm * strength);
-        p.pace = std::min(19, yield);
-        double values[] = {traits.affiliation - e.distress * (1 - resilience), traits.agency,
+        proposal.pace = std::clamp(yield + 3 * tuning.spacing, 1, 19);
+        double values[] = {traits.affiliation - emotion.distress * (1 - resilience), traits.agency,
                            traits.caution};
         int i = 0;
         for (auto &duty : tables()["duties"]) {
             auto prior = character.expectation("interruption " + duty.get_ref<const string &>());
-            p.duties.at(i) =
+            proposal.duties.at(i) =
                 nearest(12 * (values[i] - .5) + 4 * (practice * calm) - 8 * prior.influence());
             ++i;
         }
     } else {
-        p.seq = seq;
-        double restraint = std::max({d.self_preservation, d.avoidance, d.withdrawal, d.hesitation});
-        double factor = calm * (1 - restraint) * (.5 + .5 * a.control), b = bias * strength;
-        double alarm = e.fear * (.5 + traits.caution) + e.distress * e.arousal;
-        double alert = .06 * calm * (1 - d.hesitation);
-        int face = std::max<std::pair<double, int>>({{alert * (1 - .5 * b), 5},
-                                                     {alarm * (1 + b), 4},
-                                                     {e.distress * (1 - e.arousal), 3},
-                                                     {e.anger * (.5 + traits.agency), 1}})
+        proposal.seq = seq;
+        double restraint = std::max({decision.self_preservation, decision.avoidance,
+                                     decision.withdrawal, decision.hesitation});
+        double factor = calm * (1 - restraint) * (.5 + .5 * assessment.control);
+        double expression_bias = bias * strength;
+        double alarm = emotion.fear * (.5 + traits.caution) + emotion.distress * emotion.arousal;
+        double alert = .06 * calm * (1 - decision.hesitation);
+        int face = std::max<std::pair<double, int>>({{alert * (1 - .5 * expression_bias), 5},
+                                                     {alarm * (1 + expression_bias), 4},
+                                                     {emotion.distress * (1 - emotion.arousal), 3},
+                                                     {emotion.anger * (.5 + traits.agency), 1}})
                        .second;
-        double blend =
-            .25 + .55 * unit(.7 * e.arousal + .3 * (1 - a.control) + e.fear + e.distress);
-        double duration =
-            .6 + 1.4 * (.6 * d.hesitation + .4 * (1 - a.control)) * (1 - .5 * a.familiarity);
-        duration = std::clamp(duration + std::abs(b) * ((b > 0 ? 2 : .6) - duration), .6, 2.);
-        blend += std::abs(b) * ((b > 0 ? .8 : .25) - blend);
-        double willingness = d.cooperation * (1 - d.hesitation) * (1 - d.avoidance);
-        willingness = unit((willingness + .15 * (d.self_preservation * (1 - a.control)) -
-                            .12 * e.anger - .12 * d.withdrawal - .08 * social) *
-                           strength);
-        if (role == "suspect")
-            willingness = unit(willingness + strength * (pressure * e.distress * (1 - a.control)) *
-                                                 d.withdrawal * (1 - .5 * resilience));
-        p.recovery = factor;
-        p.face = face;
-        p.blend = blend;
-        p.duration = duration;
-        p.willingness = willingness;
+        double blend = .25 + .55 * unit(.7 * emotion.arousal + .3 * (1 - assessment.control) +
+                                        emotion.fear + emotion.distress);
+        double duration = .6 + 1.4 * (.6 * decision.hesitation + .4 * (1 - assessment.control)) *
+                                   (1 - .5 * assessment.familiarity);
+        duration = std::clamp(duration + std::abs(expression_bias) *
+                                             ((expression_bias > 0 ? 2 : .6) - duration),
+                              .6, 2.);
+        blend += std::abs(expression_bias) * ((expression_bias > 0 ? .8 : .25) - blend);
+        double willingness =
+            decision.cooperation * (1 - decision.hesitation) * (1 - decision.avoidance);
+        willingness =
+            unit((willingness + .15 * (decision.self_preservation * (1 - assessment.control)) -
+                  .12 * emotion.anger - .12 * decision.withdrawal - .08 * social) *
+                 strength);
+        if (role == "suspect") {
+            willingness = unit(willingness +
+                               strength * (pressure * emotion.distress * (1 - assessment.control)) *
+                                   decision.withdrawal * (1 - .5 * resilience));
+            double resistance = .065 * tuning.aggression * (1 - .6 * decision.self_preservation);
+            willingness = unit(willingness + strength * (.09 * tuning.surrender - resistance));
+            factor = unit(factor * (1 + .20 * tuning.morale));
+        } else if (role == "civilian")
+            willingness = unit(willingness + strength * .09 * tuning.compliance);
+        proposal.recovery = factor;
+        proposal.face = face;
+        proposal.blend = blend;
+        proposal.duration = duration;
+        proposal.willingness = willingness;
         auto clamp = [](double x) { return std::clamp(x, -1., 1.); };
-        double pause = .78 + .62 * d.hesitation + .42 * a.uncertainty + .30 * e.anger -
-                       .65 * willingness - .32 * d.self_preservation - .18 * practice;
-        double peer = social_prior * traits.social_susceptibility * (1 - a.control);
-        pause +=
-            strength * (peer + pause_prior * (.55 + d.hesitation) +
-                        .35 * stationary * d.hesitation + .28 * d.withdrawal - .20 * a.familiarity);
-        double urgency =
-            d.avoidance + e.fear + social - d.hesitation - calm + traits.affiliation - .5;
-        int help = nearest(16 * strength * clamp(pause_prior - urgency - peer)), orient = 0;
+        double pause = .78 + .62 * decision.hesitation + .42 * assessment.uncertainty +
+                       .30 * emotion.anger - .65 * willingness - .32 * decision.self_preservation -
+                       .18 * practice;
+        double peer = social_prior * traits.social_susceptibility * (1 - assessment.control);
+        pause += strength * (peer + pause_prior * (.55 + decision.hesitation) +
+                             .35 * stationary * decision.hesitation + .28 * decision.withdrawal -
+                             .20 * assessment.familiarity);
+        double urgency = decision.avoidance + emotion.fear + social - decision.hesitation - calm +
+                         traits.affiliation - .5;
+        proposal.help = nearest(16 * strength * clamp(pause_prior - urgency - peer));
         if (role == "civilian") {
             bool returning = travelling && interrupted != past && stage == "calm";
             double routine = occupation * scene_weight(now);
             pause += strength *
                      (.45 * (patience - .5) + .35 * routine + .21 * place_pressure - .24 * place);
-            if (returning)
+            double ready = willingness + decision.initiative - decision.avoidance -
+                           decision.withdrawal - decision.hesitation - pause_prior * (1 - practice);
+            if (returning) {
                 pause -= .28 * calm;
-            double ready = willingness + d.initiative - d.avoidance - d.withdrawal - d.hesitation -
-                           pause_prior * (1 - practice);
-            if (returning)
                 ready += .42 * calm;
-            else if (travelling)
+            } else if (travelling)
                 ready -= .35 * std::max(0., routine);
-            orient = nearest(12 * strength * clamp(ready));
+            proposal.orient = nearest(12 * strength * clamp(ready));
         }
         if (cower) {
-            double hold = d.hesitation + e.fear + e.distress + pressure * .5 - d.initiative -
-                          willingness + .25 * stationary;
-            p.hold = nearest(20 * clamp(hold) * strength);
+            double hold = decision.hesitation + emotion.fear + emotion.distress + pressure * .5 -
+                          decision.initiative - willingness + .25 * stationary -
+                          (role == "civilian" ? .2 * tuning.flight : 0);
+            proposal.hold = nearest(20 * clamp(hold) * strength);
         }
-        p.pause = nearest(1000 * std::clamp(pause, .32, 2.1));
-        p.help = help;
-        p.orient = orient;
+        proposal.pause = nearest(1000 * std::clamp(pause, .32, 2.1));
     }
-    if (role == "civilian" || p.combat_timing)
-        return p;
-    double control = traits.agency + strength * (a.control - traits.agency);
-    double uncertainty = .5 + strength * (a.uncertainty - .5);
-    double familiarity = strength ? a.familiarity : 0;
+    if (role == "civilian" || proposal.combat_timing)
+        return proposal;
+    double control = traits.agency + strength * (assessment.control - traits.agency);
+    double uncertainty = .5 + strength * (assessment.uncertainty - .5);
+    double familiarity = strength ? assessment.familiarity : 0;
     double reserve = .13 + .25 * resilience + .12 * practice + .10 * control;
-    double load = .35 * e.arousal + .45 * e.distress + .30 * pressure + .12 * social +
+    double load = .35 * emotion.arousal + .45 * emotion.distress + .30 * pressure + .12 * social +
                   .12 * stress + strength * (.18 * (uncertainty - tolerance) + .12 * bias);
     reserve += .08 * familiarity * strength;
-    load += .16 * e.fear * (1 - control) + .09 * e.anger * uncertainty + .12 * injury * demand;
+    load += .16 * emotion.fear * (1 - control) + .09 * emotion.anger * uncertainty +
+            .12 * injury * demand;
     double overload = std::max(0., load - reserve),
            focus = std::min(reserve, std::max(0., load)) * control * calm;
     double deviation = 0;
@@ -167,35 +189,39 @@ Proposal Mind::propose(const Emotion &e, double now) const {
                     (1 - practice);
     double readiness = (practice - .5) * .12 + (control - .5) * .08 + .17 * focus;
     readiness -= overload * (.36 - .14 * practice) + .12 * deviation;
-    p.turn = std::clamp(nearest(100 * readiness), -20, 17);
-    p.settle = std::clamp(nearest(100 * (-1.6 * readiness + .12 * (uncertainty - .5) * strength)),
-                          -16, 38);
-    p.tracking =
+    proposal.turn = std::clamp(nearest(100 * readiness), -20, 17);
+    proposal.settle = std::clamp(
+        nearest(100 * (-1.6 * readiness + .12 * (uncertainty - .5) * strength)), -16, 38);
+    proposal.tracking =
         -nearest(18 * unit(strength * (.55 * overload + .35 * uncertainty * (1 - practice) +
-                                       .1 * e.fear - .18 * familiarity)));
-    return p;
+                                       .1 * emotion.fear - .18 * familiarity)));
+    return proposal;
 }
 
-void Mind::append_frame(string &out, int actor, double now, const Emotion &e) const {
+void Mind::append_frame(string &out, int actor, double now, const Emotion &emotion) const {
     auto line = std::back_inserter(out);
-    std::format_to(line, "{} {} {:.8f} {:.8f}", actor, profile, e.valence, e.arousal);
-    auto p = propose(e, now);
-    if (!p.active && !p.combat_timing)
+    std::format_to(line, "{} {} {:.8f} {:.8f}", actor, profile, emotion.valence, emotion.arousal);
+    auto proposal = propose(emotion, now);
+    if (!proposal.active && !proposal.combat_timing)
         return;
     if (role == "swat") {
-        std::format_to(line, "\nM {} swat 0 {} 0\nJ {} {} {} {}", actor, p.pace, actor, p.duties[0],
-                       p.duties[1], p.duties[2]);
-    } else if (p.active) {
-        std::format_to(line, " {} {} {:.8f} {} {:.6f} {:.6f} {:.6f}", role, p.seq, p.recovery,
-                       p.face, p.blend, p.duration, p.willingness);
+        std::format_to(line, "\nM {} swat 0 {} 0\nJ {} {} {} {}", actor, proposal.pace, actor,
+                       proposal.duties[0], proposal.duties[1], proposal.duties[2]);
+    } else if (proposal.active) {
+        std::format_to(line, " {} {} {:.8f} {} {:.6f} {:.6f} {:.6f}", role, proposal.seq,
+                       proposal.recovery, proposal.face, proposal.blend, proposal.duration,
+                       proposal.willingness);
         if (cower)
-            std::format_to(line, "\nM {} {} {} 0 0 {}", actor, role, p.seq, p.hold);
-        std::format_to(line, "\nH {} {} {} {} {}", actor, p.seq, p.pause, p.help, p.orient);
+            std::format_to(line, "\nM {} {} {} 0 0 {}", actor, role, proposal.seq, proposal.hold);
+        std::format_to(line, "\nH {} {} {} {} {}", actor, proposal.seq, proposal.pause,
+                       proposal.help, proposal.orient);
     }
-    if (p.combat_timing)
-        std::format_to(line, "\nK {} {} {} {} {}", actor, p.turn, p.settle, p.tracking, p.cone);
+    if (proposal.combat_timing)
+        std::format_to(line, "\nK {} {} {} {} {}", actor, proposal.turn, proposal.settle,
+                       proposal.tracking, proposal.cone);
     else if (role != "civilian")
-        std::format_to(line, "\nR {} {} {} {} {}", actor, p.seq, p.turn, p.settle, p.tracking);
+        std::format_to(line, "\nR {} {} {} {} {}", actor, proposal.seq, proposal.turn,
+                       proposal.settle, proposal.tracking);
 }
 
 void Mind::evidence(const Json &row, const string &e, double now, bool attempt,
@@ -255,7 +281,7 @@ void Mind::evidence(const Json &row, const string &e, double now, bool attempt,
         });
         return;
     }
-    if (stage == "inactive" || stage == "unknown" || protected_actor) {
+    if (!tuning.learning || stage == "inactive" || stage == "unknown" || protected_actor) {
         forecasts.clear();
         return;
     }
@@ -270,16 +296,22 @@ void Mind::evidence(const Json &row, const string &e, double now, bool attempt,
     int seq = index(row, "seq");
     auto issue = [&](const string &key, double window = 90, double base = -1.) {
         auto [it, inserted] = forecasts.try_emplace(key, seq, now, window, base);
+        if (!inserted)
+            return;
+#ifndef HF_DEVELOPMENT
+        if (!metrics)
+            return;
+#endif
+        if (metrics)
+            ++metrics->counts["forecasts"];
+        auto prior = character.expectation(key, key == expression || key == witness);
+        it->second.prediction = prior.probability();
 #ifdef HF_DEVELOPMENT
-        if (inserted) {
-            auto prior = character.expectation(key, key == expression || key == witness);
-            it->second.prediction = prior.probability();
-            it->second.uncertainty = prior.uncertainty();
-            evidence_log.push_back({{"target", key},
-                                    {"issued", seq},
-                                    {"prediction", it->second.prediction},
-                                    {"eligible", eligible == true}});
-        }
+        it->second.uncertainty = prior.uncertainty();
+        evidence_log.push_back({{"target", key},
+                                {"issued", seq},
+                                {"prediction", it->second.prediction},
+                                {"eligible", eligible == true}});
 #endif
     };
     auto resolve = [&](decltype(forecasts)::iterator it, bool outcome) {
@@ -299,6 +331,8 @@ void Mind::evidence(const Json &row, const string &e, double now, bool attempt,
         auto after = character.learn(key, outcome, indirect, t["retention"], indirect ? .5 : 1.);
         if (!after.observations)
             return;
+        if (metrics)
+            metrics->resolved(f.prediction, outcome, indirect);
         ++accepted;
         updates[key] = seq;
         if (indirect) {

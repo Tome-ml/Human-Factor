@@ -16,7 +16,7 @@ local function shadowPoll()
     local now = os.time()
     local first = not channel.connected
     local valid = current(frame, now)
-    -- A lost event can be missed while submissions are offline
+    -- An offline bridge can miss actor removal
     if valid and (first or frame.omitted) then
         for id in pairs(frame.states) do
             if id <= life.nextId and not life.previous[id] then
@@ -75,22 +75,7 @@ local function shadowPoll()
     then
         pulse = nil
     end
-    local count = applyFrame(frame, pulse)
-    --@debug
-    if pulse and count > 0 then
-        telemetry.emit(
-            "frameReceived",
-            ",\"tickSeq\":"
-                .. pulse.seq
-                .. ",\"frameSeq\":"
-                .. frame.seq
-                .. ",\"actors\":"
-                .. count
-                .. ",\"roundTripGameMs\":"
-                .. helpers.number((life.gameSeconds - pulse.started) * 1000)
-        )
-    end
-    --@end
+    applyFrame(frame, pulse)
     return first
 end
 

@@ -39,6 +39,6 @@ def runtime_sources():
     for folder in ("", "reference", "deployment", "analysis", "analysis/validation"):
         for path in (ROOT / folder).glob("*.py"):
             sources["human_factor/" + path.relative_to(ROOT).as_posix()] = path
-    for name in ("missions.py", "psychology.py"):
+    for name in ("missions.py", "psychology.py", "gameplay.json", "research.json"):
         sources["human_factor/data/" + name] = DATA / name
     return sources

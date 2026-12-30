@@ -3,24 +3,27 @@ from zlib import crc32
 from semblance import performance
 
 from .observations import DUTIES
+from .settings import level
 
 
 def expression(decision, traits, bias):
-    e = decision.emotion
-    a = decision.appraisal
-    control = a.control
-    alarm = e.fear * (0.5 + traits.caution) + e.distress * e.arousal
-    alert = 0.06 * e.composure * (1 - decision.hesitation)
+    emotion = decision.emotion
+    appraisal = decision.appraisal
+    control = appraisal.control
+    alarm = emotion.fear * (0.5 + traits.caution) + emotion.distress * emotion.arousal
+    alert = 0.06 * emotion.composure * (1 - decision.hesitation)
     face = max(
         (alert * (1 - 0.5 * bias), 5),
         (alarm * (1 + bias), 4),
-        (e.distress * (1 - e.arousal), 3),
-        (e.anger * (0.5 + traits.agency), 1),
+        (emotion.distress * (1 - emotion.arousal), 3),
+        (emotion.anger * (0.5 + traits.agency), 1),
     )[1]
-    blend = 0.25 + 0.55 * min(1, 0.7 * e.arousal + 0.3 * (1 - control) + e.fear + e.distress)
+    blend = 0.25 + 0.55 * min(
+        1, 0.7 * emotion.arousal + 0.3 * (1 - control) + emotion.fear + emotion.distress
+    )
     # FacialAnimationOverrideTime does not set pose duration
     duration = 0.6 + 1.4 * (0.6 * decision.hesitation + 0.4 * (1 - control)) * (
-        1 - 0.5 * a.familiarity
+        1 - 0.5 * appraisal.familiarity
     )
     willingness = decision.cooperation * (1 - decision.hesitation) * (1 - decision.avoidance)
     return face, blend, duration, willingness
@@ -66,7 +69,14 @@ def combat_timing(mind, now, emotion, decision=None):
     reserve = (mind.practice - 0.5) * 0.10 + (mind.character.personality.agency - 0.5) * 0.06
     return dict(
         turn=max(-20, round(100 * reserve - 20 * (1 - task.motor_stability))),
-        settle=min(38, round(36 * task.latency_cost - 120 * reserve)),
+        settle=max(
+            -16,
+            min(
+                38,
+                round(36 * task.latency_cost - 120 * reserve)
+                + 6 * level(mind.settings, "reaction"),
+            ),
+        ),
         tracking=-round(18 * (1 - task.attention_stability)),
         cone=cone,
     )
@@ -125,59 +135,68 @@ def proposal(mind, now, state, timing=None):
     strength = mind.influence(now, state)
     if not strength:
         return None
-    d = mind.current(now, state)
-    restraint = max(d.self_preservation, d.avoidance, d.withdrawal, d.hesitation)
-    factor = state.composure * (1 - restraint) * (0.5 + 0.5 * d.appraisal.control)
+    decision = mind.current(now, state)
+    restraint = max(
+        decision.self_preservation, decision.avoidance, decision.withdrawal, decision.hesitation
+    )
+    factor = state.composure * (1 - restraint) * (0.5 + 0.5 * decision.appraisal.control)
     traits = mind.character.personality
     # The Beta prior already tempers small samples
     bias = mind.bias * strength
-    face, blend, duration, willingness = expression(d, traits, bias)
+    face, blend, duration, willingness = expression(decision, traits, bias)
     duration += abs(bias) * ((2 if bias > 0 else 0.6) - duration)
     blend += abs(bias) * ((0.8 if bias > 0 else 0.25) - blend)
     duration = min(2, max(0.6, duration))
-    caution = d.self_preservation * (1 - d.appraisal.control)
+    caution = decision.self_preservation * (1 - decision.appraisal.control)
     willingness = (
-        max(
-            0,
-            willingness
-            + 0.15 * caution
-            - 0.12 * state.anger
-            - 0.12 * d.withdrawal
-            - 0.08 * mind.social,
-        )
-        * strength
+        willingness
+        + 0.15 * caution
+        - 0.12 * state.anger
+        - 0.12 * decision.withdrawal
+        - 0.08 * mind.social
     )
-    willingness = min(1, willingness)
-    result = dict(
-        recovery=factor, face=face, blend=blend, duration=duration, willingness=willingness
-    )
+    willingness = min(1, max(0, willingness) * strength)
+    result = dict(face=face, blend=blend, duration=duration)
     if mind.role == "suspect":
         result.update(
             timing
-            or combat_timing(mind, now, state, d)
-            or responsiveness(mind, now, state, strength, d.appraisal)
+            or combat_timing(mind, now, state, decision)
+            or responsiveness(mind, now, state, strength, decision.appraisal)
         )
         # Native morale controls suspect surrender
-        strain = mind.pressure * state.distress * (1 - d.appraisal.control)
-        result["willingness"] = min(
-            1, willingness + strength * strain * d.withdrawal * (1 - 0.5 * mind.resilience)
+        strain = mind.pressure * state.distress * (1 - decision.appraisal.control)
+        willingness = min(
+            1, willingness + strength * strain * decision.withdrawal * (1 - 0.5 * mind.resilience)
         )
+        resistance = (
+            0.065 * level(mind.settings, "aggression") * (1 - 0.6 * decision.self_preservation)
+        )
+        surrender = 0.09 * level(mind.settings, "surrender") - resistance
+        willingness = min(1, max(0, willingness + strength * surrender))
+        factor = min(1, factor * (1 + 0.20 * level(mind.settings, "morale")))
+    elif mind.role == "civilian":
+        willingness = min(
+            1, max(0, willingness + strength * 0.09 * level(mind.settings, "compliance"))
+        )
+    result.update(recovery=factor, willingness=willingness)
     pause = (
         0.78
-        + 0.62 * d.hesitation
-        + 0.42 * d.appraisal.uncertainty
+        + 0.62 * decision.hesitation
+        + 0.42 * decision.appraisal.uncertainty
         + 0.30 * state.anger
-        - 0.65 * result["willingness"]
-        - 0.32 * d.self_preservation
+        - 0.65 * willingness
+        - 0.32 * decision.self_preservation
         - 0.18 * mind.practice
     )
-    social_pause = mind.social_prior * traits.social_susceptibility * (1 - d.appraisal.control)
+    social_pause = (
+        mind.social_prior * traits.social_susceptibility * (1 - decision.appraisal.control)
+    )
     pause += strength * (
         social_pause
-        + mind.pause_prior * (0.55 + d.hesitation)
-        + 0.35 * mind.freeze * d.hesitation
-        + 0.28 * d.withdrawal
-        - 0.20 * d.appraisal.familiarity
+        + mind.pause_prior * (0.55 + decision.hesitation)
+        + 0.35 * mind.freeze * decision.hesitation
+        + 0.28 * decision.withdrawal
+        - 0.20 * decision.appraisal.familiarity
     )
     if mind.role == "civilian":
         returning = mind.travelling and mind.interrupted is not None and mind.stage == "calm"
@@ -188,14 +207,26 @@ def proposal(mind, now, state, timing=None):
             + 0.21 * mind.place_pressure
             - 0.24 * mind.place
         )
+        readiness = (
+            willingness
+            + decision.initiative
+            - decision.avoidance
+            - decision.withdrawal
+            - decision.hesitation
+            - mind.pause_prior * (1 - mind.practice)
+        )
         if returning:
             pause -= 0.28 * state.composure
+            readiness += 0.42 * state.composure
+        elif mind.travelling:
+            readiness -= 0.35 * max(0.0, routine)
+        result["orient"] = round(12 * strength * max(-1, min(1, readiness)))
     result["pause"] = round(1000 * max(0.32, min(2.1, pause)))
     urgency = (
-        d.avoidance
+        decision.avoidance
         + state.fear
         + mind.social
-        - d.hesitation
+        - decision.hesitation
         - state.composure
         + traits.affiliation
         - 0.5
@@ -203,29 +234,16 @@ def proposal(mind, now, state, timing=None):
     result["help"] = round(
         16 * strength * max(-1, min(1, mind.pause_prior - urgency - social_pause))
     )
-    if mind.role == "civilian":
-        readiness = (
-            willingness
-            + d.initiative
-            - d.avoidance
-            - d.withdrawal
-            - d.hesitation
-            - mind.pause_prior * (1 - mind.practice)
-        )
-        if returning:
-            readiness += 0.42 * state.composure
-        elif mind.travelling:
-            readiness -= 0.35 * max(0.0, routine)
-        result["orient"] = round(12 * strength * max(-1, min(1, readiness)))
     if mind.can_cower:
         freeze = (
-            d.hesitation
+            decision.hesitation
             + state.fear
             + state.distress
             + mind.pressure * 0.5
-            - d.initiative
+            - decision.initiative
             - willingness
             + 0.25 * mind.freeze
+            - (0.2 * level(mind.settings, "flight") if mind.role == "civilian" else 0)
         )
         result["cower"] = round(20 * max(-1, min(1, freeze)) * strength)
     return result

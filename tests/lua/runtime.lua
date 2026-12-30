@@ -1232,6 +1232,7 @@ if scenario == "diagnostics" then
             if line:find("\"moraleHistory\"") then
                 emitted = emitted + 1
                 assert(line:find("\"Yell\""))
+                assert(line:find("\"previousMorale\":0") and line:find("\"previousStress\":3"))
             end
         end
         assert(emitted == 1)
@@ -1341,6 +1342,7 @@ local function noop() end
 local function yes() return true end
 local events, saved, loops, readers, keys, hooks = {}, {}, {}, {}, {}, {}
 local loaders = {}
+local beforeTravel
 ---@type table<string, table|function|boolean>
 local loaded = { UEHelpers = {} }
 local env = setmetatable({
@@ -1366,6 +1368,8 @@ local env = setmetatable({
     end,
     CancelDelayedAction = function(n) loops[n] = false end,
     LoopAsync = function(_, fn) readers[#readers + 1] = fn end,
+    RegisterLoadMapPreHook = function(fn) beforeTravel = fn end,
+    RegisterLoadMapPostHook = noop,
 }, { __index = _G })
 function env.require(name)
     if loaded[name] then return loaded[name] end
@@ -1391,6 +1395,21 @@ assert(not loops[1] and readers[1]() and loops[2] and old ~= loaded["core/sessio
 assert(not oldMetrics.ready and not next(old.previous) and not old.channel.candidate)
 local fields = loaded["npc/sampling"]({}, {}, 1, false, nil)
 assert(fields:find("\"eligibleIds\":[]", 1, true))
+do
+    local reads = 0
+    local pawn = {
+        K2_GetActorLocation = function()
+            reads = reads + 1
+            return { X = 600, Y = 0, Z = 0 }
+        end,
+    }
+    local seen = { { pawn = pawn, stage = "calm", npc = { role = "civilian" } } }
+    local sample = loaded["npc/sampling"]
+    loaded["core/session"].settings = { memory = 0 }
+    assert(not sample(seen, {}, 1, false):find("\"places\"") and reads == 0)
+    loaded["core/session"].settings = nil
+    assert(sample(seen, {}, 2, false):find("1/0/0") and reads == 1)
+end
 local life, helpers, telemetry =
     loaded["core/session"], loaded["core/helpers"], loaded["core/telemetry"]
 local channel, npc = life.channel, { role = "swat", id = 1, key = "pawn", retired = {} }
@@ -1412,7 +1431,9 @@ local function send(seq, token, session)
     }
     poll()
 end
+channel.tick = { seq = 18, session = "s", token = "t", time = os.time(), started = 9 }
 send(18)
+assert(events.frameReceived == 1 and not channel.tick)
 local first = npc.shadow
 channel.incoming.stamp = os.time() - 2
 send(18)
@@ -1488,6 +1509,31 @@ local function actor(address)
             if name:match("^Is") then return no end
         end,
     })
+end
+do
+    local c, p, world = actor(80), actor(81), actor(82)
+    c.Pawn, p.Controller = p, c
+    c.IsA, p.IsA, p.IsDeadOrUnconscious = yes, yes, yes
+    c.GetWorld = function() return world end
+    p.GetWorld, p.Stress, p.CombatState = c.GetWorld, 2, 1
+    local previous, emit, name = life.previous, telemetry.emit, life.worldName
+    life.previous, life.worldName = {}, "\"Mission\""
+    local lines = {}
+    telemetry.emit = function(event, data) lines[#lines + 1] = event .. data end
+    local function scan()
+        local seen = {}
+        assert(loaded["npc/observation"].character(c, 82, "swat", seen, false, {}, {}))
+        life.previous = seen
+    end
+    scan()
+    scan()
+    assert(#lines == 1 and lines[1]:match("^character"))
+    p.CombatState = 2
+    scan()
+    assert(#lines == 2 and lines[2]:find("\"combatState\":2"))
+    assert(lines[2]:find("\"previousStress\":2") and not lines[2]:find("\"morale\""))
+    life.previous, telemetry.emit, life.worldName = previous, emit, name
+    life.ids, life.nextId = {}, 0
 end
 local function combatant(id)
     local c, p, a, t = actor(id), actor(id + 10), actor(id + 20), actor(id + 30)
@@ -1627,4 +1673,30 @@ local replacement = actor(99)
 replacement.Pawn, p2.Controller = p2, replacement
 assert(recover(replacement, p2, s2))
 assert(p2.FocusTurnSpeed == 10 and p2.TurnDegreesPerSecond == 80)
+local resets = {}
+env.HFSettings = function(request)
+    if request == "end" or request == "travel" then resets[#resets + 1] = request end
+end
+loaded["core/lifecycle"].travel()
+beforeTravel()
+assert(table.concat(resets, " ") == "end travel")
+do
+    local attempts = {}
+    env.RegisterHook = function(path)
+        local name = path:match(":(%w+)$")
+        attempts[name] = (attempts[name] or 0) + 1
+        if name == "DoCommand" and attempts[name] <= 5 then return -1 end
+        if name == "GiveStackUpCommand" and attempts[name] == 1 then return nil end
+        return 1
+    end
+    loaded["swat/commands"] = nil
+    local commands = env.require("swat/commands")
+    for _, seconds in ipairs({ 2, 6, 14, 30, 61 }) do
+        commands.ensureHooks(seconds)
+        assert(not life.orders.orderHooks)
+    end
+    commands.ensureHooks(62)
+    assert(life.orders.orderHooks and attempts.DoCommand == 6)
+    assert(attempts.OnOpen == 1 and attempts.GiveStackUpCommand == 2)
+end
 print("Ordered frames, reconnect, elapsed persistence, restoration and clamp quarantine passed")

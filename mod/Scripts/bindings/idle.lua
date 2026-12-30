@@ -4,17 +4,28 @@ local channel, orders, metrics, helpers, telemetry, eligibility, commandState, t
 --@end
 local function idleOfficer(entry, side, manager, address, player, moving, now)
     local c, p, npc = entry.controller, entry.pawn, entry.npc
+    if
+        not helpers.inWorld(c, address)
+        or not helpers.inWorld(p, address)
+        or not helpers.possesses(c, p)
+    then
+        return "officer unavailable"
+    end
     if c:GetActivityQueueCount() ~= 0 then return "queued command", true end
+    local activity, intent = c.CurrentActivity, orders.intents[side]
+    local bound = npc.directive and npc.directive.intent == intent and not npc.directive.ended
+    if bound and npc.directive.purpose ~= "formation" then return "player command", true end
+    if not helpers.fallingIn(activity, c, p) then
+        local active = intent and now - intent.time <= 45
+        return "native activity", active and not (intent.name or ""):match("^FallIn")
+    end
     if entry.stage == "unknown" then return "targeting unavailable" end
     if entry.stage ~= "calm" or entry.recentEnemy then return "officer engaged" end
     if not entry.eligible or npc.condition and npc.condition.unavailable then
         return "officer unavailable"
     end
     if
-        not helpers.inWorld(c, address)
-        or not helpers.inWorld(p, address)
-        or not helpers.possesses(c, p)
-        or c.bStopDecisionMaking ~= false
+        c.bStopDecisionMaking ~= false
         or p.bIsWaiting ~= false
         or p:IsPlayingCarryAnims() ~= false
         or p.bIsPairedInteractionPlaying ~= false
@@ -24,12 +35,6 @@ local function idleOfficer(entry, side, manager, address, player, moving, now)
         or npc.work == "working"
     then
         return "officer occupied"
-    end
-    local activity, intent = c.CurrentActivity, orders.intents[side]
-    if not helpers.fallingIn(activity, c, p) then
-        local active = intent
-            and (now - intent.time <= 45 or npc.directive and not npc.directive.ended)
-        return "native activity", active and not (intent.name or ""):match("^FallIn")
     end
     local idle = c:IsActivelyMovingOnPath() == false
     if not idle and npc.work ~= "travel" then return "formation adjusting" end
@@ -117,7 +122,7 @@ local function opportunity(seen, address, now, player)
         or mask ~= orders.readySides and (mask & (orders.readySides or 0)) == 0
         or now - (orders.lastReady or now) > 1.5
     then
-        orders.readyTeam, orders.readySides, orders.readyAt = eligible, mask, now
+        orders.readyTeam, orders.readyAt = eligible, now
         HFWork("idle " .. now .. " 0")
     end
     orders.readySides, orders.lastReady = mask, now
@@ -146,9 +151,8 @@ local function availableSides(job, seen, address, now, player)
     if not now then return false end
     local wing = job.wing
     if job.task then
-        if wing and wing.task or not wing and (job.team ~= 5 or now < job.nextSearch) then
-            return true
-        end
+        if wing and wing.task then return true end
+        if not wing and (job.team ~= 5 or now < job.nextSearch) then return true end
     end
     local team, manager, free = idleTeam(seen, address, player, now)
     if not free or team ~= job.team or not helpers.same(manager, job.manager) then

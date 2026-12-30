@@ -86,6 +86,10 @@ class ObservationClock:
         return self.now
 
 
+def adjusted(row):
+    return row.get("adjustmentSeq") is not None or row.get("stressSource") not in (None, "native")
+
+
 def native_fields(row):
     return ("stress",) if row.get("role") == "swat" else ("morale", "stress")
 

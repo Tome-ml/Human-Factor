@@ -5,7 +5,7 @@ from human_factor.data.psychology import CONDITION, CONTEXT, DEMAND, ENCOUNTERS
 from semblance import Expectation
 
 from .behavior import duties
-from .observations import DUTIES, reading, valid_index
+from .observations import DUTIES, adjusted, reading, valid_index
 
 STRESS_CUES = {"aggressiveStimulus": "exposure rise", "officerPressure": "pressure rise"}
 PLAYER, RESPONSE, WITNESS = "aggressive noise", "own flight", "seen flight"
@@ -94,12 +94,7 @@ def evidence(mind, row, now):
     attempt = event in ATTEMPTS
     if attempt and row.get("unchanged") is True and row.get("confirmed") is False:
         return {"updated": False, "rejection": "verified unchanged"}
-    if (
-        attempt
-        or row.get("adjustmentSeq") is not None
-        or row.get("stressSource") not in (None, "native")
-        or (event == "character" and row.get("influenced") is True)
-    ):
+    if attempt or adjusted(row) or (event == "character" and row.get("influenced") is True):
         action, proposal = row.get("action"), row.get("proposalSeq")
         if action == "face":
             mind.expressed = True
@@ -108,13 +103,11 @@ def evidence(mind, row, now):
             if (event in ("responseAttempt", "paceAttempt") or action == "cowerDuration") and (
                 row.get("callOk") is True and row.get("confirmed") is True and valid_index(proposal)
             ):
-                mind.temporary[proposal] = (
-                    "MaxWalkSpeed"
-                    if event == "paceAttempt"
-                    else "CivilianCowerActivityDuration"
-                    if action == "cowerDuration"
-                    else action
-                )
+                if event == "paceAttempt":
+                    action = "MaxWalkSpeed"
+                elif action == "cowerDuration":
+                    action = "CivilianCowerActivityDuration"
+                mind.temporary[proposal] = action
             elif event != "character" or not mind.influenced:
                 mind.lasting = True
             mind.influenced = True
@@ -134,7 +127,7 @@ def evidence(mind, row, now):
         for key in expired:
             del mind.forecasts[key]
 
-    if mind.stage in ("inactive", "unknown") or mind.protected:
+    if not mind.character.learning or mind.stage in ("inactive", "unknown") or mind.protected:
         cancelled = list(mind.forecasts)
         mind.forecasts.clear()
         if cancelled:
@@ -437,7 +430,8 @@ def work_outcome(state, row, log=None):
         and row.get("reason") not in ("activity released", "obstructed")
     ):
         return None
-    mind.character.learn(key, interrupted, retention=RETENTION)
+    if mind.character.learning:
+        mind.character.learn(key, interrupted, retention=RETENTION)
     if log is not None:
         outcome = dict(
             session=session, seq=index, source="adminOutcome", **assignment, interrupted=interrupted

@@ -60,6 +60,10 @@ local env = setmetatable({
     IsValidDelayedActionHandle = function(n) return not not loops[n] end,
     RegisterLoadMapPreHook = function(fn) pre = fn end,
     RegisterLoadMapPostHook = function(fn) post = fn end,
+    HFSettings = function(request)
+        if request:match("^begin ") then return "enabled=1 mode=0 metrics=0 studying=0" end
+        return ""
+    end,
     HFHealth = function(value) health[#health + 1] = value end,
     CreateInvalidObject = function()
         return { IsValid = function() return false end }
@@ -499,6 +503,15 @@ do
     }
     opportunity({ missing, seen[1] }, 0, 0, player)
     assert(orders.readySides == 1 and not missing.idle)
+    controller.GetActivityQueueCount, controller.CurrentActivity = zero, object(9)
+    missing.npc.work = "working"
+    orders.intents[1] = { name = "DoArrestTarget", time = 0, frame = 1 }
+    seen[1].npc.formedAfter = 1
+    opportunity({ seen[1] }, 0, 0, player)
+    assert(orders.readySides == 1)
+    opportunity({ seen[1], missing }, 0, 0, player)
+    assert(orders.readySides == 0, "A free partner must not override a player assignment")
+    orders.intents[1], seen[1].npc.formedAfter = nil, nil
 end
 seen[1].npc.work = "waiting"
 for t = 0, 1, 0.5 do
@@ -925,6 +938,24 @@ assert(not session.session)
 loops[2]()
 loops[2]()
 assert(#loops == 2 and session.mission == 5 and session.channel.adaptive)
+do
+    local settings, attempts = env.HFSettings, 0
+    env.HFSettings = function(request)
+        if request:match("^begin ") then attempts = attempts + 1 end
+    end
+    pre()
+    post()
+    loops[2]()
+    loops[2]()
+    assert(attempts == 1 and session.settings.enabled == 0)
+    assert(not session.channel.adaptive and orders.mode == "player-directed")
+    env.HFSettings = settings
+    pre()
+    post()
+    loops[2]()
+    loops[2]()
+    assert(session.settings.enabled == 1 and session.channel.adaptive)
+end
 assert((#health > 0) == (arg[2] == "1"))
 scenario("runtime", "diagnostics", {
     helpers = helpers,

@@ -93,6 +93,10 @@ local function leave(reason, temporary, superseded)
             helpers.attempt(HFHealth, "retired " .. reason)
         end
         --@end
+        if HFSettings and not superseded then
+            helpers.attempt(HFSettings, life.loading and "travel" or "end")
+        end
+        life.settings, life.measuring, life.studying = nil, nil, nil
         suspended = nil
         channel.accepted, channel.candidate = nil, nil --@reference
         if not superseded and HFWork then helpers.attempt(HFWork, "reset 0") end
@@ -157,6 +161,8 @@ local function react(entry, localPawn)
     end
 end
 
+local function conscious(pawn) return pawn:IsDeadOrUnconscious() == false end
+
 local function gameTime(system, world)
     return system:GetGameTimeInSeconds(world)
 end
@@ -194,10 +200,20 @@ local function poll(snapshot)
         end
         --@end
         --[[@native
+        local config = helpers.attempt(HFSettings, "begin " .. name) or ""
+        local values = {}
+        for key, value in config:gmatch("(%w+)=(%d+)") do values[key] = tonumber(value) end
+        if not values.enabled or not values.mode or not values.metrics or not values.studying then
+            helpers.attempt(HFSettings, "end")
+            values = { enabled = 0 }
+            print("[Human Factor] Settings unavailable. Skipping this mission.\n")
+        end
+        life.settings = values
+        life.measuring, life.studying = values.metrics == 1, values.studying == 1
         if life.mission == 0 then HFWork("reset 0") end
-        local mode = helpers.attempt(HFWork, "mode 0")
+        local mode = values.enabled == 1 and helpers.attempt(HFWork, "mode 0")
         orders.mode = (mode == "autonomous" or mode == "assisted") and mode or "player-directed"
-        print("[Human Factor] SWAT " .. orders.mode .. " / autonomy.txt " ..
+        print("[Human Factor] SWAT " .. orders.mode .. " / gameplay settings " ..
             (helpers.attempt(HFWork, "config 0") or "unavailable") .. "\n")
         --]]
         life.mission = life.mission + 1
@@ -216,6 +232,7 @@ local function poll(snapshot)
         now = math.max(life.gameSeconds, now)
     end
     life.gameSeconds = now
+    if life.settings and life.settings.enabled == 0 then return end
     commands.ensureHooks(now)
     if snapshot == nil then snapshot = bridge.shadowPoll() end
     life.sightCache, life.archetypes = {}, {}
@@ -299,10 +316,7 @@ local function poll(snapshot)
         local npc = entry.npc
         restoration.checkPose(npc, entry.pawn)
         npc.task = nil --@debug
-        if
-            npc.role == "swat"
-            and helpers.attempt(function() return entry.pawn:IsDeadOrUnconscious() == false end)
-        then
+        if npc.role == "swat" and helpers.attempt(conscious, entry.pawn) then
             local work
             if npc.officerKind == "squad" and life.enabled and not scanError and not snapshot then
                 work = telemetry.readField(
@@ -311,7 +325,8 @@ local function poll(snapshot)
                     entry.controller,
                     entry.pawn,
                     npc,
-                    now
+                    now,
+                    entry
                 )
             end
             if not snapshot and npc.work ~= work then
@@ -548,10 +563,11 @@ local function poll(snapshot)
     end
 
     for _, entry in pairs(seen) do
-        if entry.npc.officerKind == "squad" and not scanError and not snapshot and localPawn then
+        local npc = entry.npc
+        if npc.officerKind == "squad" and not scanError and not snapshot and localPawn then
             navigation.step(entry, manager, now)
-        else
-            navigation.release(entry.npc)
+        elseif npc.watch or npc.recovery or npc.routeEdit then
+            navigation.release(npc)
         end
     end
     if workStart then telemetry.workTime(workStart) end --@debug

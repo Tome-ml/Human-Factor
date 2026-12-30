@@ -263,13 +263,9 @@ def summary(values):
 
 def display_recording(r):
     def fmt(value):
-        return (
-            "unavailable"
-            if value is None
-            else f"{value:.3g}"
-            if isinstance(value, float)
-            else str(value)
-        )
+        if value is None:
+            return "unavailable"
+        return f"{value:.3g}" if isinstance(value, float) else str(value)
 
     def means(items):
         return "   ".join(f"{k} {fmt(v['mean']) if v else 'unavailable'}" for k, v in items.items())

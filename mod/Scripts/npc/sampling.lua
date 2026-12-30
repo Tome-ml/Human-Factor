@@ -244,8 +244,10 @@ return function(seen, observers, now, snapshot, scanError)
             and not entry.npc.protected
             and entry.stage ~= "inactive"
         then
-            local place = helpers.attempt(gridCell, id, entry.pawn)
-            if place then places[#places + 1] = place end
+            if not life.settings or life.settings.memory ~= 0 then
+                local place = helpers.attempt(gridCell, id, entry.pawn)
+                if place then places[#places + 1] = place end
+            end
             if
                 entry.eligible
                 and helpers.attempt(eligibility.civilianTravel, entry.controller, entry.pawn)

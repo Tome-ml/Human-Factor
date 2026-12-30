@@ -8,7 +8,7 @@
 #include <utility>
 
 namespace hf {
-void Coordination::loadMode(const std::filesystem::path &directory) {
+void Coordination::load_mode(const std::filesystem::path &directory) {
     mode = "autonomous";
     config = "directory unavailable";
     if (directory.empty())
@@ -57,6 +57,7 @@ std::string Coordination::evaluate(std::string_view request) {
         return {};
     if (op == "reset") {
         Coordination fresh;
+        fresh.initiative = initiative;
         fresh.mode = std::move(mode);
         fresh.config = std::move(config);
         *this = std::move(fresh);
@@ -90,14 +91,15 @@ std::string Coordination::idle(double now, std::istream &in) {
     if (active != team || now < last || now - last > 1.5) {
         samples = 1;
         since = now;
-    } else if (now > last && samples < 3) {
+    } else if (now > last && samples < 5) {
         ++samples;
     }
     last = now;
     team = active;
-    if (!active || samples < 3 || now - since < 1 || now < next || now - command < 2)
+    if (!active || samples < std::max(2, 3 - initiative) || now - since < 1 - .25 * initiative ||
+        now < next || now - command < 2)
         return {};
-    next = now + 2;
+    next = now + 2 - .4 * initiative;
     samples = 0;
     since = now;
     return "start";
@@ -136,11 +138,11 @@ std::string Coordination::choose(double now, std::istream &in) const {
     std::optional<Candidate> evidence, people;
     double cost, created, load;
     int task, officer, dependency, id, specialty, experience, last_owner, nearby;
-    std::string cell, failedFrom;
+    std::string cell, failed_from;
     RoutePosition goal{};
     while (in >> std::ws && !in.eof()) {
         if (!(in >> id >> kind >> task >> officer >> cost >> created >> dependency >> load >>
-              specialty >> experience >> last_owner >> nearby >> cell >> failedFrom) ||
+              specialty >> experience >> last_owner >> nearby >> cell >> failed_from) ||
             !point(goal) || !std::isfinite(cost) || !std::isfinite(created) || !std::isfinite(load))
             return {};
         cost += load * 58;
@@ -150,7 +152,7 @@ std::string Coordination::choose(double now, std::istream &in) const {
             cost += 110;
         if (auto from = routes.current(officer, now)) {
             double route = routes.estimate(from->cell, cell, now);
-            if (failedFrom == from->cell)
+            if (failed_from == from->cell)
                 route -= 125;
             cost += nearby * 38.;
             cost -= route;

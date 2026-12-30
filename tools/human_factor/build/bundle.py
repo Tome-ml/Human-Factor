@@ -37,7 +37,7 @@ FORBIDDEN = (
     HFDevelopmentFrame considerationWeights combatNative perceptionStatus controllerClass
     sightReport coneReason aimErrorDeg firstShotSpread appliedPercent
     ModifierKey Ctrl+F ui/ ManualShadow manualEnd npc.manual DeveloperPanel OverlayVisible
-    refreshOverlay detachPanel LineTraceSingle StaticConstructObject cinematic SetRenderOpacity
+    refreshOverlay detachPanel LineTraceSingle cinematic SetRenderOpacity
     LetterSpacing hitOwner stressResponse
     stallSeconds spatialCoverage spatialVisit finishWatch moraleLifecycle NotifyOnNewObject
     learningChanged lastActivity paceText npc.proposal npc.applied npc.failed npc.task
@@ -60,14 +60,13 @@ def module_order(lua):
         not names
         or set(names) != modules
         or len(names) != len(modules)
-        or any(not re.fullmatch(r"(core|swat|npc|ui)/[a-z_]+", name) for name in names)
+        or any(not re.fullmatch(r"(core|swat|npc|ui|menu)/[a-z_]+", name) for name in names)
     ):
         raise ValueError("Missing, duplicate or invalid UE4SS modules")
     return names
 
 
 def compose(path, dev, bindings):
-    # Inlined bindings capture locals
     selected = {"native", "debug", "development"} if dev else {"native", "production"}
     end = None
     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
@@ -89,6 +88,7 @@ def compose(path, dev, bindings):
             if binding not in bindings:
                 raise ValueError(f"Missing or duplicate binding at {path}:{number}")
             bindings.remove(binding)
+            # Bindings need the enclosing module's locals
             yield from compose(binding, dev, bindings)
         elif text.startswith(("--@", "--[[@")):
             if end or text not in {
@@ -119,6 +119,9 @@ def check(blob, development=False):
         b"HFSubmit",
         frame,
         b"HFWork",
+        b"HFSettings",
+        b"W_Options_UE5_C",
+        b"StaticConstructObject",
         b"HFCombatLayout",
         b"HFShotConeScale",
         b"RegisterCustomProperty",

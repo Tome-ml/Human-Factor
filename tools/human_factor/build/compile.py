@@ -33,18 +33,27 @@ DIST = ROOT / "dist"
 
 
 def arguments(argv):
-    parser = argparse.ArgumentParser(prog="build.ps1", allow_abbrev=False)
+    parser = argparse.ArgumentParser(
+        prog="build.ps1",
+        description="Build Human Factor for Windows x64.",
+        epilog="Missing mappings can start the game. Supply -Mappings with a build 155543 .usmap.",
+        allow_abbrev=False,
+    )
     for key in ("install", "launch", "development", "local", "clean", "probe", "preferences"):
         parser.add_argument("--" + key, action="store_true")
+    parser.add_argument("--research", action="store_true", help="Build the approved opt-in client")
     mode = parser.add_mutually_exclusive_group()
     for key in ("verify", "rollback", "analyze", "pakonly"):
         mode.add_argument("--" + key, action="store_true")
     for key in ("game", "repak", "uassetgui", "mappings", "jmap", "defaults", "cmake", "review"):
         parser.add_argument("--" + key, type=Path)
     args = parser.parse_args(argv)
+    production = not (args.development or args.analyze or args.rollback or args.probe)
+    if args.research and not production:
+        parser.error("-Research applies to production builds and verification only")
     if args.preferences and not args.analyze:
         parser.error("-Preferences requires -Analyze")
-    if args.review and (args.development or args.analyze or args.rollback or args.probe):
+    if args.review and not production:
         parser.error("-Review applies to production distributions only")
     if args.pakonly and any(v for k, v in vars(args).items() if k not in ("pakonly", "repak")):
         parser.error("-PakOnly packs the repository files and accepts only -Repak")
@@ -134,7 +143,7 @@ def cmake(given):
 
 
 def runtime(args, sha, dirty, config, tmp, source):
-    if sha and not args.local and not args.clean:
+    if sha and not args.local and not args.clean and not args.research:
         try:
             if dirty:
                 raise artifacts.Unavailable("Uncommitted source changes")
@@ -160,7 +169,7 @@ def runtime(args, sha, dirty, config, tmp, source):
     cmake(args.cmake)
     work = tmp if args.clean else ROOT / "build"
     sdk = release.compile_sdk(source, release.sdk_work(source, work))
-    build = release.compile_runtime(sdk, work, CACHE, args.development)
+    build = release.compile_runtime(sdk, work, CACHE, args.development, research=args.research)
     return build, artifacts.manifest(build, build / "mod", sha, config, source)
 
 
@@ -300,14 +309,20 @@ def build(args, tmp):
     source = acquire.local_semblance(Path(os.environ["SEMBLANCE_ROOT"]))
     config = "development" if args.development else "production"
     WORK.mkdir(parents=True, exist_ok=True)
-    if not args.development and not args.review and (HOME / "review.json").is_file():
-        args.review = HOME / "review.json"
-    if args.review and not source.pinned:
+    review_path = HOME / "review.json"
+    if not args.development and not args.review and review_path.is_file():
+        args.review = review_path
+    if (args.review or args.research) and not source.pinned:
         raise ValueError("Player releases require the pinned Semblance source")
     review = release.approval(args.review) if args.review else None
     name = release.distribution_name(args.development, review)
+    receipt_name = config if review or args.development else "private"
+    if args.research:
+        receipt_name += "-research"
+        if not review:
+            name += "-research"
     target = DIST / f"{name}.zip"
-    receipt = WORK / ("private.json" if not review and not args.development else f"{config}.json")
+    receipt = WORK / f"{receipt_name}.json"
     if args.verify:
         print("[2/6] Checking existing", target)
         record = json.loads(receipt.read_bytes())
@@ -315,6 +330,7 @@ def build(args, tmp):
         expected = artifacts.identity(sha, config, source)
         if (
             record["sourceChanges"] != dirty
+            or record.get("research", False) != args.research
             or any(meta.get(k) != v for k, v in expected.items())
             or record["archive"] != release.verify_archive(target, record["files"])
         ):
@@ -350,6 +366,10 @@ def build(args, tmp):
         from_archive=args.verify,
     )
     distribution.dependencies(game, files)
+    if args.research:
+        dll = files[release.MOD + "dlls/main.dll"]
+        if b"winhttp.dll" not in dll.lower() or "research.tome.ml".encode("utf-16-le") not in dll:
+            raise ValueError("Approved player client lacks the research transport")
     hashes = release.file_hashes(files)
     if hashes[release.PAK] != audit["sha256"]:
         raise ValueError("Package changed during assembly")
@@ -365,6 +385,8 @@ def build(args, tmp):
         record = dict(
             runtime=meta, sourceChanges=dirty, files=hashes, archive=digest, private=review is None
         )
+        if args.research:
+            record["research"] = True
         acquire.write_changed(receipt, json.dumps(record, indent=2))
     origin = f"Commit {sha}" if sha else f"Source SHA-256 {dirty}"
     if sha and dirty:

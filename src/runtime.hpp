@@ -67,12 +67,22 @@ inline const string direction = "next active stress change", player = "aggressiv
                     expression = "seen distress vs hesitation",
                     freeze = "stationary vs moving hesitation";
 
+const Json &resolve(const string &world);
+
+struct Tuning {
+    bool learning = true, memory = true, social = true;
+    int variation = 0, aggression = 0, preservation = 0, stress = 0, surrender = 0, reaction = 0,
+        hesitation = 0, morale = 0, compliance = 0, panic = 0, flight = 0, influence = 0,
+        recovery = 0, spacing = 0;
+    Tuning() = default;
+    explicit Tuning(const Json &);
+};
+
+struct Metrics;
 struct Forecast {
     int seq;
     double issued, window, anchor;
-#ifdef HF_DEVELOPMENT
     double prediction = 0, uncertainty = 0;
-#endif
 };
 struct Scene {
     double control = 0, uncertainty = 0, reassurance = 0, recovery = 0;
@@ -96,6 +106,8 @@ struct Mind {
     struct Tick {
         bool eligible = false, exposed = false, engaged = false, contact = false, moving = false;
     } tick;
+    Tuning tuning;
+    Metrics *metrics = nullptr;
     string role, profile;
     double practice = 0, resilience = 0, patience = 0, tolerance = .5, weapon_skill = -1.;
     Character character;
@@ -131,7 +143,7 @@ struct Mind {
     Json attribution, evidence_log;
     Json sample(int actor, double now, int seq) const;
 #endif
-    Mind(string id, string role);
+    Mind(string id, string role, Tuning = {});
     void event(const Json &, double now, int actor, const string &sender);
     void identify(const Json &, double);
     void arrive(const Json &, double);
@@ -146,13 +158,18 @@ struct Mind {
     double scene_weight(double) const;
     Appraisal appraisal(double now, const Emotion &) const;
     Decision current(double now, const Emotion &) const;
-    Performance task(double now, const Emotion &) const;
+    Performance task(const Appraisal &, const Emotion &) const;
+    Performance task(double now, const Emotion &emotion) const {
+        return task(appraisal(now, emotion), emotion);
+    }
     Proposal propose(const Emotion &, double now) const;
     void append_frame(string &out, int actor, double now, const Emotion &) const;
 };
 
 class Runtime {
     static constexpr auto max_actors = 512u;
+    Tuning tuning;
+    bool enabled = true;
     std::map<int, Mind> actors;
     std::deque<string> retired;
     string session;
@@ -178,12 +195,16 @@ class Runtime {
 public:
     static constexpr auto max_sample_bytes = 262144u;
     static constexpr auto max_preference_bytes = 8192u;
+    Metrics *metrics = nullptr;
+    void clear_actors();
+    void configure(const Json &values);
     bool observe(const Json &row);
     string frame();
     string save() const;
     void restore(std::string_view);
     bool dirty() const { return changed; }
     void saved() { changed = false; }
+    auto &minds() { return actors; }
     const auto &minds() const { return actors; }
 #ifdef HF_DEVELOPMENT
     int learned = 0, proposals = 0;

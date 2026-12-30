@@ -290,7 +290,23 @@ local function applyFrame(frame, pulse)
             npc.shadow = nil
         end
     end
-    return count --@debug
+    --@debug
+    if pulse and count > 0 then
+        local delay = helpers.elapsed(pulse)
+        telemetry.emit(
+            "frameReceived",
+            ",\"tickSeq\":"
+                .. pulse.seq
+                .. ",\"frameSeq\":"
+                .. frame.seq
+                .. ",\"actors\":"
+                .. count
+                .. ",\"roundTripGameMs\":"
+                .. helpers.number(delay and delay * 1000)
+        )
+    end
+    return count
+    --@end
 end
 
 --@reference
@@ -369,25 +385,21 @@ local function shadowPoll()
     else
         frame = nil
     end
-    if not frame then
-        if channel.connected then
-            if life.session and metrics.ready then telemetry.emit("staleFrame") end
-            print("[Human Factor] Semblance offline\n")
-        end
-        if channel.adaptive then
-            setMode(false)
-        else
-            applyFrame()
-        end
-        channel.disconnect()
-        return wake
+    if frame then
+        channel.incoming = frame
+    elseif channel.connected then
+        if life.session and metrics.ready then telemetry.emit("staleFrame") end
+        print("[Human Factor] Semblance offline\n")
     end
-    channel.incoming = frame
-    if channel.connected ~= frame.token then
+    if not frame or channel.connected ~= frame.token then
         if channel.adaptive then
             setMode(false)
         else
             applyFrame()
+        end
+        if not frame then
+            channel.disconnect()
+            return wake
         end
         channel.connected, channel.reportedSession, channel.tick = frame.token, nil, nil
         print("[Human Factor] Semblance connected\n")
@@ -408,20 +420,6 @@ local function shadowPoll()
         channel.tick = nil
     end
     local count = applyFrame(frame, pulse)
-    if pulse and count > 0 then
-        local delay = helpers.elapsed(pulse)
-        telemetry.emit(
-            "frameReceived",
-            ",\"tickSeq\":"
-                .. pulse.seq
-                .. ",\"frameSeq\":"
-                .. frame.seq
-                .. ",\"actors\":"
-                .. count
-                .. ",\"roundTripGameMs\":"
-                .. helpers.number(delay and delay * 1000)
-        )
-    end
     if
         count > 0
         and frame.auto

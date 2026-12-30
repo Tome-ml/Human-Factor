@@ -286,6 +286,7 @@ function Assistance:options(job, team, reserved, people, address, player, now, o
                 local t = record.task
                 if
                     not t
+                    or job.automatic and job.settings and job.settings[t.kind] == 0
                     or job.unsupported[t.kind]
                     or t.kind == "report" and not job.reportsAvailable
                     or t.reserved
@@ -332,7 +333,7 @@ local methods = {
 
 function Assistance:choice(job, seen, address, player, now, target, kind)
     local team, reserved, hold, people = Crew.scan(self.api, job, seen, address, now)
-    if not team or hold then return end
+    if hold then return end
     local options = self:options(job, team, reserved, people, address, player, now)
     local chosen, other
     for _, pair in ipairs(options) do
@@ -439,9 +440,11 @@ function Assistance:dispatch(job, pair, now, address, learned, frame)
     local order = t.order
     job.orders = job.orders + 1
     local ok, result = pcall(function()
-        if t.kind == "collect" then return job.manager:GiveCollectEvidenceCommand(actor, side) end
-        if t.kind == "report" then return job.manager:GiveReportTargetCommand(actor, side) end
-        return job.manager:GiveRestrainCommand(actor, side, actor:K2_GetActorLocation())
+        local manager = job.manager
+        if t.kind == "restrain" then
+            return manager[method](manager, actor, side, actor:K2_GetActorLocation())
+        end
+        return manager[method](manager, actor, side)
     end)
     ok = ok and result ~= false
     if ok and job.automatic and api.dispatched and ownsJob(self, job) then api.dispatched(side) end
@@ -497,7 +500,7 @@ function Assistance:advance(job, seen, address, now, player, frame)
     end
     if not job.task and now < job.nextSearch then return end
     local team, reserved, hold, people = Crew.scan(api, job, seen, address, now)
-    if not team or not next(team) then return "team unavailable" end
+    if not next(team) then return "team unavailable" end
     if job.task then self:observe(job, team, reserved, now, address) end
     if job.automatic and job.completed > 0 then return "verified" end
     if not job.persistent and job.completed >= 3 then return "request complete" end
@@ -519,7 +522,7 @@ function Assistance:advance(job, seen, address, now, player, frame)
     if surveyed then self.tasks:expire(now) end
     if job.task then return end
     if hold then
-        phase(api, job, hold == "unavailable" and hold or "waiting")
+        phase(api, job, hold)
         return
     end
     local name = api.teams[job.team]
@@ -588,10 +591,9 @@ function Assistance:step(seen, address, now, player, frame)
     end
     local reason = self:advance(job, seen, address, now, player, frame)
     if self.job ~= job then return end
-    if
-        reason
-        and job.wing
-        and (
+    if reason then
+        if not job.wing then return reason end
+        if
             reason == "verified"
             or reason == "local move"
             or reason == "player command"
@@ -599,16 +601,16 @@ function Assistance:step(seen, address, now, player, frame)
             or reason == "request limit"
             or reason == "team unavailable"
             or reason == "nothing eligible in sight"
-        )
-    then
-        finish(self, job, reason)
-        self.job = job.wing
-        return
+        then
+            finish(self, job, reason)
+            self.job = job.wing
+            return
+        end
+        return reason
     end
     -- Both teams share reservations and retry limits
     if
-        not reason
-        and job.automatic
+        job.automatic
         and job.team == 5
         and job.task
         and job.task.owner
@@ -618,28 +620,27 @@ function Assistance:step(seen, address, now, player, frame)
     then
         local side = job.task.side
         local other = 3 - side
-        if job.free[other] then
-            job.free, job.split, job.nextSplit = { [side] = true }, side, now + 8
-            job.wing = {
-                team = 5,
-                manager = job.manager,
-                session = job.session,
-                automatic = true,
-                autonomous = job.autonomous,
-                split = other,
-                free = { [other] = true },
-                opportunity = job.opportunity,
-                command = job.command,
-                map = self.map,
-                unsupported = job.unsupported,
-                orders = 0,
-                completed = 0,
-                nextSearch = now,
-                persistent = false,
-            }
-        end
+        if not job.free[other] then return end
+        job.free, job.split, job.nextSplit = { [side] = true }, side, now + 8
+        job.wing = {
+            team = 5,
+            manager = job.manager,
+            session = job.session,
+            automatic = true,
+            autonomous = job.autonomous,
+            settings = job.settings,
+            split = other,
+            free = { [other] = true },
+            opportunity = job.opportunity,
+            command = job.command,
+            map = self.map,
+            unsupported = job.unsupported,
+            orders = 0,
+            completed = 0,
+            nextSearch = now,
+            persistent = false,
+        }
     end
-    return reason
 end
 
 return Assistance

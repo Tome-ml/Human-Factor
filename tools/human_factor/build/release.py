@@ -322,8 +322,12 @@ def compile_sdk(source, work):
     return sdk
 
 
-def compile_runtime(sdk, work, cache, development=False):
+def compile_runtime(sdk, work, cache, development=False, *, research=False):
+    if development and research:
+        raise ValueError("Research transport is unavailable in development builds")
     build = work / ("development" if development else "production")
+    if research:
+        build = work / "production-research"
     compile_project(
         ROOT,
         build,
@@ -332,6 +336,7 @@ def compile_runtime(sdk, work, cache, development=False):
         f"-DHF_WORK={work}",
         f"-DSemblance_DIR={sdk / 'lib/cmake/Semblance'}",
         "-DHF_DEVELOPMENT=" + ("ON" if development else "OFF"),
+        "-DHF_RESEARCH_APPROVED=" + ("ON" if research else "OFF"),
     )
     return build
 
@@ -376,9 +381,9 @@ def release(build, out):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--check", type=Path, metavar="CMAKE_BUILD")
-    mode.add_argument("--build", type=Path, metavar="CMAKE_BUILD")
-    parser.add_argument("--out", type=Path, default=ROOT / "dist")
+    mode.add_argument("--check", type=Path, metavar="CMAKE_BUILD", help="Check a runtime build")
+    mode.add_argument("--build", type=Path, metavar="CMAKE_BUILD", help="Package the player ZIP")
+    parser.add_argument("--out", type=Path, default=ROOT / "dist", help="ZIP output directory")
     args = parser.parse_args()
     if args.check:
         check(args.check)

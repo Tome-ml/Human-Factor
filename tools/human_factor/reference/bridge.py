@@ -7,6 +7,7 @@ from .behavior import combat_timing, duties, proposal, responsiveness
 from .learning import EXPRESSION, WITNESS
 from .observations import UNAVAILABLE
 from .preferences import recommendations
+from .settings import level
 
 
 def follow(path, initial=None):
@@ -49,7 +50,11 @@ def frame(mind, actor, now):
         return line
     if mind.role == "swat":
         strength = mind.influence(now, state)
-        yield_pct = round(8 + 10 * mind.character.personality.affiliation)
+        yield_pct = max(
+            1,
+            round(8 + 10 * mind.character.personality.affiliation)
+            + 3 * level(mind.settings, "spacing"),
+        )
         if strength:
             yield_pct += round(4 * mind.decision[2].hesitation * state.composure * strength)
         timing = responsiveness(mind, now, state, strength)
@@ -80,7 +85,7 @@ def frame(mind, actor, now):
 
 
 def inspection(mind, now):
-    def level(value):
+    def display(value):
         return "<0.01" if 0 < value < 0.005 else f"{value:.2f}"
 
     e = mind.character.emotion_at(now)
@@ -90,8 +95,8 @@ def inspection(mind, now):
         f"TRAITS   {mind.profile}   agency {p.agency:.2f}   affiliation {p.affiliation:.2f}   caution {p.caution:.2f}",
         f"Sensitivity V/A {p.valence_sensitivity:.2f}/{p.arousal_sensitivity:.2f}   recovery {p.recovery_half_life_seconds:.0f}s",
         f"Social sensitivity {p.social_susceptibility:.2f}   uncertainty tolerance {mind.tolerance:.2f}",
-        f"Valence {e.valence:+.2f}   arousal {level(e.arousal)}   composure {level(e.composure)}",
-        f"Fear {level(e.fear)}   anger {level(e.anger)}   distress {level(e.distress)}   residue {level(mind.pressure)}",
+        f"Valence {e.valence:+.2f}   arousal {display(e.arousal)}   composure {display(e.composure)}",
+        f"Fear {display(e.fear)}   anger {display(e.anger)}   distress {display(e.distress)}   residue {display(mind.pressure)}",
         f"Memory {mind.character.experience_count}   "
         + (" / ".join(x.label for x in memory[-2:]) or "-"),
     ]
@@ -172,7 +177,8 @@ def publish(
     if fresh:
         if adaptive_start:
             lines.append("A")
-        lines.extend(recommendations(preferences, assistance))
+        if state.settings["learning"] and state.settings["enabled"]:
+            lines.extend(recommendations(preferences, assistance))
         for actor in sorted(actors):
             lines.append(frame(actors[actor], actor, observed))
         if inspect is not None:

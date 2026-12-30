@@ -7,32 +7,32 @@ local Crew = require("swat/crew")
 local doors = require("swat/doors")
 local eligibility = require("npc/eligibility")
 local orders = life.orders
-local checks = { same = helpers.same, combat = eligibility.combatActivity }
+local checks = { combat = eligibility.combatActivity }
 
 local function range(a, b)
     return math.sqrt((a.X - b.X) ^ 2 + (a.Y - b.Y) ^ 2)
 end
 
 local function live(entry, manager, side)
-    local c, p = entry.controller, entry.pawn
+    local controller, pawn = entry.controller, entry.pawn
     if
         entry.npc.officerKind ~= "squad"
         or not manager
         or not manager:IsValid()
-        or not c:IsValid()
-        or not p:IsValid()
-        or p:IsPlayerControlled() ~= false
-        or not helpers.possesses(c, p)
-        or c:GetTeam() ~= side
+        or not controller:IsValid()
+        or not pawn:IsValid()
+        or pawn:IsPlayerControlled() ~= false
+        or not helpers.possesses(controller, pawn)
+        or controller:GetTeam() ~= side
         or (side ~= 1 and side ~= 2)
-        or not c:IsA("/Script/AIModule.AIController")
+        or not controller:IsA("/Script/AIModule.AIController")
         or not life.enabled
         or not life.channel.adaptive
         or not life.channel.connected
         or orders.inMenu(side)
         or not orders.orderHooks
         or orders.callbackFault
-        or c.bStopDecisionMaking ~= false
+        or controller.bStopDecisionMaking ~= false
         or #manager.QueuedSwatCommandMap ~= 0
         or #manager.ClearingQueue ~= 0
         or manager:IsSWATTeamHoldingPosition(side) ~= false
@@ -40,13 +40,13 @@ local function live(entry, manager, side)
     then
         return false
     end
-    local a, path = c.CurrentActivity, c:GetPathFollowingComponent()
-    return helpers.fallingIn(a, c, p)
-        and p.bIsPairedInteractionPlaying == false
-        and p:IsFullBodyMontagePlaying() == false
-        and p:IsPlayingRootMotionFromMontage() == false
+    local activity, path = controller.CurrentActivity, controller:GetPathFollowingComponent()
+    return helpers.fallingIn(activity, controller, pawn)
+        and pawn.bIsPairedInteractionPlaying == false
+        and pawn:IsFullBodyMontagePlaying() == false
+        and pawn:IsPlayingRootMotionFromMontage() == false
         and path:IsValid()
-        and helpers.same(path:GetOwner(), c)
+        and helpers.same(path:GetOwner(), controller)
         and path:IsA("/Script/ReadyOrNot.ReadyOrNotPathFollowingComp")
         and not (path.PendingDoor and path.PendingDoor:IsValid())
 end
@@ -58,18 +58,18 @@ local function onRoute(t, status)
 end
 
 local function owns(t, status)
-    local c = t.controller
+    local controller = t.controller
     if
-        not c:IsValid()
+        not controller:IsValid()
         or not t.pawn:IsValid()
         or t.pawn:IsPlayerControlled() ~= false
-        or not helpers.possesses(c, t.pawn)
-        or not helpers.same(c.CurrentActivity, t.activity)
-        or not helpers.same(c:GetPathFollowingComponent(), t.path)
+        or not helpers.possesses(controller, t.pawn)
+        or not helpers.same(controller.CurrentActivity, t.activity)
+        or not helpers.same(controller:GetPathFollowingComponent(), t.path)
     then
         return false
     end
-    return onRoute(t, status or c:GetMoveStatus())
+    return onRoute(t, status or controller:GetMoveStatus())
 end
 
 local function finish(t, reason, stop)
@@ -95,7 +95,7 @@ local function cancel(reason, team)
 end
 
 local function move(t, point, now, action)
-    local c = t.controller
+    local controller = t.controller
     if t.requested and now - t.requested < 0.5 then return false, "pending" end
     local goal, radius, half =
         Access.approach(t, point, now, UEHelpers.GetKismetSystemLibrary(), t.crossing)
@@ -103,38 +103,42 @@ local function move(t, point, now, action)
         telemetry.route(t, radius, now, action) --@debug
         return false, radius
     end
-    local results = StaticFindObject("/Script/AIModule.EPathFollowingRequestResult")
     local paths = StaticFindObject("/Script/AIModule.Default__AIBlueprintHelperLibrary")
     if
-        not results
-        or not paths
+        not paths
         or not paths:IsValid()
         or not paths.GetCurrentPath
-        or not c.MoveToLocation
-        or not c.StopMovement
+        or not controller.MoveToLocation
+        or not controller.StopMovement
     then
         error("missing controller path interface")
     end
-    local accepted
-    results:ForEachName(function(name, value)
-        if name:ToString():match("([^:]+)$") == "RequestSuccessful" then
-            accepted = value
-            return true
-        end
-    end)
-    if not accepted then error("unknown move result enum") end
+    local accepted = orders.acceptedMove
+    if not accepted then
+        local results = StaticFindObject("/Script/AIModule.EPathFollowingRequestResult")
+        if not results then error("missing move result enum") end
+        results:ForEachName(function(name, value)
+            if name:ToString():match("([^:]+)$") == "RequestSuccessful" then
+                accepted = value
+                return true
+            end
+        end)
+        if not accepted then error("unknown move result enum") end
+        orders.acceptedMove = accepted
+    end
     if orders.trips[t.side] ~= t then return false end
-    local status = c:GetMoveStatus()
+    local status = controller:GetMoveStatus()
     if status ~= 0 then
         if not t.goal or not owns(t, status) then return false end
-    elseif c:IsActivelyMovingOnPath() ~= false then
+    elseif controller:IsActivelyMovingOnPath() ~= false then
         return false
     end
     t.requested = now
     telemetry.route(t, "proposed", now, action) --@debug
     telemetry.route(t, "attempted", now, action) --@debug
     if t.crossing then radius = radius / 8 end
-    local result = c:MoveToLocation(goal, radius, false, true, false, false, nil, false)
+    local result = controller:MoveToLocation(goal, radius, false, true, false, false, nil, false)
+    if life.measuring then pcall(HFSettings, result == accepted and "move" or "rejected") end
     if orders.trips[t.side] ~= t then return false end
     if result ~= accepted then
         telemetry.route(t, "request rejected", now, action) --@debug
@@ -146,7 +150,7 @@ local function move(t, point, now, action)
     return true
 end
 
-local function scout(t, entry, now, heading)
+local function scout(t, entry, now, player)
     if t.controller:GetMoveStatus() ~= 0 or t.controller:IsActivelyMovingOnPath() ~= false then
         return finish(t, "native replacement")
     end
@@ -155,9 +159,10 @@ local function scout(t, entry, now, heading)
         entry,
         now,
         UEHelpers.GetKismetSystemLibrary(),
-        heading,
+        t.bearing,
         life.previous,
-        orders.doors
+        orders.doors,
+        player
     )
     --@debug
     if HFHealth and entry.npc.passable then
@@ -183,40 +188,53 @@ local function scout(t, entry, now, heading)
     if HFHealth then t.revisit = revisit end --@debug
     t.since, t.origin, t.destination, t.leg, t.bearing =
         now, { X = p.X, Y = p.Y, Z = p.Z }, point, leg, bearing
-    t.episode, t.stall, t.moved, t.displacement, t.gain = nil, nil, nil, nil, nil
+    t.legOrigin = t.origin
+    t.episode, t.stall = nil, nil
+    t.moved, t.displacement, t.gain = nil, nil, nil --@debug
     t.nextSide, t.pending, t.waited = nil, nil, nil
     t.crossing = point.next ~= nil
-    if move(t, point, now, "explore") then
+    local accepted, reason = move(t, point, now, "explore")
+    if accepted then
         telemetry.autonomy(nil)
-        telemetry.autonomy("exploration started", true)
+        --@debug
+        telemetry.autonomy(
+            "exploration started / officer " .. t.id,
+            true,
+            string.format(" / waypoint %.0f cm", range(p, point))
+        )
+        --@end
         return true
     end
-    telemetry.autonomy("navigation rejected / officer " .. t.id, true)
     if orders.trips[t.side] ~= t then return false end
+    telemetry.autonomy(
+        "navigation rejected / officer " .. t.id,
+        true,
+        " / " .. (reason == "rejected" and "MoveToLocation" or reason or "movement unavailable")
+    )
     HFWork("obstruct " .. now .. " " .. leg)
     t.leg, t.goal = nil, nil
     telemetry.route(t, "connection blocked", now) --@debug
     return true
 end
 
-local function start(entry, manager, point, now, purpose, episode)
+local function start(entry, manager, point, now, purpose, episode, player)
     if not entry or now < (entry.npc.nextApproach or 0) then return end
-    local c, p = entry.controller, entry.pawn
-    local side = c:GetTeam()
-    if orders.trips[side] or not live(entry, manager, side) or c:GetMoveStatus() ~= 0 then
+    local controller, pawn = entry.controller, entry.pawn
+    local side = controller:GetTeam()
+    if orders.trips[side] or not live(entry, manager, side) or controller:GetMoveStatus() ~= 0 then
         return
     end
     local team = manager.ActiveCommandTeam
     if team ~= 5 and team ~= side then return end
-    local origin = p:K2_GetActorLocation()
+    local origin = pawn:K2_GetActorLocation()
     local trip = {
         id = entry.npc.id,
         side = side,
-        pawn = p,
-        controller = c,
-        activity = c.CurrentActivity,
+        pawn = pawn,
+        controller = controller,
+        activity = controller.CurrentActivity,
         manager = manager,
-        path = c:GetPathFollowingComponent(),
+        path = controller:GetPathFollowingComponent(),
         purpose = purpose,
         since = now,
         origin = { X = origin.X, Y = origin.Y, Z = origin.Z },
@@ -226,7 +244,7 @@ local function start(entry, manager, point, now, purpose, episode)
     }
     orders.trips[side] = trip
     if purpose == "explore" then
-        local ok = telemetry.readField("survey", scout, trip, entry, now)
+        local ok = telemetry.readField("survey", scout, trip, entry, now, player)
         if not ok then finish(trip, "survey unavailable", true) end
         return ok
     end
@@ -250,7 +268,7 @@ local function abandon(t, now, reason)
 end
 
 local function detour(job, pair, now)
-    local task, o = pair.task, pair.officer
+    local task, officer = pair.task, pair.officer
     if
         task.order
         or task.closed
@@ -260,8 +278,8 @@ local function detour(job, pair, now)
     then
         return
     end
-    if o.side and orders.trips[o.side] then return end
-    local p, q = o.pawn:K2_GetActorLocation(), pair.actor:K2_GetActorLocation()
+    if officer.side and orders.trips[officer.side] then return end
+    local p, q = officer.pawn:K2_GetActorLocation(), pair.actor:K2_GetActorLocation()
     local d = range(p, q)
     if d <= 180 or math.abs(p.Z - q.Z) > 150 then return end
     task.recheck, task.stages = now + 4, (task.stages or 0) + 1
@@ -272,7 +290,7 @@ local function detour(job, pair, now)
             Access.shifted(p, (135 - d) * dx - sign * 90 * dy, (135 - d) * dy + sign * 90 * dx)
         if
             HFWork("avoid " .. now .. " " .. Access.cell(candidate) .. " " .. from) ~= "yes"
-            and start(life.previous[o.id], job.manager, candidate, now, "approach")
+            and start(life.previous[officer.id], job.manager, candidate, now, "approach")
         then
             return true
         end
@@ -281,47 +299,55 @@ end
 
 local function choose(job, team, player, now)
     if not HFWork or orders.mode == "player-directed" then return end
-    if job.detour and detour(job, job.detour, now) then return true end
-    if orders.mode ~= "autonomous" then return end
+    if
+        job.detour
+        and (not life.settings or life.settings.navigation ~= 0)
+        and detour(job, job.detour, now)
+    then
+        return true
+    end
+    if orders.mode ~= "autonomous" or life.settings and life.settings.explore == 0 then return end
     if helpers.groundSpeed(player) > 180 then return end
     local selected = {}
-    for _, o in pairs(team) do
-        local side = o.side or o.controller:GetTeam()
-        local other = selected[side]
-        local load, prior =
-            o.duty and o.duty.load or 0, other and other.duty and other.duty.load or 0
-        local done, previous =
-            o.duty and o.duty.completed or 0, other and other.duty and other.duty.completed or 0
+    for _, officer in pairs(team) do
+        local side = officer.side or officer.controller:GetTeam()
         if
             not orders.trips[side]
-            and o.state == "available"
-            and not o.kind
-            and not o.disabled
-            and (not o.npc.work or o.npc.work == "travel")
-            and now >= (o.npc.nextApproach or 0)
-            and o.controller:IsActivelyMovingOnPath() == false
-            and player:GetDistanceTo(o.pawn) <= 1200
-            and not (o.npc.condition and o.npc.condition.injured)
-            and (
-                not other
-                or load < prior
-                or load == prior and (done > previous or done == previous and o.id < other.id)
-            )
+            and officer.state == "available"
+            and not officer.kind
+            and not officer.disabled
+            and (not officer.npc.work or officer.npc.work == "travel")
+            and now >= (officer.npc.nextApproach or 0)
+            and officer.controller:IsActivelyMovingOnPath() == false
+            and player:GetDistanceTo(officer.pawn) <= Access.explorationRange
+            and not (officer.npc.condition and officer.npc.condition.injured)
         then
-            selected[side] = o
+            local other = selected[side]
+            local load = officer.duty and officer.duty.load or 0
+            local otherLoad = other and other.duty and other.duty.load or 0
+            local preferred = not other or load < otherLoad
+            if other and load == otherLoad then
+                local completed = officer.duty and officer.duty.completed or 0
+                local otherCompleted = other.duty and other.duty.completed or 0
+                preferred = completed > otherCompleted
+                    or completed == otherCompleted and officer.id < other.id
+            end
+            if preferred then selected[side] = officer end
         end
     end
     local active = false
     for side = 1, 2 do
-        local o = selected[side]
-        if o then
-            local ok, started = pcall(start, life.previous[o.id], job.manager, nil, now, "explore")
+        local officer = selected[side]
+        if officer then
+            if life.measuring then pcall(HFSettings, "exploration") end
+            local entry = life.previous[officer.id]
+            local ok, started = pcall(start, entry, job.manager, nil, now, "explore", nil, player)
             if ok and started then
                 active = true
             else
-                o.npc.nextApproach = now + 5
+                officer.npc.nextApproach = now + 5
                 if not ok then
-                    telemetry.autonomy("movement unavailable / officer " .. o.id, true)
+                    telemetry.autonomy("movement unavailable / officer " .. officer.id, true)
                 end
             end
         end
@@ -346,10 +372,16 @@ local function yield(entry, manager, now, episode)
             and other.npc.officerKind == "squad"
             and not other.npc.work
             and other.controller:GetTeam()
+        local canYield = peer and not orders.trips[peer]
+        if canYield and peer ~= side then
+            local intent = orders.intents[peer]
+            canYield = manager.ActiveCommandTeam == 5
+                and not job
+                and now - (orders.commandAt[peer] or -100) >= 2
+                and (not intent or other.npc.formedAfter == intent.frame)
+        end
         if
-            peer
-            and not orders.trips[peer]
-            and (peer == side or manager.ActiveCommandTeam == 5 and not job)
+            canYield
             and entry.pawn:IsSameSquad(other.pawn)
             and entry.pawn:HasLineOfSightToCharacter(other.pawn)
         then
@@ -382,7 +414,7 @@ local function yield(entry, manager, now, episode)
     end
 end
 
-local function advance(t, seen, manager, now, player, scanError)
+local function advance(t, seen, manager, now, player, scanError, engaged)
     local entry = seen[t.id]
     if
         not entry
@@ -398,14 +430,13 @@ local function advance(t, seen, manager, now, player, scanError)
     then
         return finish(t, "native replacement", true)
     end
-    for _, other in pairs(seen) do
-        if other.npc.officerKind == "squad" and (other.stage == "combat" or other.contact) then
-            return finish(t, "squad engaged", true)
-        end
-    end
+    if engaged then return finish(t, "squad engaged", true) end
     if
         t.purpose == "explore"
-        and (helpers.groundSpeed(player) > 180 or player:GetDistanceTo(t.pawn) > 1200)
+        and (
+            helpers.groundSpeed(player) > 180
+            or player:GetDistanceTo(t.pawn) > Access.explorationRange
+        )
     then
         return finish(t, "regrouping", true)
     end
@@ -427,11 +458,13 @@ local function advance(t, seen, manager, now, player, scanError)
         t.playerDistance = helpers.attempt(function() return player:GetDistanceTo(t.pawn) end)
     end
     --@end
-    if t.purpose == "explore" and not t.goal then return scout(t, entry, now) end
+    if t.purpose == "explore" and not t.goal then return scout(t, entry, now, player) end
     local p = t.pawn:K2_GetActorLocation()
     local d = range(p, t.goal)
     local remaining = range(p, t.destination)
+    --@debug
     t.displacement, t.gain = range(p, t.origin), range(t.origin, t.destination) - remaining
+    --@end
     local status = t.controller:GetMoveStatus()
     local idle = status == 0
     if not idle and not onRoute(t, status) then return finish(t, "native replacement") end
@@ -459,15 +492,36 @@ local function advance(t, seen, manager, now, player, scanError)
             if move(t, t.destination, now, "explore") then return true end
             return abandon(t, now, "passage blocked")
         end
-        if t.gain > 15 then
-            Access:visit(t.id, Access.position(t.pawn), now, false)
+        local length = range(t.legOrigin or t.origin, t.destination)
+        local gain = length - remaining
+        if t.purpose == "explore" then
+            if
+                remaining > t.radius
+                or gain < length / 2
+                or math.abs(p.Z - t.destination.Z) > t.radius
+            then
+                return abandon(t, now, "ended short")
+            end
+        end
+        if gain > 15 then
+            Access:visit(t.id, Access.position(t.pawn, p), now, false)
             if t.purpose == "explore" then
-                telemetry.autonomy("exploration destination reached", true)
-                telemetry.route(t, "arrived", now) --@debug
+                --@debug
+                telemetry.autonomy(
+                    "exploration waypoint reached / officer " .. t.id,
+                    true,
+                    string.format(
+                        " / moved %.0f cm in %.1f s",
+                        range(p, t.legOrigin),
+                        now - t.since
+                    )
+                )
+                telemetry.route(t, "arrived", now)
+                --@end
                 HFWork("vacate 0 " .. t.leg)
                 if HFHealth then t.checkVisit = t.revisit and t.episode end --@debug
                 t.leg, t.episode = nil, nil
-                return scout(t, entry, now, t.bearing)
+                return scout(t, entry, now, player)
             end
             return finish(t, "arrived")
         end
@@ -476,18 +530,20 @@ local function advance(t, seen, manager, now, player, scanError)
     if idle and not t.pending then return abandon(t, now, "ended short") end
     if d < t.best - 15 and not idle then
         t.best, t.last, t.pending = d, now, nil
+        --@debug
         if not t.moved and t.gain > 18 then
             t.moved = true
-            telemetry.route(t, t.stall and "progress restored" or "movement resumed", now) --@debug
+            telemetry.route(t, t.stall and "progress restored" or "movement resumed", now)
         end
+        --@end
     end
     if now - t.since >= 15 then return abandon(t, now, "exhausted") end
     if not t.pending and now - t.last < 5 then return end
     if not t.stall then
         if t.purpose == "yield" then t.episode = nil end
-        t.stall, t.moved = t.last, nil
+        t.stall = t.last
         t.origin = { X = p.X, Y = p.Y, Z = p.Z }
-        t.displacement, t.gain = 0, 0
+        t.moved, t.displacement, t.gain = nil, 0, 0 --@debug
         telemetry.route(t, "stall", now) --@debug
         t.nextSide = 1
         local accepted, reason = move(t, t.destination, now, "replan")
@@ -521,12 +577,20 @@ local function advance(t, seen, manager, now, player, scanError)
     return abandon(t, now, "exhausted")
 end
 
-local function update(...)
-    if HFWork then doors.changes(select(3, ...)) end
+local function update(seen, manager, now, player, scanError)
+    if HFWork then doors.changes(now) end
+    if not next(orders.trips) then return end
+    local engaged = false
+    for _, entry in pairs(seen) do
+        if entry.npc.officerKind == "squad" and (entry.stage == "combat" or entry.contact) then
+            engaged = true
+            break
+        end
+    end
     for side = 1, 2 do
         local t = orders.trips[side]
         if t then
-            local ok, reason = pcall(advance, t, ...)
+            local ok, reason = pcall(advance, t, seen, manager, now, player, scanError, engaged)
             if not ok then
                 finish(t, "route unavailable", true)
                 telemetry.readField("officer route", error, reason)

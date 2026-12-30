@@ -111,7 +111,11 @@ def run(
                 )
             last_input, dirty = time.monotonic(), True
             event = row["event"]
+            if not state.settings["enabled"]:
+                continue
             if event in ("commandChoice", "adminChoice"):
+                if not state.settings["learning"]:
+                    continue
                 stack = event == "commandChoice"
                 score = (
                     score_stack(row, preferences, recent)

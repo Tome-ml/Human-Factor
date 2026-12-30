@@ -1,0 +1,29 @@
+{
+  "version": {"schema": 1, "protocol": 1, "consent": 1, "mod": "0.2.0", "semblance": "0.6.2"},
+  "build": 155543,
+  "months": 12,
+  "missions": [
+    "gas", "streamer", "meth", "agency", "datacenter", "beachfront", "penthouse",
+    "dealer", "valley", "importer", "coyote", "club", "hotel", "hospital", "campus",
+    "farm", "ridgeline", "sins", "port", "narcos", "dorms", "lawmaker", "rig", "boat",
+    "island", "fastfood", "meth_apartments", "pier", "bank", "tower", "throttle",
+    "lantern", "wetmarket"
+  ],
+  "outcomes": ["scored", "completed", "failed", "interrupted"],
+  "questions": ["suspect", "civilian", "swat", "immersion", "overall"],
+  "counts": [
+    "suspectEncounters", "civilianEncounters", "suspectRepeats", "civilianRepeats",
+    "suspectCombat", "suspectCooperation", "civilianCooperation",
+    "suspectFlight", "civilianFlight", "suspectSignals", "civilianSignals",
+    "suspectHesitations", "civilianHesitations", "automaticOrders", "verifiedOrders",
+    "evidence", "restraints", "explicitStacks", "moves", "rejectedMoves", "explorations",
+    "suspectSettled", "civilianSettled", "suspectResumed", "civilianResumed",
+    "knownSites", "visitedSites", "stalls", "recoveries", "restoredProgress", "forecasts", "direct", "witnessed"
+  ],
+  "intervals": ["suspectHesitation", "civilianHesitation", "suspectCooperation",
+                "civilianCooperation", "suspectCombat", "suspectSettled", "civilianSettled", "stall"],
+  "common": ["participant", "revision", "mission", "id", "kind", "condition", "first", "position"],
+  "mission": ["build", "map", "durationMs", "outcome", "gameplay", "counts",
+              "intervals", "calibration", "surveyDue", "deviation", "swatKilled"],
+  "survey": ["answers", "linked"]
+}

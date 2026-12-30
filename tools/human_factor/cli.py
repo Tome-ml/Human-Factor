@@ -1,4 +1,4 @@
-"""Build and install Human Factor or run and analyze local sessions"""
+"""Build and install Human Factor or analyze a local session"""
 
 import argparse
 import os
@@ -25,7 +25,7 @@ def session(parser, argv, live):
         parser.add_argument(
             "--adaptive",
             action="store_true",
-            help="Enter Adaptive once the game confirms a fresh session",
+            help="Start Adaptive mode when the game confirms a new session",
         )
         parser.add_argument("--launch", type=Path, help=argparse.SUPPRESS)
         parser.add_argument(
@@ -110,7 +110,9 @@ def deploy(parser, argv, command):
         )
     if command in ("build", "setup"):
         parser.add_argument(
-            "--verify-clean", action="store_true", help="Repeat conversion and compare"
+            "--verify-clean",
+            action="store_true",
+            help="Repeat the conversion and compare the results",
         )
     if command in ("setup", "install"):
         replacement = parser.add_mutually_exclusive_group()
@@ -133,7 +135,7 @@ def deploy(parser, argv, command):
     if command == "analyze":
         analysis = parser.add_mutually_exclusive_group()
         analysis.add_argument(
-            "--incremental", action="store_true", help="Examine new complete records"
+            "--incremental", action="store_true", help="Analyze new complete records"
         )
         analysis.add_argument(
             "--finalize", action="store_true", help="Archive an interrupted launch"

@@ -1,0 +1,493 @@
+local View = require("menu/widgets")
+local Page = require("menu/page")
+local content = require("menu/content")
+local life = require("core/session")
+local helpers = require("core/helpers")
+local UEHelpers = require("UEHelpers")
+local categories = { "General", "SWAT", "Suspects", "Civilians", "Research" }
+local headings = {
+    enabled = "Behavior",
+    learning = "Learning and memory",
+    mode = "Officer autonomy",
+    navigation = "Movement",
+    aggression = "Suspect behavior",
+    compliance = "Civilian behavior",
+}
+local frequencies = { "Never", "Every mission", "Every five missions" }
+local current, candidate, nextSearch, timer, unsaved
+local draw, close
+local lastError
+
+local function read(command)
+    local raw, values = assert(HFSettings(command)), {}
+    local header, message = raw:match("^([^\n]*)\n?(.*)$")
+    for key, value in header:gmatch("(%w+)=(%d+)") do
+        values[key] = tonumber(value)
+    end
+    values.message = message ~= "" and message or header:gsub("%w+=%d+%s*", "")
+    return values
+end
+
+local function confirm(view, text, action)
+    view.status = nil
+    view:clear()
+    view:text(text)
+    view:toolbar({ { "Back", function() draw(view) end }, { "Confirm", action } })
+    view:focus("Back")
+end
+
+local function consent(view)
+    local adult, stats, experiments, frequency = false, 0, 0, 0
+    view:row("I am at least 18 and agree to Notice 1", nil, 0, function(n) adult = n == 1 end)
+    view:row("Share mission statistics", nil, 0, function(n) stats = n end)
+    view:row(
+        "Participate in controlled behavioral experiments",
+        nil,
+        0,
+        function(n) experiments = n end
+    )
+    local survey, rate
+    survey = view:row("Post-mission surveys", nil, 0, function(n)
+        if (frequency > 0) == (n == 1) then return end
+        frequency = n
+        view:setValue(rate, n)
+    end)
+    rate = view:row("Survey frequency", frequencies, 0, function(n)
+        frequency = n == 2 and 5 or n
+        view:setValue(survey, n == 0 and 0 or 1)
+    end)
+    view:text(
+        "Select every permission you want to keep. Changing consent clears pending records."
+            .. " Your choices apply next mission."
+    )
+    local note = view:text("")
+    view:button("Save consent", function()
+        if not adult then
+            note:SetText(FText("Read the notice and confirm your age first."))
+            return
+        end
+        if experiments == 1 and stats == 0 and frequency == 0 then
+            note:SetText(FText("To join an experiment, enable surveys or mission statistics."))
+            return
+        end
+        local result = read(("consent 1 %d %d %d"):format(stats, experiments, frequency))
+        if result.participating ~= 1 or result.online ~= 1 then
+            note:SetText(FText("Check service availability before joining."))
+            return
+        end
+        if result.restore == 1 then life.restoreGameplay = true end
+        if view.kind == "invite" then return close(false) end
+        draw(view)
+    end)
+end
+
+local function details(view, page)
+    view.status = nil
+    view:clear()
+    local status = read("research")
+    if page == "pending" then
+        local i = math.min(view.record or 1, status.pending)
+        view:text("Pending submissions  " .. i .. " / " .. status.pending)
+        view:text(HFSettings("preview " .. math.max(0, i - 1)))
+        if i > 1 then
+            view:button("Previous", function()
+                view.record = i - 1
+                details(view, page)
+            end)
+        end
+        if i < status.pending then
+            view:button("Next", function()
+                view.record = i + 1
+                details(view, page)
+            end)
+        end
+    elseif page == "preview" then
+        view:text("What would I share?")
+        view:text(
+            "Surveys include your optional ratings, random IDs and version numbers."
+                .. " Controlled missions include the condition and order."
+                .. " You can send a survey without mission statistics."
+        )
+        view:text(
+            "Mission statistics include the map, outcome, duration and settings."
+                .. " We count encounters, responses, verified tasks and movement requests."
+                .. " We compare predictions with later observations."
+        )
+        view:text("Choose Review beside Pending submissions to see what is waiting to upload.")
+    else
+        if page ~= "privacy" then view:text(content.information) end
+        if page ~= "information" then view:text(content.privacy) end
+        if page == "consent" then consent(view) end
+    end
+    local function back() draw(view) end
+    if view.kind == "options" then
+        view:toolbar({ { "Back", back } })
+    else
+        view:button("Back", back)
+    end
+end
+
+local function research(view)
+    local status = view.status or read("research")
+    view.status = status
+    view:heading("Participation")
+    if status.message ~= "" then view:text(status.message) end
+    if status.approved == 1 and status.online == 0 then
+        view:command("Research enrollment", "Check availability", function()
+            confirm(
+                view,
+                "Contact research.tome.ml to check enrollment?"
+                    .. " Cloudflare will process your IP address. No research record is sent.",
+                function()
+                    HFSettings("check")
+                    draw(view)
+                end
+            )
+        end)
+    end
+    local disabled = (status.busy == 1 and "A request is pending.")
+        or (
+            status.key == 1
+            and status.participating == 0
+            and "Request deletion or remove the old local key first."
+        )
+    if status.approved == 1 and status.online == 1 then
+        view:command(
+            status.participating == 1 and "Research permissions"
+                or "Participate in Tome.ml research",
+            status.participating == 1 and "Review" or "Join",
+            function() details(view, "consent") end,
+            disabled
+        )
+    end
+    if status.participating == 1 then
+        local function flag(enabled) return enabled and "On" or "Off" end
+        view:text("Mission statistics  |  " .. flag(status.statistics == 1))
+        view:text("Controlled experiments  |  " .. flag(status.experiments == 1))
+        local index = status.frequency == 5 and 3 or status.frequency + 1
+        view:text("Surveys  |  " .. frequencies[index])
+    end
+    local function action(label, command, prompt)
+        view:button(label, function()
+            confirm(view, prompt, function()
+                if read(command).restore == 1 then life.restoreGameplay = true end
+                draw(view)
+            end)
+        end)
+    end
+    for _, item in ipairs({
+        { status.experiments, "Leave controlled experiments", "stopTrials" },
+        { status.statistics, "Stop sharing mission statistics", "stopStats" },
+        { status.surveys, "Stop surveys", "stopSurveys" },
+    }) do
+        if status.busy == 0 and item[1] == 1 then
+            action(item[2], item[3], "Stop now and clear pending submissions?")
+        end
+    end
+    view:heading("Study information")
+    for _, item in ipairs({
+        { "Preview collected data", "preview" },
+        { "Research information", "information" },
+        { "Privacy information", "privacy" },
+    }) do
+        view:command(item[1], "View", function() details(view, item[2]) end)
+    end
+    if status.key == 1 or status.pending > 0 then
+        view:heading("Manage data")
+        view:command(
+            "Pending submissions (" .. status.pending .. ")",
+            "Review",
+            function() details(view, "pending") end
+        )
+    end
+    for _, item in ipairs({
+        { "Clear pending submissions", "clear", "Remove unsent submissions from this computer?" },
+        {
+            "Withdraw participation",
+            "withdraw",
+            "Stop sharing now and cancel pending uploads?"
+                .. " We keep submitted records until they expire.",
+        },
+        {
+            "Request deletion of submitted data",
+            "delete",
+            "Stop sharing and permanently delete submitted records?"
+                .. " Keep this computer's key until deletion is confirmed.",
+        },
+        {
+            "Delete local research data",
+            "erase",
+            "This removes the only key that can authorize remote deletion."
+                .. " Request remote deletion first and wait for confirmation."
+                .. " Remove local data now?",
+        },
+    }) do
+        if
+            (item[2] == "clear" and status.pending > 0)
+            or (item[2] ~= "clear" and status.key == 1)
+        then
+            action(table.unpack(item))
+        end
+    end
+end
+
+local function survey(view)
+    view:text("Mission Feedback")
+    view:text("Rate this mission for the Tome.ml study. You can skip any question.")
+    local answers = { 0, 0, 0, 0, 0 }
+    for i, question in ipairs(content.questions) do
+        view:row(question[1], question[2], 0, function(value) answers[i] = value end)
+    end
+    local note = view:text("")
+    view:button("Submit", function()
+        local any = false
+        for _, answer in ipairs(answers) do
+            if answer > 0 and answer < 6 then any = true end
+        end
+        if not any then
+            note:SetText(FText("Choose at least one rating."))
+            return
+        end
+        if read("submit " .. table.concat(answers, " ")).survey == 1 then
+            note:SetText(FText("Could not save this survey. Check pending submissions."))
+            return
+        end
+        close(false)
+    end)
+    view:button("Skip", function() close(false) end)
+    view:button("Don't ask again", function()
+        HFSettings("never")
+        close(false)
+    end)
+end
+
+local function discard(view)
+    unsaved = nil
+    read("cancel")
+    draw(view, "Changes discarded.")
+end
+
+local function options(view, initialMessage)
+    local values = read("get")
+    local category = view.category or "General"
+    view:tabs(categories, category, function(section)
+        view.category = section
+        draw(view)
+    end)
+    unsaved = values.dirty == 1
+    if category == "Research" then return research(view) end
+    local rows = {}
+    local notice = view:text("", view.footer)
+    local function status(state, response)
+        unsaved = state.dirty == 1
+        local message = state.message
+        if message == "" then
+            message = response
+                or (unsaved and "Unsaved changes" or "Changes take effect next mission.")
+        end
+        notice:SetText(FText(message))
+    end
+    local function refresh(state, changed, response)
+        for _, row in ipairs(content.pages[category]) do
+            local key, label, choices, hint = table.unpack(row)
+            local value = state[key]
+            local tip = type(hint) == "table" and hint[value + 1] or hint
+            local disabled = content.reason(state, key)
+            if rows[key] then
+                view:updateRow(rows[key], value, disabled, tip)
+            else
+                if headings[key] then view:heading(headings[key]) end
+                rows[key] = view:row(label, choices, value, function(selected)
+                    refresh(read("set " .. key .. " " .. selected), key)
+                end, disabled, tip)
+            end
+            if changed == key then view.host.DescriptionText:SetText(FText(disabled or tip)) end
+        end
+        status(state, response)
+    end
+    refresh(values, nil, initialMessage)
+    local function reset()
+        refresh(read("reset " .. category))
+    end
+    local function resetAll()
+        confirm(view, "Reset all gameplay settings, including Custom? Apply to save.", function()
+            read("reset all")
+            draw(view)
+        end)
+    end
+    local function apply()
+        local result = read("apply")
+        status(result, result.dirty == 0 and "Applied. Changes take effect next mission." or nil)
+    end
+    local function cancel()
+        if unsaved then
+            confirm(view, "Discard unsaved gameplay changes?", function() discard(view) end)
+        else
+            status(read("get"), "No changes to discard.")
+        end
+    end
+    view:toolbar({
+        { "Reset " .. category, reset },
+        { "Reset all", resetAll },
+        { "Cancel", cancel },
+        { "Apply", apply },
+    })
+end
+
+draw = function(view, response, status)
+    view:clear()
+    view.status = status
+    if view.kind == "survey" then return survey(view) end
+    if view.kind == "invite" then
+        view:text("Join the Human Factor study?")
+        view:text(content.invitation)
+        view:button("Learn More", function() details(view, "information") end)
+        view:button("Participate", function() details(view, "consent") end)
+        view:button("No Thanks", function() close(false) end)
+        return
+    end
+    options(view, response)
+end
+
+close = function(travel, superseded)
+    if timer then helpers.attempt(CancelDelayedAction, timer) end
+    timer = nil
+    local view = current
+    current, candidate, nextSearch = nil, nil, nil
+    if view then
+        helpers.attempt(view.remove, view, superseded)
+        if superseded then return end
+        if view.kind == "invite" then helpers.attempt(HFSettings, "decline") end
+        if view.kind == "survey" and view.session == life.session and not life.studying then
+            helpers.attempt(HFSettings, "skip")
+        end
+    end
+    if travel and not superseded then
+        unsaved = nil
+        helpers.attempt(HFSettings, "cancel")
+    end
+end
+
+local function update(view)
+    if not helpers.same(view.world, UEHelpers.GetWorld()) then return close(true) end
+    if view.kind == "survey" and view.session ~= life.session then return close(false) end
+    if not view:alive() then return close(false) end
+    if view.kind == "options" and view:sync() then
+        if view.confirmDraft then
+            view.confirmDraft = nil
+            confirm(view, "Discard your unsaved Human Factor changes?", function()
+                discard(view)
+            end)
+        else
+            draw(view)
+        end
+        return
+    end
+    view:poll()
+end
+
+local function check(ok, reason)
+    if ok then return end
+    if reason ~= lastError then
+        print("[Human Factor] Menu unavailable / " .. tostring(reason) .. "\n")
+        lastError = reason
+    end
+    close(false)
+end
+
+local function search()
+    if life.loading or not life.generation then return end
+    local status = current and current.status
+    local surveyDue
+    if life.studying or status then
+        local result = read("research")
+        surveyDue = result.survey == 1
+        if life.studying and result.restore == 1 then life.restoreGameplay = true end
+        if
+            status
+            and (
+                result.message ~= status.message
+                or result.pending ~= status.pending
+                or result.online ~= status.online
+                or result.busy ~= status.busy
+                or result.participating ~= status.participating
+            )
+        then
+            draw(current, nil, result)
+        end
+    end
+    if current then return end
+    local world = UEHelpers.GetWorld()
+    if not world or not world:IsValid() then return end
+    local host = View.find("W_Options_UE5_C")
+    local kind, result
+    if host then
+        kind = "options"
+    elseif world:GetFullName():lower():find("menu", 1, true) and read("research").invite == 1 then
+        host, kind = View.find("W_MainMenu_V3_C"), "invite"
+    end
+    if not host and life.studying and life.session and helpers.worldKey(world) == life.current then
+        local scoring = world.GameState.ScoringManager
+        if scoring and scoring:IsValid() then
+            local failed, cleared = scoring.bCachedMissionFailed, scoring.bCachedHasClearedMission
+            if failed or cleared then
+                result = failed == cleared and "scored" or failed and "failed" or "completed"
+                local options = View.find("W_MissionOptions_C")
+                if options or View.find("W_MissionScore_ScorePanel_C") then
+                    host = options or View.find("W_MissionScore_C") or View.find("W_MissionEnd_C")
+                    kind = "survey"
+                end
+            end
+        end
+    end
+    if not host then
+        candidate = nil
+        return
+    end
+    local key = kind .. host:GetAddress()
+    if kind == "survey" then key = key .. "/" .. life.session end
+    if candidate ~= key then
+        candidate = key
+        if kind ~= "options" then return end
+        print("[Human Factor] Options / settings page found\n")
+    end
+    if kind == "survey" and not surveyDue then
+        local killed = helpers.attempt(function() return #world.GameState.KilledSWATCharacters end)
+        local status = read("scored " .. result .. " " .. (killed or -1))
+        life.measuring = nil
+        if status.survey ~= 1 then
+            life.studying = nil
+            return
+        end
+    end
+    local view = (kind == "options" and Page or View).attach(host, kind)
+    if not view then return end
+    current = view
+    view.world, view.session = world, life.session
+    if kind == "options" then
+        view.confirmDraft = unsaved
+        view:register()
+    else
+        draw(view)
+    end
+    timer = assert(
+        LoopInGameThreadWithDelay(100, function()
+            if view ~= current or not helpers.active() or life.loading then return end
+            check(pcall(update, view))
+        end),
+        "Menu timer unavailable"
+    )
+    if kind == "survey" then life.studying = nil end
+end
+
+local function tick()
+    if not HFSettings then return end
+    if not current then
+        local now = os.time()
+        if nextSearch and now < nextSearch then return end
+        nextSearch = now + 1
+    end
+    check(pcall(search))
+end
+
+return { tick = tick, close = close }

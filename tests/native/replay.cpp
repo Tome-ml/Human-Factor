@@ -8,7 +8,7 @@
 int main(int argc, char **argv) {
     if (argc == 3 && std::string_view(argv[1]) == "--config-test") {
         hf::Coordination work;
-        work.loadMode(std::filesystem::path(argv[2]) / L"Test \u6771\u4eac" / "HumanFactor");
+        work.load_mode(std::filesystem::path(argv[2]) / L"Test \u6771\u4eac" / "HumanFactor");
         work.evaluate("reset 0");
         std::cout << work.evaluate("mode 0") << "/" << work.evaluate("config 0");
         return 0;
@@ -55,6 +55,17 @@ int main(int argc, char **argv) {
                          {"style", "left"}}) ||
         runtime.dirty() || !runtime.frame().empty())
         return 10;
+    {
+        hf::Runtime mission;
+        const hf::Json actor = {{"session", "1-1-1"}, {"event", "character"},
+                                {"role", "swat"},     {"id", 1},
+                                {"seq", 1},           {"gameSeconds", 0}};
+        if (!mission.observe(actor) || mission.minds().size() != 1)
+            return 17;
+        mission.clear_actors();
+        if (!mission.minds().empty() || mission.observe(actor))
+            return 18;
+    }
     hf::Coordination work;
     if (!work.evaluate("idle 0 2").empty() || !work.evaluate("idle 0.5 2").empty() ||
         !work.evaluate("idle 1 0").empty() || !work.evaluate("idle 1.5 5").empty() ||

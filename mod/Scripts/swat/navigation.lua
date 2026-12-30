@@ -35,6 +35,13 @@ local function undo(npc)
 end
 
 local function release(npc, reason)
+    if npc.recovery and life.measuring and life.gameSeconds then
+        local t = npc.recovery
+        local outcome = reason == "progress restored" and "restored"
+            or t.attempted and "attempt"
+            or "watch"
+        pcall(HFSettings, "stall " .. outcome .. " " .. (life.gameSeconds - t.stalledAt))
+    end
     --@debug
     if npc.recovery then
         telemetry.route(npc.recovery, reason or "observation ended", life.gameSeconds)
@@ -56,6 +63,7 @@ local function cancel(reason, team)
     approach.cancel(reason or "session ended", team)
     for _, entry in pairs(life.previous) do
         local npc = entry.npc
+        if npc.role ~= "swat" then goto continue end
         local side = not all
             and (
                 npc.recovery and npc.recovery.side
@@ -69,6 +77,7 @@ local function cancel(reason, team)
             end
             release(npc, reason)
         end
+        ::continue::
     end
 end
 
@@ -110,6 +119,7 @@ local function enable(npc, t, now)
     local edit =
         { activity = a, controller = t.controller, pawn = t.pawn, fields = {}, untilTime = now + 4 }
     npc.routeEdit = edit
+    t.attempted = true
     telemetry.route(t, "attempted", now, "path policy") --@debug
     for _, field in ipairs(fields) do
         if a[field] == false then
@@ -164,6 +174,7 @@ local function sidestep(t, now)
         local finish, _, _, nav = Access.approach(t, q, now, system)
         if finish and nav and nav:NavigationRaycast(pawn, finish, goal, {}, nil, c) == false then
             telemetry.route(t, "proposed", now, "walking input") --@debug
+            t.attempted = true
             telemetry.route(t, "attempted", now, "walking input") --@debug
             pawn:AddMovementInput({ X = x, Y = y, Z = 0 }, 1, false)
             local after = pawn:GetPendingMovementInputVector()
@@ -236,6 +247,7 @@ local function refresh(t, now)
         if type(Access.path(t, goal, nil, nil, nil, origin)) ~= "number" then return false end
     end
     telemetry.route(t, "proposed", now, "activity refresh") --@debug
+    t.attempted = true
     telemetry.route(t, "attempted", now, "activity refresh") --@debug
     local requested = { X = goal.X, Y = goal.Y, Z = goal.Z }
     a:SetLocation(requested, true, { X = radius, Y = radius, Z = half })
@@ -572,6 +584,7 @@ local function recover(entry, manager, now, bound)
             task = task,
             order = task and task.order,
             purpose = purpose,
+            stalledAt = now,
             started = now,
             last = now,
             segment = watch.goal,
@@ -662,7 +675,7 @@ local function recover(entry, manager, now, bound)
             t.checkedRefresh = t.refreshed ~= false
             if not t.checkedRefresh then
                 t.deferred, t.refreshCheck = true, t.pathCheck
-            elseif t.refreshed and t.deferred then
+            elseif t.deferred and (t.refreshed or not t.destination) then
                 t.started, t.deferred = now, nil
             end
         end
@@ -691,6 +704,7 @@ local function step(entry, manager, now)
     if not npc.recovery and npc.routeEdit then undo(npc) end
     if not now then return release(npc) end
     local bound = next(orders.intents) and helpers.attempt(bind, entry, manager, now)
+    if life.settings and life.settings.navigation == 0 then return release(npc) end
     if npc.recovery or npc.work == "stalled" then
         local ok, reason = pcall(recover, entry, manager, now, bound)
         if not ok then

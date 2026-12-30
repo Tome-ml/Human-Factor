@@ -1,0 +1,557 @@
+package.path = "mod/Scripts/?.lua;../../mod/Scripts/?.lua;" .. package.path
+local path = arg[0]:gsub("tests[/\\]lua[/\\]menu.lua$", "mod/Scripts/?.lua")
+package.path = path .. ";" .. package.path
+local content = require("menu/content")
+assert(#content.questions == 5)
+assert(#content.questions[1][2] == 7 and #content.questions[5][2] == 6)
+local values = { enabled = 1, mode = 0, social = 0 }
+assert(not content.reason(values, "explore"))
+assert(content.reason(values, "influence"))
+values.mode = 1
+assert(content.reason(values, "explore") and not content.reason(values, "collect"))
+values.mode = 2
+assert(content.reason(values, "restrain") and content.reason(values, "initiative"))
+assert(not content.reason(values, "navigation"))
+values.enabled = 0
+assert(content.reason(values, "mode") and not content.reason(values, "enabled"))
+
+local calls, inputs, screen, timer = {}, {}, nil, nil
+local world =
+    { IsValid = function() return true end, GetFullName = function() return "MainMenu" end }
+local session = { generation = 1, current = "mission" }
+package.loaded["core/session"] = session
+package.loaded["UEHelpers"] = { GetWorld = function() return world end }
+package.loaded["core/helpers"] = {
+    same = function(a, b) return a == b end,
+    active = function() return true end,
+    worldKey = function(w) return w.key or "mission" end,
+    attempt = function(f, ...)
+        local ok, value = pcall(f, ...)
+        if ok then return value end
+    end,
+}
+
+local Widget = {}
+Widget.__index = Widget
+local nextAddress, onClick = 0, nil
+local offline, online = true, false
+local function new(kind)
+    nextAddress = nextAddress + 1
+    return setmetatable(
+        { kind = kind, address = nextAddress, children = {}, enabled = true },
+        Widget
+    )
+end
+function Widget:IsValid() return true end
+function Widget:GetAddress() return self.address end
+function Widget:ClearChildren()
+    while #self.children > 0 do
+        self.children[1]:RemoveFromParent()
+    end
+end
+function Widget:ScrollToStart() self.offset = 0 end
+function Widget:SetLabel(label) self.LabelText = label end
+function Widget:SetButtonText(text) self.ButtonLabelText = text end
+function Widget:SetStyle(style) self.style = style.kind end
+function Widget:SetIsSelectable(value) self.selectable = value end
+function Widget:SetIsToggleable(value) self.toggleable = value end
+function Widget:SetIsSelected(value, feedback)
+    assert(not feedback)
+    self.selected = value
+end
+function Widget:GetSelected() return self.selected end
+function Widget:CreateCarouselDefaultItems()
+    self.Carousel:ClearChildren()
+    for _ in ipairs(self.OptionsAsText) do
+        self.Carousel:AddChild(new("Item"))
+    end
+end
+RegisterHook = function(path, callback)
+    assert(path == "/Game/Blueprints/Widgets/Common/W_Button.W_Button_C:BP_OnClicked")
+    assert(not onClick)
+    onClick = callback
+    return 1, 1
+end
+local function sendClick(w)
+    onClick({ get = function() return w end })
+end
+function Widget:HasAnyFlags() return false end
+function Widget:IsVisible() return not self.hidden end
+function Widget:GetIsEnabled() return self.enabled end
+function Widget:SetIsEnabled(enabled) self.enabled = enabled end
+function Widget:IsA(name) return name == "/Script/UMG." .. self.kind end
+function Widget:IsInViewport() return true end
+function Widget:GetOwningPlayer() return self end
+function Widget:GetParent() return self.parent end
+function Widget:GetChildrenCount() return #self.children end
+function Widget:GetChildAt(i) return self.children[i + 1] end
+function Widget:AddChild(child)
+    assert(not child.parent)
+    self.children[#self.children + 1] = child
+    child.parent = self
+    return new("Slot")
+end
+function Widget:RemoveFromParent()
+    for i, child in ipairs(self.parent.children) do
+        if child == self then
+            table.remove(self.parent.children, i)
+            self.parent = nil
+            return
+        end
+    end
+    error("missing child")
+end
+function Widget:SetContent(child) return self:AddChild(child) end
+function Widget:SetText(text) self.text = text end
+function Widget:SetVisibility(value) self.hidden = value == 1 end
+function Widget:SetToolTipText(text) self.tip = text end
+function Widget:SetAutoWrapText() end
+function Widget:SetPadding() end
+function Widget:SetSize(size) assert(size.SizeRule == 1 and size.Value == 1) end
+function Widget:SetUserFocus() self.focused = true end
+function Widget:GetActiveWidget() return self.active end
+function Widget:SetActiveWidget(w)
+    assert(w.parent == self)
+    self.active = w
+end
+function Widget:SetActiveByIndex(n)
+    assert(self.OptionsAsText[n + 1] and #self.OptionsValueAsStrings == #self.OptionsAsText)
+    self.ActiveWidgetIndexInternal = n
+end
+function Widget:SetCheckedState(state) self.IsActive = state end
+function Widget:ToggleResetButton(state) self.reset = state end
+function Widget:ToggleApplyButton(state) self.apply = state end
+function Widget:ToggleGamepadButton(state) self.gamepad = state end
+function Widget:UpdateHeader(_, title) self.title = title end
+function Widget:SetHeaderNavSelection(name)
+    self.SelectedNavOption = name
+    self.PageHeaderNav:OptionSelected(name)
+end
+function Widget:AddHeaderNavOption(name, title, select)
+    assert(not select and title == "Human Factor")
+    self.item = name:ToString()
+    self.PageHeaderNav.extra = self.item
+end
+function Widget:RemoveHeaderNavOption(name)
+    assert(self.item == name:ToString())
+    self.item = nil
+    self.PageHeaderNav.extra = nil
+end
+
+-- The carousel builds its buttons separately from the wrapper's option map
+function Widget:PopulateButtons()
+    self.builds = (self.builds or 0) + 1
+    local box = self.HB_Buttons
+    while #box.children > 0 do
+        box.children[1]:RemoveFromParent()
+    end
+    self.buttons = {}
+    local ids = { "game", "graphics", "audio", "keyboard", "accessibility", "gamepad", self.extra }
+    for i, key in ipairs(ids) do
+        if i > 1 then box:AddChild(new("Spacer")) end
+        local button = new("W_Button_C")
+        button.ButtonLabelText = FName(key == "HumanFactor" and "Human Factor" or key)
+        button.id = key
+        self.buttons[key] = button
+        box:AddChild(button)
+    end
+end
+function Widget:OptionSelected(name)
+    self.ActiveButton = assert(self.buttons[name:ToString()])
+    self.LastSelectedOption = name
+end
+
+FName = function(s)
+    return { ToString = function() return s end }
+end
+FText = function(s) return s end
+local host, header, switcher = new("UserWidget"), new("Header"), new("WidgetSwitcher")
+host.OptionsPageWrapper, host.SettingsSwitcher = header, switcher
+local nav = new("W_PageHeader_Carousel_C")
+header.PageHeaderNav = nav
+nav.HB_Buttons = new("HorizontalBox")
+nav:PopulateButtons()
+host.DescriptionText = new("TextBlock")
+host:AddChild(switcher)
+local game, audio = new("Gameplay"), new("Audio")
+host.W_Options_Gameplay = game
+game.Tab_Game = new("ScrollBox")
+game:AddChild(game.Tab_Game)
+switcher:AddChild(game)
+switcher:AddChild(audio)
+switcher:SetActiveWidget(game)
+header:SetHeaderNavSelection(FName("game"))
+local library = new("Library")
+function library:Create(owner, class, player)
+    assert(owner == host and player == host)
+    local w = new(class.kind)
+    if w.kind == "W_OptionsContainer_UE5_C" then
+        w.SettingsContent = new("NamedSlot")
+    elseif w.kind == "W_OnOffButton_C" then
+        w.btn_Toggle = new("Button")
+        w.IsActive = false
+    elseif w.kind == "W_CommonCarousel_C" then
+        w.FocusButton = new("Button")
+        w.Carousel = new("WidgetSwitcher")
+    else
+        assert(w.kind == "W_Button_C" or w.kind == "W_Header_C")
+    end
+    return w
+end
+local classes, lookups = {}, {}
+StaticFindObject = function(name)
+    if name == "/Script/UMG.Default__WidgetBlueprintLibrary" then return library end
+    local kind = name:match("%.([^%.]+)$")
+    lookups[kind] = (lookups[kind] or 0) + 1
+    classes[kind] = new(kind)
+    return classes[kind]
+end
+StaticConstructObject = function(class)
+    assert(class.kind ~= "CheckBox" and class.kind ~= "ComboBoxString")
+    return new(class.kind)
+end
+FindAllOf = function(name)
+    assert(name ~= "W_Options_Gameplay_UE5_C")
+    if name == "W_Options_UE5_C" then return { host } end
+end
+local now, dirty = 0, 0
+os.time = function()
+    now = now + 1
+    return now
+end
+local settings = { enabled = 1, social = 1, learning = 1, preset = 0, mode = 0 }
+local enrollment
+local surveys = false
+HFSettings = function(req)
+    calls[req] = (calls[req] or 0) + 1
+    if req:match("^consent ") then
+        assert(online and not enrollment and req == "consent 1 1 0 0")
+        enrollment = "pending"
+    end
+    if req == "stopSurveys" then surveys = false end
+    if enrollment and (req == "research" or req:match("^consent ") or req == "stopSurveys") then
+        local busy = enrollment == "pending" and "1" or "0"
+        return "approved=1 online=1 key=1 participating=1 statistics=1 experiments=0 "
+            .. (surveys and "surveys=1 frequency=1 " or "surveys=0 frequency=0 ")
+            .. "pending=0 busy="
+            .. busy
+            .. "\n"
+    end
+    if req == "research" then
+        if offline then
+            return "approved=0 online=0 busy=0 key=0 participating=0 frequency=0 pending=0\n"
+                .. "This build is offline. Use the research-enabled player build to join."
+        end
+        local state = online and "1" or "0"
+        return "approved=1 online="
+            .. state
+            .. " busy=0 key=0 participating=0 frequency=0 pending=0\n"
+    end
+    local key, n = req:match("^set (%w+) (%d+)$")
+    if key then
+        settings[key] = tonumber(n)
+        dirty = 1
+    end
+    if req == "cancel" then settings.preset = 0 end
+    if req == "cancel" or req == "apply" then dirty = 0 end
+    local text = "dirty=" .. dirty .. " "
+    for _, page in pairs(content.pages) do
+        for _, row in ipairs(page) do
+            text = text .. row[1] .. "=" .. (settings[row[1]] or 0) .. " "
+        end
+    end
+    return text
+end
+LoopInGameThreadWithDelay = function(_, fn)
+    assert(not timer)
+    timer = fn
+    return 1
+end
+CancelDelayedAction = function() timer = nil end
+local menu = require("menu/options")
+
+local function find(label, parent)
+    for _, w in ipairs(parent.children) do
+        if w.InputBindText == label then return w.SettingsContent:GetChildAt(0) end
+        if w.ButtonLabelText == label or w.LabelText == label then return w end
+        local child = find(label, w)
+        if child then return child end
+    end
+end
+local function control(label) return assert(find(label, switcher.active), label) end
+local function click(label, index)
+    local w = control(label)
+    assert(w.enabled)
+    if index then
+        w:SetActiveByIndex(index)
+    elseif w.kind == "W_Button_C" then
+        assert(not w.toggleable)
+        sendClick(w)
+    else
+        assert(w.kind == "W_OnOffButton_C")
+        w:SetCheckedState(not w.IsActive)
+    end
+    timer()
+end
+local function enter()
+    local button = assert(nav.buttons.HumanFactor, "missing Human Factor header button")
+    assert(button.parent == nav.HB_Buttons and button:IsVisible())
+    header:SetHeaderNavSelection(FName(button.id))
+    timer()
+    assert(header.title == "Human Factor" and switcher.active.kind == "VerticalBox")
+    assert(host.reset == false and host.apply == false and host.gamepad == false)
+end
+menu.tick()
+menu.tick()
+menu.tick()
+timer()
+assert(header.item == "HumanFactor" and switcher.active == game)
+assert(lookups.VerticalBox == 1 and lookups.HorizontalBox == 1)
+assert(nav.HB_Buttons:GetChildrenCount() == 13, "the six-tab header was never rebuilt")
+assert(nav.ActiveButton == nav.buttons.game and nav.builds == 2)
+-- The game can restore its six default tabs after Options opens
+nav.extra = nil
+nav:PopulateButtons()
+timer()
+assert(nav.buttons.HumanFactor and nav.ActiveButton == nav.buttons.game)
+local rebuilt = nav.builds
+timer()
+assert(rebuilt == nav.builds and nav.HB_Buttons:GetChildrenCount() == 13)
+assert(switcher:GetChildrenCount() == 3 and game.Tab_Game:GetChildrenCount() == 0 and not calls.get)
+enter()
+local toggle = control("Enable Human Factor")
+assert(toggle.IsActive and toggle.DescriptionText:find("next mission"))
+assert(toggle.DescriptionWidget == host.DescriptionText)
+local preset = control("Behavioral preset")
+assert(preset.OptionsAsText[1] == "Recommended")
+local applyButton, cancelButton = control("Apply"), control("Cancel")
+assert(applyButton.parent == cancelButton.parent and applyButton.kind == "W_Button_C")
+assert(applyButton.style == "SettingsButtonStyle_C" and not applyButton.selectable)
+assert(control("Research").style == "SubnavButtonStyle_C" and control("General").selected)
+assert(not find("Category", switcher.active) and control("Behavior").kind == "W_Header_C")
+assert(switcher.active:GetChildAt(1).kind == "ScrollBox")
+assert(applyButton.parent.parent == switcher.active:GetChildAt(2))
+sendClick(nav.buttons.game)
+timer()
+assert(not calls.apply and not calls.cancel)
+click("Behavioral preset", 1)
+assert(calls["set preset 1"] == 1)
+assert(control("Behavioral preset") == preset and preset.DescriptionText:find("cautiously"))
+assert(host.DescriptionText.text == preset.DescriptionText)
+assert(control("Enable Human Factor") == toggle)
+header:SetHeaderNavSelection(FName("audio"))
+switcher:SetActiveWidget(audio)
+timer()
+assert(switcher.active == audio and dirty == 1 and not calls.apply and not calls.cancel)
+local prior = lookups.HorizontalBox
+classes.HorizontalBox.IsValid = function() return false end
+enter()
+assert(lookups.HorizontalBox == prior + 1)
+assert(control("Behavioral preset").ActiveWidgetIndexInternal == 1)
+sendClick(applyButton)
+timer()
+assert(not calls.apply)
+click("Cancel")
+assert(not calls.cancel and not calls.apply and not calls["reset all"])
+click("Confirm")
+assert(dirty == 0 and calls.cancel == 1)
+local learning = control("Adaptive learning")
+click("Enable Human Factor")
+assert(not learning.enabled and learning.DescriptionText == "Enable Human Factor first.")
+click("Enable Human Factor")
+learning:SetCheckedState(false)
+sendClick(control("Apply"))
+timer()
+assert(calls["set learning 0"] == 1 and dirty == 0 and calls.cancel == 1)
+assert(calls.apply == 1 and control("Adaptive learning") == learning and learning.enabled)
+assert(not calls["reset all"] and not calls["reset General"])
+click("Cancel")
+assert(calls.apply == 1 and calls.cancel == 1)
+click("Research")
+assert(control("Participation") and control("Research information"))
+assert(not find("Apply", switcher.active) and not find("Cancel", switcher.active))
+assert(not find("Participate in Tome.ml research", switcher.active))
+click("Research information")
+click("Back")
+offline = false
+for _, pair in ipairs({
+    { "Suspects", "Aggression" },
+    { "Civilians", "Compliance" },
+    { "SWAT", "Autonomy" },
+    { "Research", "Research enrollment" },
+}) do
+    click(pair[1])
+    assert(control(pair[2]) and control(pair[1]).selected)
+end
+assert(not calls.check and not find("Participate in Tome.ml research", switcher.active))
+click("Research enrollment")
+assert(not calls.check)
+click("Back")
+assert(not calls.check)
+click("Research enrollment")
+click("Confirm")
+assert(calls.check == 1 and not find("Participate in Tome.ml research", switcher.active))
+online = true
+local reads = calls.research
+menu.tick()
+assert(calls.research == reads + 1)
+assert(not find("Research enrollment", switcher.active))
+click("Participate in Tome.ml research")
+assert(not control("I am at least 18 and agree to Notice 1").IsActive)
+assert(not control("Share mission statistics").IsActive)
+assert(not control("Post-mission surveys").IsActive)
+assert(not control("Participate in controlled behavioral experiments").IsActive)
+click("Survey frequency", 2)
+assert(control("Post-mission surveys").IsActive)
+click("Post-mission surveys")
+assert(control("Survey frequency").ActiveWidgetIndexInternal == 0)
+click("Save consent")
+assert(not enrollment)
+click("I am at least 18 and agree to Notice 1")
+click("Participate in controlled behavioral experiments")
+click("Save consent")
+assert(not enrollment)
+click("Participate in controlled behavioral experiments")
+control("Share mission statistics"):SetCheckedState(true)
+sendClick(control("Save consent"))
+timer()
+assert(enrollment == "pending" and not control("Research permissions").enabled)
+sendClick(control("Research permissions"))
+timer()
+assert(not find("Save consent", switcher.active))
+enrollment = "saved"
+surveys = true
+menu.tick()
+assert(control("Research permissions").enabled)
+assert(control("Stop sharing mission statistics") and control("Withdraw participation"))
+assert(calls["consent 1 1 0 0"] == 1 and calls.check == 1 and calls.apply == 1)
+click("Stop surveys")
+assert(not calls.stopSurveys)
+click("Confirm")
+assert(calls.stopSurveys == 1 and not calls.never and not find("Stop surveys", switcher.active))
+menu.close(true)
+assert(not nav.buttons.HumanFactor and nav.HB_Buttons:GetChildrenCount() == 11)
+assert(nav.ActiveButton == nav.buttons.audio)
+assert(
+    not timer and not header.item and switcher.active == audio and switcher:GetChildrenCount() == 2
+)
+world.GetFullName = function() return "FrontEnd" end
+header.SelectedNavOption = FName("None")
+menu.tick()
+assert(header.item and timer and nav.buttons.HumanFactor)
+assert(nav.ActiveButton == nav.buttons.audio)
+host.hidden = true
+timer()
+assert(
+    not timer
+        and not header.item
+        and not nav.buttons.HumanFactor
+        and switcher:GetChildrenCount() == 2
+)
+
+-- Selection still needs to work when the native click hook fails
+host.hidden = false
+package.loaded["menu/page"] = nil
+RegisterHook = function() return -1, -1 end
+local page = assert(require("menu/page").attach(host))
+page:register()
+header:SetHeaderNavSelection(FName("HumanFactor"))
+assert(page:sync())
+page:clear()
+local picked = 0
+page:tabs({ "General", "Research" }, "General", function(label) assert(label == "Research") end)
+page:toolbar({
+    { "Cancel", function() error("wrong action") end },
+    { "Apply", function() picked = picked + 1 end },
+})
+page:poll()
+assert(picked == 0 and control("Apply").selectable)
+control("Apply"):SetIsSelected(true, false)
+page:poll()
+page:poll()
+assert(picked == 1 and not control("Apply").selected)
+local replacement = assert(require("menu/page").attach(host))
+replacement:register()
+page:remove(true)
+RegisterHook = function() error("hook unavailable") end
+assert(replacement:sync())
+assert(nav.buttons.HumanFactor and switcher:GetChildrenCount() == 3)
+replacement:remove()
+assert(not nav.buttons.HumanFactor and switcher:GetChildrenCount() == 2)
+host.hidden = true
+
+local view = require("menu/widgets")
+local delayed, due
+view.attach = function(_, kind)
+    if delayed then return end
+    assert(not screen)
+    screen = {
+        kind = kind,
+        clear = function() inputs = {} end,
+        text = function() end,
+        focus = function() end,
+        button = function(_, label, fn) inputs[label] = fn end,
+        row = function(_, label, _, _, fn) inputs[label] = fn end,
+        alive = function() return not session.loading end,
+        remove = function() screen = nil end,
+    }
+    return screen
+end
+world.GetFullName = function() return "Mission" end
+package.loaded.UEHelpers.GetGameplayStatics = function()
+    return { IsGamePaused = function() return false end }
+end
+local score = { IsValid = function() return true end }
+world.GameState = { ScoringManager = score, KilledSWATCharacters = { {} } }
+view.find = function(name)
+    assert(name ~= "W_MissionScore_ScorePanel_C")
+    if name == "W_MissionOptions_C" then return host end
+end
+HFSettings = function(req)
+    calls[req] = (calls[req] or 0) + 1
+    if req:match("^scored ") then due = true end
+    if req:match("^submit ") or req == "skip" or req == "never" then due = false end
+    return due and "survey=1" or "survey=0"
+end
+local function debrief(failed)
+    session.session, session.studying = "1-1-1", true
+    score.bCachedMissionFailed, score.bCachedHasClearedMission = false, false
+    menu.tick()
+    assert(not screen)
+    score.bCachedMissionFailed, score.bCachedHasClearedMission = failed, not failed
+    world.key = "other"
+    menu.tick()
+    menu.tick()
+    assert(not due and not screen)
+    world.key = nil
+    menu.tick()
+    assert(not screen)
+    delayed = true
+    menu.tick()
+    assert(due and not screen)
+    delayed = false
+    menu.tick()
+    assert(screen and screen.kind == "survey" and not session.studying)
+end
+debrief(true)
+inputs[content.questions[1][1]](6)
+inputs[content.questions[5][1]](3)
+inputs.Submit()
+menu.tick()
+menu.tick()
+assert(not screen and not timer and calls["submit 6 0 0 0 3"] == 1)
+assert(calls["scored failed 1"] == 1)
+debrief(false)
+local skipped = calls.skip or 0
+inputs.Skip()
+assert(calls.skip == skipped + 1)
+assert(not screen and not timer and calls["scored completed 1"] == 1)
+debrief(false)
+inputs["Don't ask again"]()
+assert(not screen and not timer and calls.never == 1)
+debrief(false)
+local previous = calls.skip
+session.session = "1-1-2"
+timer()
+assert(not screen and not timer and calls.skip == previous)
+menu.close(true)

@@ -31,6 +31,10 @@ local modules = {
     "ui/technical",
     "ui/inspector",
     "ui/controls",
+    "menu/content",
+    "menu/widgets",
+    "menu/page",
+    "menu/options",
     "core/polling",
 }
 

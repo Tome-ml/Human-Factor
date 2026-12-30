@@ -8,11 +8,11 @@ local metrics = {
     reported = {},
 }
 
-local function autonomy(reason, once)
+local function autonomy(reason, once, details)
     if once then
         if metrics.reported[reason] then return end
         metrics.reported[reason] = true
-        print("[Human Factor] SWAT " .. reason .. "\n")
+        print("[Human Factor] SWAT " .. reason .. (details or "") .. "\n")
         return
     end
     local now = os.time()
@@ -141,96 +141,100 @@ local function navigation(npc, state, details)
     end
 end
 
-local function route(t, state, now, action)
+local function route(trip, state, now, action)
     if not HFHealth then return end
     local function coords(v)
         return v and string.format("[%.1f,%.1f,%.1f]", v.X, v.Y, v.Z) or "null"
     end
     local name = helpers.attempt(function()
-        if t.activity:IsValid() then return t.activity:GetClass():GetFName():ToString() end
+        if trip.activity:IsValid() then return trip.activity:GetClass():GetFName():ToString() end
     end)
-    t.episode = t.episode or life.sequence + 1
+    trip.episode = trip.episode or life.sequence + 1
     emit(
         "navigation",
         ",\"id\":"
-            .. t.id
+            .. trip.id
             .. ",\"episode\":"
-            .. t.episode
+            .. trip.episode
             .. ",\"state\":"
             .. helpers.quote(state)
             .. ",\"responsibility\":"
-            .. helpers.quote(t.purpose)
+            .. helpers.quote(trip.purpose)
             .. ",\"activity\":"
             .. helpers.quote(name or "unknown")
             .. ",\"side\":"
-            .. helpers.number(t.side)
+            .. helpers.number(trip.side)
             .. ",\"playerDistanceCm\":"
-            .. helpers.number(t.playerDistance)
+            .. helpers.number(trip.playerDistance)
             .. ",\"revisit\":"
-            .. tostring(t.revisit == true)
+            .. tostring(trip.revisit == true)
             .. ",\"operator\":"
-            .. helpers.number(t.operator)
+            .. helpers.number(trip.operator)
             .. ",\"commandFrame\":"
-            .. helpers.number(t.command and t.intent.frame)
+            .. helpers.number(trip.command and trip.intent.frame)
             .. ",\"orderSeq\":"
-            .. helpers.number(t.order)
+            .. helpers.number(trip.order)
             .. ",\"command\":"
-            .. helpers.number(t.command)
+            .. helpers.number(trip.command)
             .. ",\"action\":"
             .. helpers.quote(action or "")
             .. ",\"origin\":"
-            .. coords(t.origin)
+            .. coords(trip.origin)
             .. ",\"destination\":"
-            .. coords(t.destination)
+            .. coords(trip.destination)
             .. ",\"waypoint\":"
-            .. coords(t.goal)
+            .. coords(trip.goal)
             .. ",\"segment\":"
-            .. coords(t.segment)
+            .. coords(trip.segment)
             .. ",\"stallSeconds\":"
-            .. helpers.number(state == "stall" and now - (t.stall or t.since) or nil)
+            .. helpers.number(state == "stall" and now - (trip.stall or trip.since) or nil)
             .. ",\"segmentGainCm\":"
-            .. helpers.number(t.segmentGain)
+            .. helpers.number(trip.segmentGain)
             .. ",\"displacementCm\":"
-            .. helpers.number(t.displacement)
+            .. helpers.number(trip.displacement)
             .. ",\"gainCm\":"
-            .. helpers.number(t.gain)
+            .. helpers.number(trip.gain)
     )
 end
 
 local function followActivity(entry, now, access)
     local distance = access.distance
-    local t = entry.npc.finishWatch
+    local watch = entry.npc.finishWatch
     entry.npc.finishWatch = nil
-    local c, a, pawn = entry.controller, t.activity, t.pawn
+    local controller, activity, pawn = entry.controller, watch.activity, watch.pawn
     if
         not now
-        or life.orders.intents[t.side] ~= t.intent
-        or not helpers.same(c, t.controller)
-        or not helpers.same(c.Pawn, pawn)
+        or life.orders.intents[watch.side] ~= watch.intent
+        or not helpers.same(controller, watch.controller)
+        or not helpers.same(controller.Pawn, pawn)
         or not helpers.same(entry.pawn, pawn)
-        or not a:IsValid()
-        or not helpers.ownsActivity(a, c, pawn)
-        or now - (t.followed or t.last) > 1.5
+        or not activity:IsValid()
+        or not helpers.ownsActivity(activity, controller, pawn)
+        or now - (watch.followed or watch.last) > 1.5
     then
         return
     end
-    if a:IsActivityComplete() == true then
-        local p, goal, r = pawn:K2_GetActorLocation(), t.destination, a.MoveAcceptanceRadius
+    if activity:IsActivityComplete() == true then
+        local position = pawn:K2_GetActorLocation()
+        local goal, radius = watch.destination, activity.MoveAcceptanceRadius
+        if not helpers.finite(radius) or radius < 0 then return end
+        local height = math.abs(position.Z - goal.Z)
         if
-            helpers.finite(r)
-            and r >= 0
-            and (p.X - goal.X) ^ 2 + (p.Y - goal.Y) ^ 2 <= r * r
-            and math.abs(p.Z - goal.Z) <= pawn.CapsuleComponent:GetScaledCapsuleHalfHeight() + r
-            and a:HasReachedLocation(r) == true
+            (position.X - goal.X) ^ 2 + (position.Y - goal.Y) ^ 2 <= radius * radius
+            and height <= pawn.CapsuleComponent:GetScaledCapsuleHalfHeight() + radius
+            and activity:HasReachedLocation(radius) == true
         then
-            t.displacement = distance(p, t.origin)
-            t.gain = distance(t.origin, goal) - distance(p, goal)
-            route(t, "activity complete", now)
+            watch.displacement = distance(position, watch.origin)
+            watch.gain = distance(watch.origin, goal) - distance(position, goal)
+            route(watch, "activity complete", now)
         end
-    elseif helpers.same(c.CurrentActivity, a) and a:IsActivityPaused() == false then
-        local goal = access.destination(c)
-        if goal and distance(goal, t.destination) <= 15 then
-            t.followed, entry.npc.finishWatch = now, t
+    elseif
+        helpers.same(controller.CurrentActivity, activity)
+        and activity:IsActivityPaused() == false
+    then
+        local goal = access.destination(controller)
+        if goal and distance(goal, watch.destination) <= 15 then
+            watch.followed, entry.npc.finishWatch = now, watch
         end
     end
 end

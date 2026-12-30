@@ -1,5 +1,4 @@
-# The first two values set sensitivity to valence and arousal
-# The last sets recovery half life in seconds
+# Valence sensitivity, arousal sensitivity and recovery half-life in seconds
 PROFILE_TRAITS = {
     "steady": (0.7, 0.7, 30),
     "default": (),

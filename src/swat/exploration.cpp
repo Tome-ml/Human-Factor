@@ -83,8 +83,7 @@ void Exploration::regions() {
                     continue;
                 }
                 auto &other = sites[e.to];
-                auto back = std::find_if(other.edges.begin(), other.edges.end(),
-                                         [&](const Edge &link) { return link.to == queue[j]; });
+                auto back = std::ranges::find(other.edges, queue[j], &Edge::to);
                 if (back == other.edges.end() || e.conflict || back->conflict) {
                     ++area.gaps;
                 } else if (s.boundary(other) || s.connector != other.connector ||
@@ -92,11 +91,11 @@ void Exploration::regions() {
                     if (queue[j] < e.to)
                         passages.emplace_back(queue[j], e.to);
                     if (other.roof == 0 && d < 4)
-                        area.skySides |= 1 << d;
+                        area.sky_sides |= 1 << d;
                     area.landing |= e.slope && other.connector;
                     if (!area.exits)
-                        area.firstExit = e.to;
-                    area.through |= area.firstExit != e.to;
+                        area.first_exit = e.to;
+                    area.through |= area.first_exit != e.to;
                     ++area.exits;
                     if (d < 4)
                         area.perimeter |= 1 << d;
@@ -195,6 +194,13 @@ std::string Exploration::coverage(double now, const Navigation &routes) {
 bool Exploration::due(const Edge &e, double now, const Navigation &routes) {
     return (e.to == blocked || e.conflict) &&
            (e.retry <= now || (e.obstruction && routes.moved(e.obstruction, e.observed)));
+}
+
+bool Exploration::Reach::contains(double px, double py, double pz) const {
+    if (!radius)
+        return true;
+    double dx = x - px, dy = y - py, dz = z - pz;
+    return dx * dx + dy * dy + dz * dz <= radius * radius;
 }
 
 std::string Exploration::survey(const std::string &op, double now, std::istream &in,
@@ -319,7 +325,7 @@ std::string Exploration::survey(const std::string &op, double now, std::istream 
             auto &edges = sites[i].edges;
             edges[d].failures++;
             edges[d].retry = now + 20;
-            if (std::any_of(edges.begin(), edges.end(), [&](auto &e) { return e.to == edge.to; }))
+            if (std::ranges::find(edges, edge.to, &Edge::to) != edges.end())
                 return "ok";
             d = static_cast<int>(edges.size());
             edges.emplace_back();
@@ -356,20 +362,20 @@ std::string Exploration::survey(const std::string &op, double now, std::istream 
             }
             // A bearing alone cannot identify the return path
             constexpr int reverse[] = {2, 3, 0, 1, 6, 7, 4, 5};
-            auto backToSource = std::find_if(target.edges.begin(), target.edges.end(),
-                                             [i](auto &e) { return e.to == i || e.sample == i; });
-            if (backToSource == target.edges.end()) {
+            auto back_to_source = std::ranges::find_if(
+                target.edges, [i](auto &e) { return e.to == i || e.sample == i; });
+            if (back_to_source == target.edges.end()) {
                 if (d < 8 && target.edges[reverse[d]].to < 0 && target.edges[reverse[d]].sample < 0)
-                    backToSource = target.edges.begin() + reverse[d];
+                    back_to_source = target.edges.begin() + reverse[d];
                 else {
                     target.edges.emplace_back();
-                    backToSource = target.edges.end() - 1;
+                    back_to_source = target.edges.end() - 1;
                 }
-                backToSource->sample = i;
+                back_to_source->sample = i;
             }
-            if (backToSource->to == wall) {
-                backToSource->to = blocked;
-                backToSource->retry = now + 4;
+            if (back_to_source->to == wall) {
+                back_to_source->to = blocked;
+                back_to_source->retry = now + 4;
                 invalidate_regions();
             }
             for (auto &back : target.edges) {
@@ -422,7 +428,13 @@ std::string Exploration::survey(const std::string &op, double now, std::istream 
     int heading = -1, volume = 0;
     if (!(in >> std::ws).eof() && (!(in >> heading) || heading < -1))
         return {};
-    if (!(in >> std::ws).eof() && (!(in >> volume) || volume <= 0))
+    if (!(in >> std::ws).eof() && (!(in >> volume) || volume < 0))
+        return {};
+    Reach reach;
+    if (!(in >> std::ws).eof() &&
+        (!(in >> reach.x >> reach.y >> reach.z >> reach.radius) || !std::isfinite(reach.x) ||
+         !std::isfinite(reach.y) || !std::isfinite(reach.z) || !std::isfinite(reach.radius) ||
+         reach.radius <= 0))
         return {};
     int start = locate(x, y, z, r);
     if (start < 0)
@@ -431,20 +443,21 @@ std::string Exploration::survey(const std::string &op, double now, std::istream 
         sites[start].volume = volume;
         invalidate_regions();
     }
-    return plan(start, officer, now, r, heading < 8 ? heading : -1, routes);
+    return plan(start, officer, now, r, heading < 8 ? heading : -1, reach, routes);
 }
 
 std::string Exploration::plan(int start, int officer, double now, double r, int heading,
-                              const Navigation &routes) {
-    auto occupied = [&](const Site &s) {
-        return s.officer && s.officer != officer && s.until > now;
+                              const Reach &reach, const Navigation &routes) {
+    auto available = [&](const Site &s) {
+        return (!s.officer || s.officer == officer || s.until <= now) &&
+               reach.contains(s.x, s.y, s.z);
     };
     auto reserve = [&](Site &s) {
         s.officer = officer;
         s.until = now + 16; // The approach timeout is 15 seconds
     };
     auto &here = sites[start];
-    if (occupied(here))
+    if (here.officer && here.officer != officer && here.until > now)
         return {};
     if (!here.visited) {
         here.visited = true;
@@ -471,6 +484,19 @@ std::string Exploration::plan(int start, int officer, double now, double r, int 
             }
             if (check >= 0 || edge.conflict || edge.sample >= 0)
                 out << ' ' << origin.x << ' ' << origin.y << ' ' << origin.z;
+            else if (reach.radius && edge.to == unknown) {
+                // Aim for four metres without shifting the grid on the return trip
+                const double step = 4 * r * (d < 4 ? 1 : std::sqrt(2.));
+                int cells = static_cast<int>(std::min(6., std::round(400 / step)));
+                for (; cells >= 2; --cells) {
+                    const double x = origin.x + cells * 4 * r * dx[d];
+                    const double y = origin.y + cells * 4 * r * dy[d];
+                    if (reach.contains(x, y, origin.z)) {
+                        out << " extend " << x << ' ' << y;
+                        break;
+                    }
+                }
+            }
         } else {
             auto &target = sites[edge.to];
             reserve(target);
@@ -487,7 +513,7 @@ std::string Exploration::plan(int start, int officer, double now, double r, int 
 
     for (int d = 0; d < 8; ++d) {
         const auto &e = here.edges[d];
-        if (e.door && e.to >= 0 && !sites[e.to].visited && !occupied(sites[e.to]))
+        if (e.door && e.to >= 0 && !sites[e.to].visited && available(sites[e.to]))
             return request(d, false);
     }
 
@@ -495,8 +521,8 @@ std::string Exploration::plan(int start, int officer, double now, double r, int 
         auto &ahead = here.edges[heading];
         if (ahead.to == unknown)
             return request(heading, true);
-        if ((here.roof == 1 || here.volume) && ahead.to >= 0 && !ahead.threshold &&
-            !sites[ahead.to].visited && !occupied(sites[ahead.to]))
+        if ((here.roof == 1 || here.volume || reach.radius) && ahead.to >= 0 && !ahead.threshold &&
+            !ahead.conflict && !sites[ahead.to].visited && available(sites[ahead.to]))
             return request(heading, false);
     }
     for (int d = 0; d < static_cast<int>(here.edges.size()); ++d)
@@ -505,24 +531,21 @@ std::string Exploration::plan(int start, int officer, double now, double r, int 
     if (here.roof == 2 && here.overhead <= now)
         return request(0, true);
 
-    struct Step {
-        int site, first;
-    };
-    std::vector<Step> queue{{start, -1}};
-    std::vector<bool> seen(sites.size());
+    frontier.clear();
+    frontier.push_back({start, -1});
+    seen.assign(sites.size(), false);
     seen[start] = true;
-    int retry = -1, revisit = -1, returnLeg = -1, check = -1;
+    int retry = -1, revisit = -1, return_leg = -1, check = -1;
     double oldest = 0;
-    for (size_t i = 0; i < queue.size(); ++i) {
-        auto [at, first] = queue[i];
+    for (size_t i = 0; i < frontier.size(); ++i) {
+        auto [at, first] = frontier[i];
         auto &s = sites[at];
         // Starting in an alcove leaves no entry record
-        if (first >= 0 && returnLeg < 0 && !s.arrived && !s.volume && s.roof == 1 &&
-            std::count_if(
-                s.edges.begin(), s.edges.end(), [](const Edge &e) { return e.to == wall; }) == 7) {
+        if (first >= 0 && return_leg < 0 && !s.arrived && !s.volume && s.roof == 1 &&
+            std::ranges::count(s.edges, wall, &Edge::to) == 7) {
             for (const auto &e : s.edges)
                 if (e.to >= 0 && e.threshold && !e.slope && !e.conflict) {
-                    returnLeg = first;
+                    return_leg = first;
                     break;
                 }
         }
@@ -555,11 +578,11 @@ std::string Exploration::plan(int start, int officer, double now, double r, int 
                 auto &to = sites[e.to];
                 bool exit = e.threshold || e.conflict || (to.visited && s.boundary(to));
                 int rank = outside ? (e.entrance || exit ? 0 : e.frontage ? 1 : 2) : int(exit);
-                if (rank != pass || occupied(to))
+                if (rank != pass || !available(to))
                     continue;
                 int leg = at == start ? d : first;
                 if (!to.visited) {
-                    if (outside && s.approach >= (rank == 2 ? 1 : 16))
+                    if (outside && !reach.radius && s.approach >= (rank == 2 ? 1 : 16))
                         continue;
                     if (at == start)
                         return request(d, false);
@@ -567,12 +590,12 @@ std::string Exploration::plan(int start, int officer, double now, double r, int 
                     return route(leg);
                 }
                 seen[e.to] = true;
-                queue.push_back({e.to, leg});
+                frontier.push_back({e.to, leg});
             }
         }
     }
-    if (returnLeg >= 0)
-        return request(returnLeg, false);
+    if (return_leg >= 0)
+        return request(return_leg, false);
     if (retry >= 0) {
         reserve(sites[revisit]);
         if (check >= 0)

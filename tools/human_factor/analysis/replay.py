@@ -337,13 +337,14 @@ def frame_values(frame):
     for line in lines[1:]:
         tag, _, *parts = line.split()
         if tag == "M":
-            out["pace" if parts[0] == "swat" else "cower"] = float(
-                parts[2] if parts[0] == "swat" else parts[-1]
-            )
+            if parts[0] == "swat":
+                out["pace"] = float(parts[2])
+            else:
+                out["cower"] = float(parts[-1])
         elif fields := FRAME_FIELDS.get(tag):
             out.update(zip(fields, map(float, parts[-len(fields) :])))
-            if out.get("cone") == -1:
-                del out["cone"]
+    if out.get("cone") == -1:
+        del out["cone"]
     return out
 
 
@@ -379,7 +380,8 @@ def reconstruct(rows):
             actors, source = state.targets(event)
             for actor in actors:
                 mind = state.actors[actor]
-                mind.recall, mind.character.learning = i > 0, i == 2
+                mind.recall = i > 0 and bool(state.settings["memory"])
+                mind.character.learning = i == 2 and bool(state.settings["learning"])
                 _, _, update = mind.process(event, state.clock.now, actor, source, details=False)
                 if i == 2 and update and update.get("rejection"):
                     result["rejections"][update["rejection"]] += 1
@@ -433,7 +435,12 @@ def preferences(rows, display):
     stacks = PreferenceLearner(STYLES, retention=1.0)
     duties = PreferenceLearner(PRIORITIES, retention=learning.RETENTION)
     recent, choices = {}, []
+    enabled = True
     for row in rows:
+        if "gameplay" in row:
+            enabled = row["gameplay"].get("enabled") and row["gameplay"].get("learning")
+        if not enabled:
+            continue
         if row["event"] == "commandChoice":
             choice = score_stack(row, stacks, recent)
         elif row["event"] == "adminChoice":

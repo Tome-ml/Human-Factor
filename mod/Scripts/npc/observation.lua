@@ -12,6 +12,9 @@ local inspector = require("ui/morale") --@debug
 local emptyHistory = {}
 local function historyKeys(map)
     if map == nil then return nil end
+    if type(map) == "table" and not getmetatable(map) and not next(map) then
+        return emptyHistory
+    end
     local keys
     local function add(key)
         keys = keys or {}
@@ -29,6 +32,24 @@ local function historyKeys(map)
     return keys or emptyHistory
 end
 
+local function readMorale(component) return component:GetMorale() end
+local function damageKeys(component) return historyKeys(component:GetMoraleDamageHistory()) end
+local function gainKeys(component) return historyKeys(component:GetMoraleGainHistory()) end
+local function stressLevel(pawn) return pawn.Stress end
+local function hesitating(pawn) return pawn:IsHesitating() end
+local function recentShout(pawn) return pawn:WasRecentlyYelledAt(2.0) end
+
+local function combatState(pawn)
+    local value = pawn.CombatState
+    if type(value) ~= "number" then error("expected ECombatState, got " .. type(value)) end
+    if helpers.finite(value) then return value end
+end
+
+local function stimulusAge(controller)
+    local age = controller.TimeSinceLastExposedToAggressiveStimulus
+    if helpers.finite(age) and age >= 0 then return age end
+end
+
 local function recordHistory(npc, kind, keys, fields, continuous, shout)
     if not keys or #keys == 0 then return end
     -- Gaps hide when entries first appeared
@@ -43,7 +64,7 @@ local function recordHistory(npc, kind, keys, fields, continuous, shout)
         then
             telemetry.emit(
                 "moraleHistory",
-                fields
+                fields()
                     .. ",\"kind\":\""
                     .. kind
                     .. "\",\"reasonKey\":"
@@ -104,14 +125,18 @@ local function checkProbe(npc, adjustment)
     npc.probe = nil
 end
 
+local function statusFields(entry)
+    return ",\"stage\":"
+        .. helpers.quote(entry.stage)
+        .. ",\"eligible\":"
+        .. tostring(entry.eligible)
+end
+
 local function observeHesitation(entry, snapshot, refresh, registered, adjustment, status)
     local npc, pawn, controller = entry.npc, entry.pawn, entry.controller
     local id, role = npc.id, npc.role
     local wasHesitating = npc.hesitating
-    npc.hesitating = telemetry.readField(
-        "native hesitation",
-        function() return pawn:IsHesitating() end
-    )
+    npc.hesitating = telemetry.readField("native hesitation", hesitating, pawn)
     if npc.hesitating == false then npc.considered = nil end
     if npc.probe then checkProbe(npc, adjustment) end
     if
@@ -122,7 +147,11 @@ local function observeHesitation(entry, snapshot, refresh, registered, adjustmen
     then
         telemetry.emit(
             "hesitationEdge",
-            ",\"id\":" .. id .. ",\"active\":" .. tostring(npc.hesitating) .. status
+            ",\"id\":"
+                .. id
+                .. ",\"active\":"
+                .. tostring(npc.hesitating)
+                .. (status or statusFields(entry))
         )
     end
     if
@@ -187,7 +216,8 @@ local function observeHesitation(entry, snapshot, refresh, registered, adjustmen
     end
 end
 
-local function socialCue(npc, pawn, snapshot, sources, status)
+local function socialCue(entry, snapshot, sources, status)
+    local npc, pawn = entry.npc, entry.pawn
     local cue = telemetry.readField("social expression", expressionOps.expression, pawn, npc)
     npc.expression, npc.audience, npc.recoveryOf = cue, nil, nil
     local at = life.gameSeconds
@@ -243,7 +273,7 @@ local function socialCue(npc, pawn, snapshot, sources, status)
                             npc.role,
                             cue,
                             tostring(npc.influenced == true or signal.own == true)
-                        ) .. status
+                        ) .. (status or statusFields(entry))
                     )
                 end
                 npc.responseReady = nil
@@ -307,14 +337,10 @@ local function character(controller, address, role, seen, snapshot, observers, s
     local direct = source == "property"
     local morale, damage, gain
     if component then
-        morale = telemetry.readField("GetMorale", function() return component:GetMorale() end)
+        morale = telemetry.readField("GetMorale", readMorale, component)
         if helpers.finite(morale) then
-            damage = telemetry.readField("GetMoraleDamageHistory", function()
-                return historyKeys(component:GetMoraleDamageHistory())
-            end)
-            gain = telemetry.readField("GetMoraleGainHistory", function()
-                return historyKeys(component:GetMoraleGainHistory())
-            end)
+            damage = telemetry.readField("GetMoraleDamageHistory", damageKeys, component)
+            gain = telemetry.readField("GetMoraleGainHistory", gainKeys, component)
             if not damage then
                 source = "damage history unavailable"
             elseif not gain then
@@ -324,26 +350,14 @@ local function character(controller, address, role, seen, snapshot, observers, s
             morale, source = nil, "GetMorale failed"
         end
     end
-    local stress = telemetry.readField("Stress", function() return pawn.Stress end)
+    local stress = telemetry.readField("Stress", stressLevel, pawn)
     if not helpers.finite(stress) then stress = nil end
     --@debug
     if npc.reduced and npc.reduced ~= stress then
         telemetry.endTrial(npc, "native override")
     end
     --@end
-    local combat = telemetry.readField("CombatState", function()
-        local value = pawn.CombatState
-        assert(type(value) == "number", "expected ECombatState, got " .. type(value))
-        return value
-    end)
-    local state = string.format(
-        ",\"id\":%d,\"role\":\"%s\",\"stress\":%s,\"combatState\":%s",
-        id,
-        role,
-        helpers.number(stress),
-        helpers.number(combat)
-    )
-    if usesMorale then state = state .. ",\"morale\":" .. helpers.number(morale) end
+    local combat = telemetry.readField("CombatState", combatState, pawn)
     local changed = false
     local refresh = snapshot or not last or replaced or os.time() >= (npc.refreshAsset or 0)
     if refresh then
@@ -359,22 +373,19 @@ local function character(controller, address, role, seen, snapshot, observers, s
         npc.assetLabel = label --@debug
         npc.refreshAsset = os.time() + (label and 10 or 3)
     end
-    local fields = state
-        .. ",\"previousStress\":"
-        .. helpers.number(not replaced and last and last.stress)
+    local extra = ""
     local check
     if usesMorale then
-        fields = fields .. ",\"previousMorale\":" .. helpers.number(continuous and last.morale)
         check, npc.moraleCheck = npc.moraleCheck, nil
         if check and continuous and direct and morale ~= nil then
-            fields = fields .. ",\"moraleProposalSeq\":" .. check
+            extra = ",\"moraleProposalSeq\":" .. check
         end
     end
     local adjustment = npc.adjustment
     if adjustment then
         local stressSource = adjustment.stress and stress == adjustment.stress and adjustment.source
             or "mixed"
-        fields = fields
+        extra = extra
             .. ",\"stressSource\":\""
             .. stressSource
             .. "\",\"adjustmentSeq\":"
@@ -383,13 +394,17 @@ local function character(controller, address, role, seen, snapshot, observers, s
             .. helpers.number(adjustment.stress)
         npc.adjustment = nil
     elseif last and not replaced and last.stress and stress and last.stress ~= stress then
-        fields = fields .. ",\"stressSource\":\"native\""
+        extra = extra .. ",\"stressSource\":\"native\""
     end
-    local entry =
-        { state = state, stress = stress, npc = npc, controller = controller, pawn = pawn }
+    local entry = {
+        stress = stress,
+        combatState = combat,
+        npc = npc,
+        controller = controller,
+        pawn = pawn,
+    }
     if not last then life.ids[pawnKey] = npc end
     seen[id] = entry
-    entry.combatState = combat --@debug
     local stage
     if role == "swat" then
         stage = helpers.attempt(eligibility.officerStage, controller, pawn, entry)
@@ -415,7 +430,7 @@ local function character(controller, address, role, seen, snapshot, observers, s
         entry.component, entry.morale, entry.source = component, morale, source
         entry.damageRead, entry.gainRead = damage ~= nil, gain ~= nil
         --@debug
-        fields = fields
+        extra = extra
             .. (
                 telemetry.readField(
                     "morale diagnostics",
@@ -429,16 +444,39 @@ local function character(controller, address, role, seen, snapshot, observers, s
             )
         --@end
     end
-    local status = ",\"stage\":" .. helpers.quote(stage) .. ",\"eligible\":" .. tostring(eligible)
+    -- A single observation can feed several history events
+    local encoded
+    local previousStress = not replaced and last and last.stress
+    local previousMorale = continuous and last.morale
+    local function fields()
+        if encoded then return encoded end
+        local data = string.format(
+            ",\"id\":%d,\"role\":\"%s\",\"stress\":%s,\"combatState\":%s",
+            entry.npc.id,
+            entry.npc.role,
+            helpers.number(entry.stress),
+            helpers.number(entry.combatState)
+        )
+        if usesMorale then data = data .. ",\"morale\":" .. helpers.number(entry.morale) end
+        data = data .. ",\"previousStress\":" .. helpers.number(previousStress)
+        if usesMorale then
+            data = data .. ",\"previousMorale\":" .. helpers.number(previousMorale)
+        end
+        encoded = data .. extra
+        return encoded
+    end
+
+    local status
     local registered = snapshot or not last or changed or replaced or reclassified
     if registered then
+        status = statusFields(entry)
         if kind then status = status .. ",\"officerKind\":" .. helpers.quote(kind) end
         if HFHealth then status = status .. telemetry.classes(controller, pawn) end --@debug
         if replaced then status = status .. ",\"controllerChanged\":true" end
         npc.probe = nil
         if role == "civilian" then
             npc.cowerCount = helpers.attempt(archetypeInfo.cowerCount, pawn)
-            fields = fields
+            extra = extra
                 .. ",\"cowerActivities\":"
                 .. helpers.number(npc.cowerCount)
                 .. ",\"cowerSeconds\":"
@@ -453,7 +491,7 @@ local function character(controller, address, role, seen, snapshot, observers, s
             or ""
         telemetry.emit(
             "character",
-            fields
+            fields()
                 .. status
                 .. ",\"world\":"
                 .. life.worldName
@@ -470,7 +508,9 @@ local function character(controller, address, role, seen, snapshot, observers, s
             npc.pending, npc.pendingDecision, npc.response = nil, nil, nil
         end
     elseif
-        last.state ~= state
+        last.stress ~= stress
+        or last.morale ~= morale
+        or last.combatState ~= combat
         or adjustment
         or check
         or last.stage ~= stage
@@ -478,7 +518,7 @@ local function character(controller, address, role, seen, snapshot, observers, s
         or last.source ~= source
         or (component and not continuous)
     then
-        telemetry.emit("change", fields .. status)
+        telemetry.emit("change", fields() .. statusFields(entry))
         if adjustment or not active or last.stage == "inactive" or last.stage == "surrendered" then
             npc.requiredSeq = life.sequence
         end
@@ -494,15 +534,12 @@ local function character(controller, address, role, seen, snapshot, observers, s
             npc.noActions, npc.helpAction = nil, nil
         end
         observeHesitation(entry, snapshot, refresh, registered, adjustment, status)
-        socialCue(npc, pawn, snapshot, sources, status)
+        socialCue(entry, snapshot, sources, status)
     end
     local beforeHistory = life.sequence
     local recent
     if life.enabled and not npc.protected and active then
-        recent = telemetry.readField(
-            "recent shout",
-            function() return pawn:WasRecentlyYelledAt(2.0) end
-        )
+        recent = telemetry.readField("recent shout", recentShout, pawn)
     end
     -- Morale history can repeat live shouts
     local shout = recent == true
@@ -513,18 +550,15 @@ local function character(controller, address, role, seen, snapshot, observers, s
     recordHistory(npc, "damage", damage, fields, continuous and last.damageRead, shout)
     recordHistory(npc, "gain", gain, fields, continuous and last.gainRead)
     if shout then
-        telemetry.emit("officerPressure", fields .. perceptionOps.watchHesitation(npc))
+        telemetry.emit("officerPressure", fields() .. perceptionOps.watchHesitation(npc))
         npc.pressure = life.sequence
     end
     npc.recent = recent
-    local quiet = telemetry.readField("aggressive stimulus age", function()
-        local age = controller.TimeSinceLastExposedToAggressiveStimulus
-        if helpers.finite(age) and age >= 0 then return age end
-    end)
+    local quiet = telemetry.readField("aggressive stimulus age", stimulusAge, controller)
     if life.enabled and not snapshot and last and npc.quiet and quiet and quiet <= 0.75 then
         if npc.quiet >= 8 then
             if active and not adjustment and life.sequence == beforeHistory and recent ~= true then
-                telemetry.emit("aggressiveStimulus", fields .. perceptionOps.watchHesitation(npc))
+                telemetry.emit("aggressiveStimulus", fields() .. perceptionOps.watchHesitation(npc))
             end
         elseif quiet < npc.quiet then
             npc.exposed = life.gameSeconds

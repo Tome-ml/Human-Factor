@@ -6,12 +6,14 @@ from human_factor.data.psychology import CONDITION, ENCOUNTERS
 from .character import Mind
 from .learning import ATTEMPTS, EXPRESSIONS
 from .observations import ObservationClock, timestamp, valid_header, valid_index
+from .settings import DEFAULTS, effective
 
 
 class Session:
     def __init__(self, profiles, seed=None):
         self.profiles = profiles
         self.seed = seed
+        self.settings = DEFAULTS
         self.retired = deque(maxlen=64)
         self.begin("-", ObservationClock())
 
@@ -35,6 +37,7 @@ class Session:
                 return False
             self.retired.append(self.name)
             self.begin(current, clock)
+            self.settings = effective(row.get("gameplay", {}))
         else:
             previous = self.clock.now
             if index <= self.seq or (moment := self.clock.read(row)) is None:
@@ -63,9 +66,11 @@ class Session:
     def register(self, actor, role):
         identity = f"{self.name if self.seed is None else self.seed}/{actor}"
         profile = self.profiles[crc32(identity.encode()) % len(self.profiles)]
-        self.actors[actor] = Mind(identity, role, profile)
+        self.actors[actor] = Mind(identity, role, profile, self.settings)
 
     def targets(self, row):
+        if not self.settings["enabled"]:
+            return (), None
         event, actor = row["event"], row.get("id")
         actors = self.actors
         if event == "shadowTick":

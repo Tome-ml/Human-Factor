@@ -1,0 +1,235 @@
+import csv
+import io
+import json
+import unittest
+from datetime import UTC, datetime
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from human_factor.data.missions import BY_KEY
+
+from human_factor.reference.settings import DEFAULTS, RESEARCH
+from human_factor.research.__main__ import cell, run
+from human_factor.research.analysis import analyze
+from human_factor.research.records import (
+    canonical,
+    checked,
+    dataset,
+    download,
+    joined,
+    pair_code,
+    sha,
+    validate,
+)
+
+
+def synthetic(participant, index, rating=None, arm="observational"):
+    mission = f"{index:032x}"
+    position = index if arm != "observational" else 0
+    header = dict(
+        RESEARCH["version"],
+        participant=participant * 32,
+        revision="f" * 32,
+        mission=mission,
+        condition=arm,
+        first="A" if position else "",
+        position=position,
+    )
+    if rating is not None:
+        return dict(
+            header,
+            kind="survey",
+            id="s-" + mission,
+            linked=False,
+            answers=dict(suspect=1, civilian="na", swat=None, immersion=4, overall=rating),
+        )
+    return dict(
+        header,
+        kind="mission",
+        id=mission,
+        build=RESEARCH["build"],
+        map="gas",
+        gameplay=DEFAULTS | {"learning": int(arm != "A")},
+        surveyDue=True,
+        durationMs=30000,
+        swatKilled=None,
+        outcome="failed",
+        deviation="none",
+        counts=dict.fromkeys(RESEARCH["counts"], 0),
+        intervals=dict.fromkeys(RESEARCH["intervals"], [0, None]),
+        calibration=[[0, 0, 0, 0] for _ in range(5)],
+    )
+
+
+class Bucket:
+    def __init__(self):
+        self.data = {}
+        self.gets = 0
+        self.fail = False
+
+    def add(self, row):
+        key = f"records/{row['participant']}/{row['mission']}/{row['kind']}.json"
+        self.data[key] = canonical(
+            dict(
+                record=row,
+                sha256=sha(canonical(row)),
+                ingested=int(datetime.now(UTC).timestamp() * 1000),
+            )
+        )
+
+    def get_paginator(self, name):
+        return self
+
+    def paginate(self, Bucket, Prefix):
+        for k, v in self.data.items():
+            if k.startswith(Prefix):
+                yield {"Contents": [dict(Key=k, ETag=sha(v), Size=len(v))]}
+        if self.fail and Prefix == "records/":
+            raise OSError()
+
+    def get_object(self, Bucket, Key, IfMatch):
+        self.gets += 1
+        assert sha(self.data[Key]) == IfMatch
+        return {"Body": io.BytesIO(self.data[Key])}
+
+
+class Research(unittest.TestCase):
+    def test_flat_keys_deduplicate_moves_and_honor_withdrawals(self):
+        s3 = Bucket()
+        row = synthetic("a", 1)
+        s3.add(row)
+        s3.add(synthetic("a", 1, 4) | {"linked": True})
+        participant, mission = row["participant"], row["mission"]
+        code = pair_code(participant, mission)
+        base = f"records/2026-12-30_18-56-06Z_gas_{code}"
+        for kind in ("mission", "survey"):
+            old = f"records/{participant}/{mission}/{kind}.json"
+            s3.data[f"{base}_{kind}.json"] = s3.data[old]
+        s3.data[f"index/{participant}-{mission}.json"] = b"{}"
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            download(root, s3)
+            self.assertEqual(len(dataset(root)), 2)
+            self.assertEqual(len(list(joined(dataset(root)))), 1)
+            catalog = json.loads((root / "catalog.json").read_bytes())
+            self.assertTrue(all(k.startswith(base) for k in catalog))
+            s3.data[f"withdrawals/{participant}.json"] = b"{}"
+            s3.gets = 0
+            download(root, s3)
+            self.assertFalse(dataset(root))
+            self.assertFalse(s3.gets)
+            self.assertFalse(list((root / "research-cache").iterdir()))
+
+    def test_flat_keys_match_content_and_hide_survey_only_map(self):
+        row = synthetic("b", 2, 5)
+        code = pair_code(row["participant"], row["mission"])
+        key = f"records/2026-12-30_18-56-06Z_survey-only_{code}_survey.json"
+        s3 = Bucket()
+        s3.add(row)
+        data = next(iter(s3.data.values()))
+        self.assertEqual(checked(key, data)["record"], row)
+        for bad in (
+            key.replace(code, "f" * 20),
+            key.replace("survey-only", "gas"),
+            key.replace("_survey.json", "_mission.json"),
+            key.replace("12-30", "02-30"),
+        ):
+            with self.assertRaises(ValueError):
+                checked(bad, data)
+
+    def test_records_accept_only_known_fields_and_values(self):
+        self.assertEqual(set(BY_KEY), set(RESEARCH["missions"]))
+        row = synthetic("a", 1)
+        validate(row)
+        for bad in (
+            dict(ip="none"),
+            dict(consent=0),
+            dict(gameplay=DEFAULTS | {"social": True}),
+            dict(map="unknown"),
+            dict(durationMs=-1),
+        ):
+            with self.subTest(change=bad), self.assertRaises(ValueError):
+                validate(row | bad)
+        self.assertEqual(cell(" =cmd"), "' =cmd")
+        self.assertEqual(cell(None), "MISSING")
+
+    def test_missing_measurements_require_a_gap(self):
+        row = synthetic("a", 1)
+        row.update(deviation="gap", counts=None, intervals=None, calibration=None, durationMs=None)
+        validate(row)
+        with self.assertRaises(ValueError):
+            validate(row | {"deviation": "none"})
+        with self.assertRaises(ValueError):
+            validate(row | {"deviation": "shutdown"})
+
+    def test_download_resumes_and_removes_withdrawn_records(self):
+        s3 = Bucket()
+        s3.add(synthetic("a", 1))
+        s3.add(synthetic("a", 1, 4) | {"linked": True})
+        s3.add(synthetic("b", 2, 3))
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            s3.fail = True
+            with self.assertRaises(OSError):
+                download(root, s3)
+            with self.assertRaises(ValueError):
+                dataset(root)
+            s3.fail = False
+            download(root, s3)
+            self.assertEqual(s3.gets, 3)
+            self.assertEqual(len(list(joined(dataset(root)))), 2)
+            run("export", root, "jsonl")
+            export = root / "exports"
+            self.assertFalse((export / "joined.csv").exists())
+            self.assertEqual(len((export / "joined.jsonl").read_text().splitlines()), 2)
+            run("export", root, "csv")
+            with (export / "surveys.csv").open(newline="") as file:
+                surveys = list(csv.DictReader(file))
+            self.assertEqual(surveys[0]["survey.answers.civilian"], "NOT_APPLICABLE")
+            for row in surveys:
+                self.assertTrue(row["survey.ingested"].isdigit())
+                self.assertRegex(row["survey.sha256"], r"^[a-f0-9]{64}$")
+            with (export / "joined.csv").open(newline="") as file:
+                unpaired = list(csv.DictReader(file))[1]
+            self.assertEqual(unpaired["mission.sha256"], "MISSING")
+            run("analyze", root)
+            original = (export / "manifest.json").read_bytes()
+            run("analyze", root)
+            self.assertEqual(original, (export / "manifest.json").read_bytes())
+            s3.data["withdrawals/" + "a" * 32 + ".json"] = b"{}"
+            download(root, s3)
+            self.assertEqual(s3.gets, 3)
+            self.assertFalse((export / "surveys.csv").exists())
+            self.assertEqual(len(dataset(root)), 1)
+            download(root, s3)
+            self.assertEqual(s3.gets, 3)
+            self.assertFalse(dataset(root, datetime(2099, 1, 1, tzinfo=UTC)))
+
+    def test_unmatched_surveys_and_modified_cache_entries(self):
+        s3 = Bucket()
+        s3.add(synthetic("a", 2, 3) | {"linked": True})
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            download(root, s3)
+            self.assertEqual(analyze(list(joined(dataset(root))))["unmatchedLinkedSurveys"], 1)
+            path = next((root / "research-cache").glob("*.json"))
+            data = json.loads(path.read_bytes())
+            data["record"]["answers"]["overall"] = 4
+            path.write_bytes(canonical(data))
+            with self.assertRaises(ValueError):
+                dataset(root)
+
+    def test_each_participant_has_one_vote_regardless_of_mission_count(self):
+        rows = []
+        for p, start, end in (("a", 1, 4), ("b", 4, 2), ("c", 3, 3)):
+            for i in range(1, 101 if p == "a" else 3):
+                row = synthetic(p, i, start if i % 2 else end, "A" if i % 2 else "B")
+                validate(row)
+                rows.append({"record": row})
+        rows.append({"record": synthetic("d", 1, 2, "A")})
+        result = analyze(list(joined(rows)))
+        self.assertEqual(result["primary"]["paired"], 3)
+        self.assertEqual(result["primary"]["higherShare"], 0.5)
+        self.assertEqual(result["singleConditionParticipants"], 1)
+        self.assertIsNone(result["completionRate"])
+        self.assertNotIn("higherShare", analyze([])["primary"])

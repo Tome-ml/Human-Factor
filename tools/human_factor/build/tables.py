@@ -7,11 +7,14 @@ from human_factor.data import missions, psychology
 from human_factor.build.acquire import write_changed
 from human_factor.reference import learning as learn
 from human_factor.reference import observations as obs
+from human_factor.reference.settings import GAMEPLAY, RESEARCH
 
 
 def generate(output):
     names = missions.NAMES | missions.ALIASES
     data = {
+        "gameplay": GAMEPLAY,
+        "research": RESEARCH,
         "profiles": {
             name: [
                 p.valence_sensitivity,

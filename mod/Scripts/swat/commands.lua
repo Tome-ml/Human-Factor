@@ -379,9 +379,14 @@ local pending = {
 }
 
 local function menuHook(name, callback)
+    if name == "GiveStackUpCommand" then
+        return RegisterHook("/Script/ReadyOrNot.SWATManager:GiveStackUpCommand", callback)
+    end
     return RegisterHook("/Script/ReadyOrNot.SwatCommandWidget:" .. name, function(...)
         if not IsInGameThread() or life.loading or not helpers.active() then return end
-        if not life.enabled or not life.session then return end
+        if not life.enabled or not life.session or life.settings and life.settings.enabled == 0 then
+            return
+        end
         local ok = pcall(callback, ...)
         if not ok then
             if name ~= "OnInputKey" then
@@ -400,12 +405,18 @@ local function ensureHooks(now)
     if orders.menuWidget and not helpers.attempt(commandOwner, orders.menuWidget) then close() end
     if not next(pending) or now < (orders.retryHooks or 0) then return end
     local missing
+    local attempts = math.min(5, (orders.hookAttempts or 0) + 1)
     for name, callback in pairs(pending) do
-        local ok, id = pcall(menuHook, name, callback)
-        if ok and type(id) == "number" and id >= 0 then
-            pending[name] = nil
-        elseif name ~= "OnInputKey" then
-            missing = name
+        local optional = name == "OnInputKey" or name == "GiveStackUpCommand"
+        if not optional or (orders.hookAttempts or 0) < 5 then
+            local ok, id = pcall(menuHook, name, callback)
+            if ok and type(id) == "number" and id >= 0 then
+                pending[name] = nil
+            elseif not optional then
+                missing = name
+            elseif attempts == 5 then
+                telemetry.autonomy("optional command hook unavailable / " .. name, true)
+            end
         end
     end
     local ready = missing == nil
@@ -417,10 +428,10 @@ local function ensureHooks(now)
         )
     end
     orders.orderHooks = ready
-    orders.hookAttempts = (orders.hookAttempts or 0) + 1
-    orders.retryHooks = orders.hookAttempts < 5 and now + 2 ^ orders.hookAttempts or math.huge
+    -- Required hooks can load late on the first map
+    orders.hookAttempts = attempts
+    orders.retryHooks = ready and attempts == 5 and math.huge or now + 2 ^ attempts
 end
-ensureHooks(0)
 
 local function applyStack(context, target, teamParam, _, _, _, style)
     local intent = orders.stackIntent
@@ -500,16 +511,12 @@ local function applyStack(context, target, teamParam, _, _, _, style)
     orders.appliedStacks[intent.team] = intent
 end
 
-local stackHook, stackError = pcall(
-    RegisterHook,
-    "/Script/ReadyOrNot.SWATManager:GiveStackUpCommand",
-    function(...)
-        if not IsInGameThread() then return end
-        local ok, err = pcall(applyStack, ...)
-        if not ok then stackNote("style override failed", tostring(err):sub(1, 240)) end --@debug
-    end
-)
-if not stackHook then stackNote("style override unavailable", tostring(stackError)) end --@debug
+pending.GiveStackUpCommand = function(...)
+    if not IsInGameThread() or life.loading or not helpers.active() then return end
+    local ok, err = pcall(applyStack, ...)
+    if not ok then stackNote("style override failed", tostring(err):sub(1, 240)) end --@debug
+end
+ensureHooks(0)
 
 return {
     ensureHooks = ensureHooks,

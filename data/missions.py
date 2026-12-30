@@ -1,7 +1,7 @@
 from typing import NamedTuple
 
 
-# Native offsets default to hundredths
+# Offsets are in hundredths unless a field specifies another unit
 class Native(NamedTuple):
     civilian_min: int
     civilian_max: int

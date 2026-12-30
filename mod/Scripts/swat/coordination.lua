@@ -139,6 +139,7 @@ local function startWork(team, manager, priority, persistent)
         team = team,
         manager = manager,
         session = life.session,
+        settings = life.settings,
         priority = priority,
         persistent = persistent == true,
     })

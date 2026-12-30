@@ -7,7 +7,7 @@
 #include <format>
 #include <mutex>
 #include <spanstream>
-#include "runtime.hpp"
+#include "settings.hpp"
 
 namespace hf {
 struct Health {
@@ -186,13 +186,8 @@ struct Health {
                 report["moraleDiscarded"] = discarded;
             }
             report["updated"] = std::time(nullptr);
-            std::filesystem::create_directories(dir);
-            auto tmp = dir / "health.tmp";
-            std::ofstream file(tmp);
-            file.exceptions(std::ios::failbit | std::ios::badbit);
-            file << report.dump(-1, ' ', false, Json::error_handler_t::replace);
-            file.close();
-            std::filesystem::rename(tmp, dir / "health.json");
+            atomic_write(dir / "health.json",
+                         report.dump(-1, ' ', false, Json::error_handler_t::replace));
         } catch (...) {
             mark("healthFailure");
         }

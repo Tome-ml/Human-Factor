@@ -4,75 +4,181 @@
 
 <div align="center">
 
-![version](https://img.shields.io/badge/version-0.1.2-111111?style=flat-square&labelColor=555555) ![game](https://img.shields.io/badge/game-Ready%20or%20Not-111111?style=flat-square&labelColor=555555) ![lua](https://img.shields.io/badge/lua-5.4-111111?style=flat-square&labelColor=555555) ![C++](https://img.shields.io/badge/C%2B%2B-23-111111?style=flat-square&labelColor=555555) ![license](https://img.shields.io/badge/license-MIT-111111?style=flat-square&labelColor=555555)
+[![Version](https://img.shields.io/badge/version-0.2.0-111111?style=flat-square&labelColor=555555)](https://github.com/Tome-ml/Human-Factor/releases)
+[![CI](https://img.shields.io/github/actions/workflow/status/Tome-ml/Human-Factor/ci.yml?branch=main&label=CI&color=111111&style=flat-square&labelColor=555555)](https://github.com/Tome-ml/Human-Factor/actions/workflows/ci.yml)
+![game](https://img.shields.io/badge/Ready%20or%20Not-155543-111111?style=flat-square&labelColor=555555)
+![Lua](https://img.shields.io/badge/Lua-5.4-111111?style=flat-square&labelColor=555555)
+![C++](https://img.shields.io/badge/C%2B%2B-23-111111?style=flat-square&labelColor=555555)
+![license](https://img.shields.io/badge/license-MIT-111111?style=flat-square&labelColor=555555)
+
+[Releases](https://github.com/Tome-ml/Human-Factor/releases) · [Install](#install) · [Settings](#settings) · [Troubleshooting](#troubleshooting) · [Research](#research) · [Build from source](CONTRIBUTING.md)
 
 </div>
 
-Human Factor changes how suspects, civilians and SWAT officers react in single-player
-Ready or Not. It targets the Windows version of the game, build 155543.
+Human Factor changes how suspects and civilians react to you in single-player
+*Ready or Not*. Stress can slow a suspect's aim. A civilian who sees someone flee
+may hesitate to comply. Characters learn from encounters through
+[Semblance](https://github.com/Tome-ml/Semblance).
 
-Under stress, a suspect may take longer to aim. A civilian who sees someone flee may hesitate
-to comply. [Semblance](https://github.com/Tome-ml/Semblance) tracks how often each character
-hesitates after spotting an officer. That history can affect their next response.
+Idle SWAT officers can scout ahead. They can also restrain people and secure
+evidence without waiting for you. Your orders take priority. Officers can reroute
+when stuck or step aside for a teammate.
 
-Idle officers can explore, restrain suspects and secure dropped weapons. Your orders take
-priority. Officers can retry blocked routes and step aside for teammates.
+## Install
 
-## Install the player ZIP
+Use the Steam version of *Ready or Not* on 64-bit Windows, build **155543**.
+The player ZIP includes Semblance and UE4SS 4.0.0 (revision `30afe5ff`).
+Windows also needs the x64 Microsoft Visual C++ Redistributable. If Windows reports
+a missing `MSVCP140.dll` or `VCRUNTIME140.dll`, install or repair that package.
 
-Close the game first. Other mods that replace the same difficulty settings, action presets
-or Blueprints can conflict with Human Factor.
+1. Close the game. Get `HumanFactor-*.zip` from
+   [Releases](https://github.com/Tome-ml/Human-Factor/releases) when available,
+   or [build a private copy](CONTRIBUTING.md#build-from-source).
+2. In Steam, right-click **Ready or Not** and choose **Manage → Browse local files**.
+3. Look in `ReadyOrNot\Binaries\Win64`. If you see `dwmapi.dll` or a `ue4ss` folder,
+   back them up and follow [Upgrade](#upgrade) before copying files.
+4. Extract the ZIP's `ReadyOrNot` folder beside `ReadyOrNot.exe`. Merge the folders.
+   Stop if asked to overwrite files.
+5. Launch through Steam. Open **Options → Human Factor** to check the installation.
 
-1. Look for `HumanFactor-0.1.2.zip` in [Releases](https://github.com/Tome-ml/Human-Factor/releases).
-   If it's unavailable, [build from source](#build-from-source).
-2. In Steam, right-click **Ready or Not** and select **Manage → Browse local files**.
-3. Back up any existing `dwmapi.dll` and `ue4ss` folder in `ReadyOrNot\Binaries\Win64`.
-4. Extract the ZIP's `ReadyOrNot` folder beside `ReadyOrNot.exe`. Merge folders.
-   **Stop if asked to replace files.**
-5. Start a single-player mission through Steam.
+### Upgrade
 
-## Configure SWAT
+Close the game. Back up and remove the [old PAK and mod folder](#uninstall).
+If your UE4SS version and revision match the ZIP, copy only the new PAK and mod
+folder. If another mod needs a different loader, check its requirements before
+replacing anything.
 
-Human Factor creates `%LOCALAPPDATA%\Tome.ml\HumanFactor` when the game starts.
-To change modes, close the game and save one of these values in `autonomy.txt` in that folder.
+Keep `%LOCALAPPDATA%\Tome.ml\HumanFactor` for saved settings and learned preferences.
+If `gameplay.json` is missing, Human Factor imports the SWAT mode from `autonomy.txt`.
+A missing `autonomy.txt` selects Autonomous. An invalid or unreadable one selects
+Player-directed.
 
-- `autonomous` (default) lets officers explore and handle tasks.
-- `assisted` lets officers help nearby without scouting ahead.
-- `player-directed` leaves scouting and task assignments to you.
+### Uninstall
 
-Movement recovery works in every mode. An invalid setting selects `player-directed`.
-Delete the file to restore the default. Check `ReadyOrNot\Binaries\Win64\ue4ss\UE4SS.log`
-for the active mode and messages about what keeps the squad waiting.
-
-## Uninstall the player ZIP
-
-Close the game and remove these two items.
+Close the game and remove the PAK and mod folder.
 
 - `ReadyOrNot\Content\Paks\pakchunk99-HumanFactor-Psychology_P.pak`
 - `ReadyOrNot\Binaries\Win64\ue4ss\Mods\HumanFactor`
 
-Remove `dwmapi.dll` and `ue4ss` only if you added them for Human Factor and no other mod
-uses them. Restore your backups.
+Keep `dwmapi.dll` and `ue4ss` if another mod uses them. Otherwise remove the copies
+you installed for Human Factor and restore your backups.
 
-## Build from source
+## Settings
 
-Run `.\build.ps1 -Local` in PowerShell from the project folder to create a private ZIP in
-`dist\`. Local compilation needs CMake 3.24+ and the Visual Studio x64 C++ tools (MSVC 19.43+).
-**The build may launch the game** to obtain mappings. Supply `-Mappings C:\path\155543.usmap`
-to use an existing mapping file.
+Open **Options → Human Factor** from the main or pause menu. Hover over a setting
+for help. Choose **Apply** to save changes for the next mission. **Cancel** asks
+before discarding edits. **Reset all** resets gameplay settings, including Custom,
+and leaves your [research permissions](#research) alone.
 
-Add `-Development` for the inspectors. Use `Shift+F9` for the cinematic view, `Ctrl+F9` for
-the technical view and `Ctrl+Page Up` or `Ctrl+Page Down` to switch pages.
+In **General**, you can adjust how characters learn and react to each other.
+Turning off **Enable Human Factor** leaves the PAK active. [Uninstall](#uninstall)
+to restore the original game assets.
 
-If you used `-Install`, close the game and run `.\build.ps1 -Rollback` to restore the previous
-installation.
+| Behavioral preset | Effect |
+| --- | --- |
+| Recommended | Original Human Factor settings |
+| Realistic | More caution under pressure |
+| Unpredictable | Greater variation in reactions |
+| Aggressive | Suspects react faster and resist longer |
+| Custom | Restores your last individual settings |
+
+Editing character settings selects Custom. Presets leave **SWAT** settings alone.
+Use **SWAT → Autonomy** to choose when officers take the initiative.
+
+| SWAT mode | What idle officers do |
+| --- | --- |
+| Autonomous (default) | Scout ahead and handle tasks independently |
+| Assisted | Help nearby without scouting |
+| Player-directed | Wait for your orders |
+
+In Autonomous and Assisted, **Initiative** sets how soon officers look for work.
+You can turn automatic restraints and evidence collection on or off separately.
+**Independent exploration** requires Autonomous mode. **Navigation recovery** and
+**Formation spacing** work in every mode.
+
+Use **Suspects** to adjust how quickly suspects react or how readily they surrender.
+Under **Civilians**, flight tendency affects withdrawal and cowering. The game
+decides when civilians run.
+
+## Troubleshooting
+
+- **The Human Factor tab is missing.** Check for `dwmapi.dll` in
+  `ReadyOrNot\Binaries\Win64`. If you see `ReadyOrNot\ReadyOrNot\Binaries`,
+  you extracted the ZIP one folder too deep.
+- **UE4SS loads but the tab is missing.** After opening Options, look in
+  `ReadyOrNot\Binaries\Win64\ue4ss\UE4SS.log` for `[Human Factor] Native bindings initialized`
+  and `Options / Human Factor tab attached`. If the first message is missing, check
+  that the mod folder contains `enabled.txt`, `Scripts\main.lua` and `dlls\main.dll`.
+  If only the second is missing, look for `Menu unavailable` or `tab label unconfirmed`.
+- **Settings appear unchanged.** Choose **Apply** and start a new mission. Controlled
+  experiments use standard settings. If the menu reports newer settings, update
+  Human Factor before editing them. If local storage is unavailable, changes last
+  only until you quit.
+- **The game no longer starts.** [Remove Human Factor](#uninstall) and restore
+  the loader you backed up. Check the game build before reinstalling.
+
+## Research
+
+Tome.ml studies whether learning makes characters feel more realistic. You can
+play offline with every gameplay feature. Joining is optional and requires a
+research-enabled build. You must be at least 18.
+
+1. Open **Options → Human Factor → Research**. Under **Research enrollment**, choose
+   **Check availability** and **Confirm**. This sends no study ID or research record.
+2. When enrollment is open, choose **Join**. Read [Notice 1](mod/Scripts/menu/content.lua)
+   and confirm your age and agreement. All permissions start off.
+3. Select what to share. Choose **Save consent** and wait for **Research preferences saved**.
+   Your choices take effect next mission.
+
+| Permission | What you share |
+| --- | --- |
+| Share mission statistics | Map, duration, outcome, settings, character responses, officer tasks, movement, reported SWAT deaths and prediction accuracy |
+| Post-mission surveys | Optional ratings after each eligible mission, every fifth mission or never. Skipping has no penalty. Surveys alone omit mission statistics. |
+| Controlled experiments | Condition and order, even with surveys alone. Requires surveys or statistics. Learning alternates on and off under standard settings. Your saved settings stay intact. |
+
+Only authorized researchers can access submissions. Random IDs link your records.
+We exclude names, account and device IDs, locations, file paths, saves, chat,
+recordings, screenshots and raw diagnostics. Cloudflare processes IP addresses for
+HTTPS requests, including availability checks. The study keeps no IP log.
+
+Windows [DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata)
+protects your key and pending records in
+`%LOCALAPPDATA%\Tome.ml\HumanFactor\Research\state.bin`. The queue holds up to 24
+records. Each expires after 30 days or 12 failed upload attempts. In **Research**,
+choose **Review** beside **Pending submissions** to inspect them. Changing consent
+clears the queue. A new notice or incompatible protocol stops collection until you
+consent again. **Don't ask again** silences future survey prompts. To withdraw
+survey permission and clear pending submissions, choose **Stop surveys**.
+
+**Withdraw participation** stops collection and cancels pending uploads. A request
+in transit may still arrive. Researchers exclude withdrawn records on their next sync.
+Tome.ml keeps submissions for up to 12 months. Consent verification and withdrawal
+records may remain for up to 12 months after you leave.
+
+For earlier removal, choose **Request deletion of submitted data**. **Wait for
+“Submitted records deleted” before deleting local research data or your Windows
+profile.** Lost keys cannot be recovered. Backups may take longer to update.
+Published group findings remain public.
+
+<a id="study-design"></a>
+<a id="data-dictionary"></a>
+<a id="worker-and-private-storage"></a>
+<a id="finding-a-submission"></a>
+<a id="researcher-workflow"></a>
+
+The [research guide](tools/human_factor/research/README.md) explains how the study
+works and how authorized researchers analyze the data.
 
 ## License
 
-Human Factor uses the [MIT License](LICENSE). Semblance, its AI library, uses Apache 2.0.
+Human Factor uses the [MIT License](LICENSE). Semblance uses the
+[Apache License 2.0](https://github.com/Tome-ml/Semblance/blob/dcb57619166320043e8c6ee4acc92e1f4b7d75c4/LICENSE).
 
-Game content belongs to its respective owners. Tome.ml reserves rights to its branding and trademarks.
+Game content belongs to its respective owners. Tome.ml reserves rights to its branding
+and trademarks.
 
 <p align="center">
-  <a href="https://tome.ml"><img src=".github/assets/tome.ml-logos.gif" alt="Tome.ml" width="170"></a>
+  <a href="https://tome.ml">
+    <img src=".github/assets/tome.ml-logos.gif" alt="Tome.ml" width="170">
+  </a>
 </p>

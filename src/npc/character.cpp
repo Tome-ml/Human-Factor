@@ -1,9 +1,10 @@
 #include "runtime.hpp"
+#include "metrics.hpp"
 #include <regex>
 
 namespace hf {
 static Personality variation(const string &id, const string &role, const string &profile,
-                             double &tolerance) {
+                             double &tolerance, const Tuning &tuning) {
     auto &v = tables()["profiles"][profile];
     Personality p{v[0], v[1], v[2], v[3], v[4], v[5], v[6]};
     if (role == "swat") {
@@ -23,12 +24,24 @@ static Personality variation(const string &id, const string &role, const string 
         p.caution = r.uniform(.15, .85);
         p.social_susceptibility = r.uniform(.15, .85);
     }
+    if (tuning.variation) {
+        for (double *v : {&p.agency, &p.affiliation, &p.caution, &tolerance})
+            *v = unit(.5 + (*v - .5) * (1 + .2 * tuning.variation));
+    }
+    if (role != "swat") {
+        int sensitivity = role == "suspect" ? tuning.stress : tuning.panic;
+        if (sensitivity)
+            p.arousal_sensitivity = unit(p.arousal_sensitivity * (1 + .15 * sensitivity));
+        if (role == "civilian")
+            p.half_life /= 1 + .18 * tuning.recovery;
+    }
     return p;
 }
 
-Mind::Mind(string id, string kind)
-    : role(std::move(kind)), profile(tables()["order"][crc(id) % tables()["order"].size()]),
-      character(id, variation(id, role, profile, tolerance), true, 96) {
+Mind::Mind(string id, string kind, Tuning options)
+    : tuning(options), role(std::move(kind)),
+      profile(tables()["order"][crc(id) % tables()["order"].size()]),
+      character(id, variation(id, role, profile, tolerance, tuning), tuning.learning, 96) {
     Random r("background/" + id);
     practice = r.beta(3, role == "swat" ? 2 : 3);
     resilience = r.beta(3, 3);
@@ -44,7 +57,7 @@ static string normalize(string s) {
     return s;
 }
 
-static const Json &resolve(const string &world) {
+const Json &resolve(const string &world) {
     auto &data = tables();
     static const Json none;
     auto path = normalize(world);
@@ -120,24 +133,24 @@ void Mind::identify(const Json &row, double now) {
 void Mind::arrive(const Json &row, double now) {
     if (!mission.empty())
         return;
-    auto &m = resolve(text(row, "world"));
-    if (arrival == past || !m.is_null())
+    auto &map = resolve(text(row, "world"));
+    if (arrival == past || !map.is_null())
         arrival = now;
-    if (m.is_null())
+    if (map.is_null())
         return;
-    mission = m[0].get_ref<const string &>();
-    Random r("scene/" + mission + "/" + character.id());
+    mission = map[0].get_ref<const string &>();
+    Random random("scene/" + mission + "/" + character.id());
     auto center = [&](int i) {
-        double c = m[1][i], s = m[2][i];
-        return role == "swat" ? .2 * (c + s) : role == "civilian" ? c : s;
+        double civilian = map[1][i], suspect = map[2][i];
+        return role == "swat" ? .2 * (civilian + suspect) : role == "civilian" ? civilian : suspect;
     };
     double spread = 7 + std::min(6., std::abs(center(1)) / 3);
-    auto sample = [&](int i) { return (center(i) + r.triangular(spread)) / 100; };
+    auto sample = [&](int i) { return (center(i) + random.triangular(spread)) / 100; };
     scene = {sample(0), sample(1), sample(2), sample(3)};
     if (role == "civilian") {
         Random routine("routine/" + character.id());
-        knowledge = m[3].get<double>() + routine.uniform(-.23, .23);
-        occupation = m[4].get<double>() + routine.uniform(-.18, .18);
+        knowledge = map[3].get<double>() + routine.uniform(-.23, .23);
+        occupation = map[4].get<double>() + routine.uniform(-.18, .18);
     }
 }
 
@@ -239,7 +252,7 @@ void Mind::advance(const Json &row, const string &event, double now, int actor) 
         if (role == "civilian") {
             const auto &here = text(field(row, "places"), key);
             static const std::regex grid("-?[0-9]{1,7}/-?[0-9]{1,7}/-?[0-9]{1,7}");
-            if (!here.empty() && stage != "inactive" && stage != "unknown" &&
+            if (tuning.memory && !here.empty() && stage != "inactive" && stage != "unknown" &&
                 std::regex_match(here, grid))
                 std::tie(place, place_pressure) = character.context(here, now, body_demand);
             else
@@ -327,7 +340,8 @@ void Mind::receive(const Json &row, double now, const string &source, int episod
     double modifier = kind == "reassurance" ? scene.reassurance : scene.uncertainty;
     double affinity = field(row, "squad") == true ? character.traits().affiliation : 0;
     double amount = unit(pair[1].get<double>() * (1 + modifier * scene_weight(now)) *
-                         (1 + .32 * affinity - .20 * practice));
+                         (1 + .32 * affinity - .20 * practice) *
+                         (role == "civilian" ? 1 + .22 * tuning.influence : 1));
     const auto &target = tables()["expressions"].contains(cue) ? expression : witness;
     std::optional<Expectation> prior;
     if (target == expression || cue == "flight" || cue == "cooperation")
@@ -337,14 +351,16 @@ void Mind::receive(const Json &row, double now, const string &source, int episod
     double before = character.emotion_at(now).arousal;
 #endif
     auto result = character.receive(
-        {now, source + "/" + std::to_string(episode), source, character.id(), type, amount}, true,
-        prior);
+        {now, source + "/" + std::to_string(episode), source, character.id(), type, amount},
+        tuning.memory, prior);
     if (!result)
         return;
 #ifdef HF_DEVELOPMENT
     recovered = before;
     social_cue = cue;
 #endif
+    if (metrics)
+        ++metrics->counts[role + "Signals"];
     double w = character.memory().back().weight;
     double sign = kind == "alarm" ? 1 : kind == "ambiguity" ? .5 : -1;
     social += w * (sign - social);
@@ -448,7 +464,7 @@ void Mind::respond(const Json &row, double now, const Json &effect, const string
                  unit(.5 + control - .15 * strain),
                  unit(.5 + (.5 - tolerance) * .5 + uncertainty + .2 * social),
                  std::max(0., -v)};
-    auto d = character.respond(e, true, prior);
+    auto d = character.respond(e, tuning.memory, prior);
 #ifdef HF_DEVELOPMENT
     recovered = before.arousal;
 #endif
@@ -479,6 +495,8 @@ void Mind::event(const Json &row, double now, int actor, const string &sender) {
         return;
     int episode = 0;
     if (name == "socialSignal") {
+        if (!tuning.social)
+            return;
         const auto &cue = text(row, "expression");
         episode = index(row, "episode");
         if (field(row, "influenced") != false || sender.empty() || sender == character.id() ||

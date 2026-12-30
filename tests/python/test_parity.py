@@ -4,12 +4,12 @@ import argparse
 import json
 import math
 import subprocess
+import unittest
 from contextlib import redirect_stdout
 from copy import deepcopy
 from io import StringIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest import TestCase
 
 from human_factor.data.missions import SCENARIOS
 from semblance import PreferenceLearner
@@ -24,6 +24,7 @@ from human_factor.reference.preferences import (
     score_stack,
 )
 from human_factor.reference.session import Session
+from human_factor.reference.settings import DEFAULTS, GAMEPLAY
 
 
 def fixtures(*, malformed=True):
@@ -245,9 +246,26 @@ def check_autonomy(executable):
         check("player-directed/unreadable")
 
 
+def compare_settings(executable):
+    rows = fixtures()
+    settings = [
+        DEFAULTS | {"preset": i} | preset for i, preset in enumerate(GAMEPLAY["presets"])
+    ] + [DEFAULTS | {"preset": 4, key: 0 if value else 1} for key, value in DEFAULTS.items()]
+    for row in rows:
+        if row["seq"] == 1:
+            row["gameplay"] = settings[int(row["session"].split("-")[-1]) % len(settings)]
+    with subprocess.Popen(
+        [executable], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1
+    ) as runtime:
+        compare_rows(runtime, rows)
+        runtime.stdin.close()
+    assert runtime.returncode == 0
+
+
 def compare(executable, recording):
     if not recording:
         check_autonomy(executable)
+        compare_settings(executable)
     rows = timeline(recording) if recording else fixtures()
     with subprocess.Popen(
         [executable], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1
@@ -271,7 +289,7 @@ def check_frame(sample, prefix, frames):
         assert actual == prefix + complete, (actual, prefix + complete)
         return
 
-    # Compare every actor even when the bridge rotates a subset through the frame
+    # The bridge rotates actors across frames when the full snapshot exceeds the byte limit
     assert sample["complete"] == complete
     sent = [line.partition(" ")[0] for line in actual.splitlines()[1:] if line[:1].isdigit()]
     omitted = frames.keys() - set(sent)
@@ -282,7 +300,7 @@ def check_frame(sample, prefix, frames):
     assert len(payload) + min(len(frames[k]) for k in omitted) + len("C 512 512\n\0") > 65400
 
 
-class PackedFrame(TestCase):
+class PackedFrame(unittest.TestCase):
     def test_rotation_preserves_complete_actor_records(self):
         prefix = "1-1-1 8\n"
         frames = {str(i): f"{i} alert\nH {i} 7".ljust(127) + "\n" for i in range(1, 513)}
@@ -312,10 +330,13 @@ def compare_rows(runtime, rows):
         assert state.accept(row)
         if row["event"] == "shadowTick":
             row = observations.index_tick(row)
+        adaptive = state.settings["enabled"] and state.settings["learning"]
         if row["event"] == "commandChoice":
-            score_stack(row, preferences, recent)
+            if adaptive:
+                score_stack(row, preferences, recent)
         elif row["event"] == "adminChoice":
-            score_priority(row, assistance)
+            if adaptive:
+                score_priority(row, assistance)
         else:
             event = learning.work_outcome(state, row)
             if event:
@@ -350,7 +371,7 @@ def compare_rows(runtime, rows):
                 math.isclose(x, y, abs_tol=2e-12, rel_tol=0)
                 for x, y in zip(details[5:], expected[5:], strict=True)
             ), (checks, actor, details, expected)
-        team_rows = recommendations(preferences, assistance)
+        team_rows = recommendations(preferences, assistance) if adaptive else []
         prefix = f"{state.name} {state.seq}\n" + "".join(line + "\n" for line in team_rows)
         check_frame(sample, prefix, frames)
         body = sample["frame"].partition("\n")[2]
@@ -496,8 +517,10 @@ if __name__ == "__main__":
         metavar="SEMBLANCE",
         help="Test both configurations against the installed wheels",
     )
-    parser.add_argument("--work", type=Path, default=Path("native"))
-    parser.add_argument("--cache", type=Path, default=Path("native cache"))
+    parser.add_argument("--work", type=Path, default=Path("native"), help="New build directory")
+    parser.add_argument(
+        "--cache", type=Path, default=Path("native cache"), help="Shared dependency downloads"
+    )
     parser.add_argument("--recording", type=Path, help="Private human-factor.jsonl")
     parser.add_argument("--diagnostics", action="store_true")
     args = parser.parse_args()

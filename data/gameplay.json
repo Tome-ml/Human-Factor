@@ -1,0 +1,37 @@
+{
+  "version": 1,
+  "controls": {
+    "enabled": [1, 1, "General"],
+    "preset": [0, 4, "General"],
+    "learning": [1, 1, "General"],
+    "memory": [1, 1, "General"],
+    "social": [1, 1, "General"],
+    "variation": [2, 4, "General"],
+    "aggression": [2, 4, "Suspects"],
+    "preservation": [2, 4, "Suspects"],
+    "stress": [2, 4, "Suspects"],
+    "surrender": [2, 4, "Suspects"],
+    "reaction": [2, 4, "Suspects"],
+    "hesitation": [2, 4, "Suspects"],
+    "morale": [2, 4, "Suspects"],
+    "compliance": [2, 4, "Civilians"],
+    "panic": [2, 4, "Civilians"],
+    "flight": [2, 4, "Civilians"],
+    "influence": [2, 4, "Civilians"],
+    "recovery": [2, 4, "Civilians"],
+    "mode": [0, 2, "SWAT"],
+    "explore": [1, 1, "SWAT"],
+    "restrain": [1, 1, "SWAT"],
+    "collect": [1, 1, "SWAT"],
+    "navigation": [1, 1, "SWAT"],
+    "spacing": [2, 4, "SWAT"],
+    "initiative": [2, 4, "SWAT"]
+  },
+  "modes": ["autonomous", "assisted", "player-directed"],
+  "presets": [
+    {},
+    {"preservation": 3, "stress": 3, "variation": 3, "morale": 1, "influence": 3},
+    {"variation": 4, "influence": 3, "panic": 3, "hesitation": 3},
+    {"aggression": 4, "surrender": 1, "reaction": 1, "hesitation": 1, "morale": 3}
+  ]
+}

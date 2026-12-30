@@ -35,17 +35,20 @@ from .observations import (
     PROFILES,
     STAGES,
     UNAVAILABLE,
+    adjusted,
     native_context,
     reading,
     translate,
     valid_index,
 )
+from .settings import DEFAULTS, level
 
 
 class Mind:
-    def __init__(self, identity, role, profile):
+    def __init__(self, identity, role, profile, settings=None):
         self.role, self.profile = role, profile
-        self.recall = True
+        self.settings = settings or DEFAULTS
+        self.recall = bool(self.settings["memory"])
         traits = PROFILES[profile]
         background = Random("background/" + identity)
         self.practice = background.betavariate(3, 2 if role == "swat" else 3)
@@ -79,7 +82,38 @@ class Mind:
                 caution=0.25 + 0.5 * ((seed >> 16) & 255) / 255,
                 social_susceptibility=0.5 * traits.arousal_sensitivity,
             )
-        self.character = Character(identity, traits, learning=True, memory_limit=96)
+        spread = level(self.settings, "variation")
+        if spread:
+
+            def scale(value):
+                return min(1.0, max(0.0, 0.5 + (value - 0.5) * (1 + 0.2 * spread)))
+
+            self.tolerance = scale(self.tolerance)
+            traits = replace(
+                traits,
+                **{
+                    name: scale(getattr(traits, name))
+                    for name in ("agency", "affiliation", "caution")
+                },
+            )
+        if role != "swat":
+            sensitivity = level(self.settings, "stress" if role == "suspect" else "panic")
+            if sensitivity:
+                traits = replace(
+                    traits,
+                    arousal_sensitivity=min(
+                        1.0, traits.arousal_sensitivity * (1 + 0.15 * sensitivity)
+                    ),
+                )
+            if role == "civilian":
+                traits = replace(
+                    traits,
+                    recovery_half_life_seconds=traits.recovery_half_life_seconds
+                    / (1 + 0.18 * level(self.settings, "recovery")),
+                )
+        self.character = Character(
+            identity, traits, learning=bool(self.settings["learning"]), memory_limit=96
+        )
         self.body_demand = 0.0
         self.place = self.place_pressure = self.occupation = self.local_knowledge = 0.0
         self.patience = Random("patience/" + identity).betavariate(3, 3)
@@ -204,6 +238,8 @@ class Mind:
             return None, None, {"updated": False, "rejection": "inactive observer"}
         experience = decision = rejection = None
         if event == "socialSignal":
+            if not self.settings["social"]:
+                return None, None, None
             episode = row.get("episode")
             if (
                 row.get("influenced") is not False
@@ -322,12 +358,7 @@ class Mind:
             if event == "encounter":
                 return
             stress = row.get("stress")
-            if (
-                row.get("adjustmentSeq") is not None
-                or row.get("stressSource") not in (None, "native")
-                or not reading(stress)
-                or stress < 0
-            ):
+            if adjusted(row) or not reading(stress) or stress < 0:
                 self.anchor = None
                 self.stress_floor, self.stress_context = None, 0.0
             else:
@@ -458,21 +489,38 @@ class Mind:
     def current(self, now, emotion):
         appraisal = self.appraisal(now, emotion)
         response = self.character.tendencies(appraisal, emotion)
-        if not self.previous_response:
-            return response
+        if not self.previous_response or not self.recall:
+            return self.adjust(response)
         then, previous = self.previous_response
         inertia = (
             (0.12 + 0.15 * self.practice + 0.19 * self.patience)
             * (1 - appraisal.danger)
             * 0.5 ** ((now - then) / 5)
         )
-        return replace(
-            response,
-            **{
-                field: (1 - inertia) * getattr(response, field) + inertia * getattr(previous, field)
-                for field in ("hesitation", "cooperation", "withdrawal", "initiative")
-            },
+        return self.adjust(
+            replace(
+                response,
+                **{
+                    field: (1 - inertia) * getattr(response, field)
+                    + inertia * getattr(previous, field)
+                    for field in ("hesitation", "cooperation", "withdrawal", "initiative")
+                },
+            )
         )
+
+    def adjust(self, decision):
+        def offset(value, key, step):
+            return min(1.0, max(0.0, value + step * level(self.settings, key)))
+
+        if self.role == "suspect":
+            return replace(
+                decision,
+                self_preservation=offset(decision.self_preservation, "preservation", 0.11),
+                hesitation=offset(decision.hesitation, "hesitation", 0.10),
+            )
+        if self.role == "civilian":
+            return replace(decision, withdrawal=offset(decision.withdrawal, "flight", 0.14))
+        return decision
 
     def influence(self, now, emotion):
         if not self.decision:
@@ -501,7 +549,8 @@ class Mind:
             1,
             intensity
             * (1 + modifier * self.scene_weight(now))
-            * (1 + 0.32 * affinity - 0.20 * self.practice),
+            * (1 + 0.32 * affinity - 0.20 * self.practice)
+            * (1 + 0.22 * level(self.settings, "influence") if self.role == "civilian" else 1),
         )
         signal = SocialSignal(
             now, f"{source}/{episode}", source, self.character.character_id, expression, intensity
@@ -558,7 +607,7 @@ class Mind:
             if key in self.seen:
                 return None, "history key already observed"
             self.seen.add(key)
-        if row.get("adjustmentSeq") is not None or row.get("stressSource") not in (None, "native"):
+        if adjusted(row):
             return None, "intervention or mixed source"
         if cue == "aggressiveStimulus":
             self.last_threat = now

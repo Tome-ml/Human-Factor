@@ -16,16 +16,16 @@ end
 --@end
 --@include routes
 
-local function position(actor)
-    local v = actor:K2_GetActorLocation()
+local function position(actor, location)
+    local v = location or actor:K2_GetActorLocation()
     local x, y, z = v.X, v.Y, v.Z
     if math.abs(x) < math.huge and math.abs(y) < math.huge and math.abs(z) < math.huge then
         return { x = x, y = y, z = z, cell = cell(x, y, z) }
     end
 end
 
-function Access.position(actor)
-    local ok, point = pcall(position, actor)
+function Access.position(actor, location)
+    local ok, point = pcall(position, actor, location)
     if ok then return point end
 end
 
@@ -177,8 +177,8 @@ function Access.approach(
     end
     if not radius then return nil, "invalid capsule" end
     local origin = sweptFrom or pawn:K2_GetActorLocation()
-    local start = { X = origin.X, Y = origin.Y, Z = origin.Z - half }
-    local goal = { X = destination.X, Y = destination.Y, Z = destination.Z - half }
+    local start = feet(pawn, origin, half)
+    local goal = feet(pawn, destination, half)
     local length, path, nav, finish =
         Access.path(officer, goal, Access.cell(destination), now, navigation, origin, true, half)
     if type(length) ~= "number" then return nil, length or "path unavailable" end
@@ -188,8 +188,7 @@ function Access.approach(
     -- Navmesh paths can cross closed doors
     finish = finish or endpoint(path)
     if
-        not nav
-        or not finish
+        not finish
         or math.abs(finish.Z - goal.Z) > radius
         or length > Access.distance(finish, start) + radius
         or (finish.X - goal.X) ^ 2 + (finish.Y - goal.Y) ^ 2 > radius ^ 2
@@ -219,17 +218,23 @@ end
 Access.hitOwner = owner --@debug
 
 -- Closed doors sometimes register as walls
+local staticMobility
 local function fixed(hit)
     if hit.bBlockingHit ~= true or hit.bStartPenetrating ~= false or not hit.Component then
         return false
     end
     local part = hit.Component:Get()
     if not part or not part:IsValid() then return false end
+    local value = part.Mobility
+    if type(value) ~= "number" then return false end
+    if staticMobility then return value == staticMobility end
     local mobility = StaticFindObject("/Script/Engine.EComponentMobility")
     if not mobility or not mobility:IsValid() then return false end
-    local value = part.Mobility
-    return type(value) == "number"
-        and mobility:GetNameByValue(value):ToString():match("([^:]+)$") == "Static"
+    if mobility:GetNameByValue(value):ToString():match("([^:]+)$") ~= "Static" then
+        return false
+    end
+    staticMobility = value
+    return true
 end
 
 local function wall(system, pawn, p, q, r)
@@ -443,7 +448,29 @@ local function probe(entry, system, p, q, r, h, now, seen, anchor, outdoors, doo
     return "open"
 end
 
-function Access.survey(entry, now, system, heading, seen, doors)
+Access.explorationRange = 1200
+
+-- Long probes can skip turns or cross floors
+local function extend(entry, system, p, q, r, h, now, nav, leader, far)
+    local dx, dy = far.X - p.X, far.Y - p.Y
+    local span = math.sqrt(dx * dx + dy * dy)
+    if span <= r or math.abs(q.Z - p.Z) > r / 2 then return end
+    for _, sign in ipairs(sides) do
+        local offset = sign * 3 * r / span
+        local a, b = shifted(p, -dy * offset, dx * offset), shifted(far, -dy * offset, dx * offset)
+        if trace(system, entry.pawn, a, b, r) ~= false then return end
+    end
+    local finish = Access.approach(entry, far, now, system, false, nav)
+    if finish and math.abs(finish.Z + h - p.Z) <= r / 2 then
+        local target = { X = finish.X, Y = finish.Y, Z = finish.Z + h }
+        if Access.distance(target, leader) <= Access.explorationRange then
+            q.X, q.Y, q.Z = target.X, target.Y, target.Z
+        end
+    end
+    return true
+end
+
+function Access.survey(entry, now, system, heading, seen, doors, player)
     local pawn = entry.pawn
     local r, h = Access.dimensions(pawn)
     if not r then return end
@@ -452,9 +479,19 @@ function Access.survey(entry, now, system, heading, seen, doors)
         string.format("survey %s %d %.17g %.17g %.17g %.17g", now, entry.npc.id, p.X, p.Y, p.Z, r)
     local found, group = pcall(roomGroup, pawn)
     if not found then group = nil end
-    if heading or group then request = request .. " " .. (heading or -1) end
-    if group then request = request .. " " .. group end
-    local roof, measured, nav
+    local leader = player and player:K2_GetActorLocation()
+    request = request .. " " .. (heading or -1) .. " " .. (group or 0)
+    if leader then
+        request = request
+            .. string.format(
+                " %.17g %.17g %.17g %d",
+                leader.X,
+                leader.Y,
+                leader.Z,
+                Access.explorationRange
+            )
+    end
+    local roof, measured, nav, extended
     for _ = 1, 2 do
         local plan = HFWork(request)
         if plan == "" then return nil, nil, nil, nil, measured end
@@ -472,17 +509,9 @@ function Access.survey(entry, now, system, heading, seen, doors)
             end
             return q, leg, action == "via", d, measured
         end
-        if not roof then
-            -- Atrium roofs need longer traces
-            local top = { X = p.X, Y = p.Y, Z = p.Z + 128 * h }
-            local contact, hit = trace(system, pawn, p, top, r / 4)
-            roof = contact == false and 0 or 2
-            if contact and fixed(hit) and hit.ImpactNormal and hit.ImpactNormal.Z < 0 then
-                roof = 1
-            end
-        end
         local anchor
-        if extra ~= "" then
+        local fx, fy = extra:match("^extend (%S+) (%S+)$")
+        if extra ~= "" and not fx then
             local ax, ay, az = extra:match("^(%S+) (%S+) (%S+)$")
             anchor = { X = tonumber(ax), Y = tonumber(ay), Z = tonumber(az) }
         end
@@ -505,9 +534,23 @@ function Access.survey(entry, now, system, heading, seen, doors)
             HFWork("access " .. now .. " " .. leg .. " " .. (available and 1 or 0))
             return nil, "sampling", nil, nil, measured
         end
+        if not roof then
+            -- Atrium roofs need longer traces
+            local top = { X = p.X, Y = p.Y, Z = p.Z + 128 * h }
+            local contact, hit = trace(system, pawn, p, top, r / 4)
+            roof = contact == false and 0 or 2
+            if contact and fixed(hit) and hit.ImpactNormal and hit.ImpactNormal.Z < 0 then
+                roof = 1
+            end
+        end
         nav = nav or StaticFindObject(navigationSystem)
         local result, id, door, shift =
             probe(entry, system, p, q, r, h, now, seen, anchor, roof == 0, doors, nav)
+        -- Both survey attempts share one extra path query for a longer route
+        if fx and not extended and (result == "open" or result == "frontage") then
+            local far = { X = tonumber(fx), Y = tonumber(fy), Z = q.Z }
+            extended = extend(entry, system, p, q, r, h, now, nav, leader, far)
+        end
         local status = result .. " " .. roof .. (id and " " .. id or "")
         local reply = HFWork(
             string.format(

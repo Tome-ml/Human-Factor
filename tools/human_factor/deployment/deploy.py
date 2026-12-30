@@ -24,9 +24,7 @@ def asset_tools(args, win, roots):
         Path(os.environ.get("LOCALAPPDATA", Path.home())) / "UAssetGUI/Mappings",
     )
 
-    def discover(path, extension, key):
-        if path:
-            return path
+    def discover(extension, key):
         found = sorted(
             {
                 p.resolve()
@@ -40,9 +38,9 @@ def asset_tools(args, win, roots):
         if found:
             print("Multiple candidates, select --" + key, *found)
 
-    maps = discover(args.mappings, "usmap", "mappings")
-    if not args.ini_only:
-        args.jmap = discover(args.jmap, "jmap", "jmap")
+    maps = args.mappings or discover("usmap", "mappings")
+    if not args.ini_only and not args.jmap:
+        args.jmap = discover("jmap", "jmap")
     return editor, maps, version(editor)
 
 

@@ -310,8 +310,9 @@ def health_snapshot(folder, groups, active):
 def highlights(result):
     memory = result.get("memory", {}).get("decisions", [])
     updates = result.get("learning", {}).get("updates", [])
-    differences = result.get("offline", {}).get("differences", [])
-    linked = result.get("offline", {}).get("learningLinkedEdits", [])
+    offline = result.get("offline", {})
+    differences = offline.get("differences", [])
+    linked = offline.get("learningLinkedEdits", [])
     people = result["characters"]
     ranks = Counter()
     example, first, last = {}, {}, {}
@@ -330,8 +331,10 @@ def highlights(result):
     for key in {diff["id"] for diff in differences} & ranks.keys():
         ranks[key] += 1
     examples = []
-    priority = {edit["id"] for edit in linked}
-    for key in sorted(ranks, key=lambda k: (k not in priority, -ranks[k], k))[:5]:
+    edits = {}
+    for item in linked:
+        edits.setdefault(item["id"], item)
+    for key in sorted(ranks, key=lambda k: (k not in edits, -ranks[k], k))[:5]:
         p = people[key]
         e = example[key]
         role = (
@@ -345,7 +348,7 @@ def highlights(result):
             if e["recalled"]
             else " No recall was recorded."
         )
-        edit = next((item for item in linked if item["id"] == key), None)
+        edit = edits.get(key)
         update = next(
             (u for u in updates if u["id"] == key and (not edit or u["seq"] == edit["evidence"])),
             None,
@@ -360,7 +363,6 @@ def highlights(result):
                 " Across those events, modeled hesitation went from "
                 f"{first[pair]:.2f} to {last[pair]:.2f}."
             )
-        diff = next((d for d in differences if d["id"] == key and d["seq"] >= e["seq"]), None)
         if edit:
             a, b = edit["BC"]
             unit = "%" if edit["field"] in RESPONSE_FIELDS else ""
@@ -382,6 +384,7 @@ def highlights(result):
                 line += " The original value was restored."
             examples.append(line)
             continue
+        diff = next((d for d in differences if d["id"] == key and d["seq"] >= e["seq"]), None)
         if diff:
             pair = "BC" if diff["BC"] else "AB"
             kind, (a, b) = next(iter(diff[pair].items()))

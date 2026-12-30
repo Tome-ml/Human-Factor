@@ -1,4 +1,6 @@
 #include "runtime.hpp"
+#include "settings.hpp"
+#include "metrics.hpp"
 #include "tables.hpp"
 #include <bit>
 #include <format>
@@ -82,7 +84,8 @@ void Runtime::admin(const Json &row, const string &e) {
         (interrupted && why != "activity released" && why != "obstructed"))
         return;
     auto key = "interruption " + kind;
-    mind.character.learn(key, interrupted, false, tables()["retention"]);
+    if (tuning.learning)
+        mind.character.learn(key, interrupted, false, tables()["retention"]);
     mind.event({{"event", interrupted ? "workInterrupted" : "workResolved"}, {"seq", seq}}, clock,
                actor, "");
 #ifdef HF_DEVELOPMENT
@@ -103,6 +106,22 @@ void Runtime::admin(const Json &row, const string &e) {
 #endif
 }
 
+void Runtime::clear_actors() {
+    actors.clear();
+    assignments.clear();
+    packed = cursor = next_cursor = 0;
+#ifdef HF_DEVELOPMENT
+    learned = proposals = 0;
+    activity.clear();
+#endif
+}
+
+void Runtime::configure(const Json &values) {
+    tuning = Tuning(values);
+    enabled = values["enabled"] == 1;
+    clear_actors();
+}
+
 bool Runtime::observe(const Json &row) {
     const auto &current = text(row, "session");
     const auto &e = text(row, "event");
@@ -117,20 +136,18 @@ bool Runtime::observe(const Json &row) {
     if (!std::isfinite(now))
         return false;
     if (current != session) {
-        if (std::find(retired.begin(), retired.end(), current) != retired.end() ||
+        if (std::ranges::find(retired, current) != retired.end() ||
             !std::regex_match(current, name))
             return false;
         if (retired.size() == 64)
             retired.pop_front();
         retired.push_back(session);
+        const auto &gameplay = field(row, "gameplay");
+        if (valid_controls(gameplay))
+            configure(gameplay);
+        else
+            clear_actors();
         session = current;
-        actors.clear();
-        packed = cursor = next_cursor = 0;
-#ifdef HF_DEVELOPMENT
-        learned = proposals = 0;
-        activity.clear();
-#endif
-        assignments.clear();
     } else {
         if (n <= seq || now < clock)
             return false;
@@ -142,7 +159,8 @@ bool Runtime::observe(const Json &row) {
     }
     clock = now;
     seq = n;
-    dispatch(row, e);
+    if (enabled)
+        dispatch(row, e);
 #ifdef HF_DEVELOPMENT
     // Routine frames can crowd out events
     if (e != "shadowTick" && e != "frameReceived" && e.size() <= 40 &&
@@ -175,6 +193,8 @@ bool Runtime::observe(const Json &row) {
 
 void Runtime::dispatch(const Json &row, const string &e) {
     if (e == "commandChoice" || e == "adminChoice") {
+        if (!tuning.learning)
+            return;
         const auto &team = text(row, "team");
         const auto &automatic = field(row, "automatic");
         if ((team != "red" && team != "blue" && team != "squad") ||
@@ -236,7 +256,8 @@ void Runtime::dispatch(const Json &row, const string &e) {
     if (actor == actors.end()) {
         if (!registration || actors.size() >= max_actors)
             return;
-        actor = actors.try_emplace(id, session + "/" + std::to_string(id), role).first;
+        actor = actors.try_emplace(id, session + "/" + std::to_string(id), role, tuning).first;
+        actor->second.metrics = metrics;
     }
     auto &mind = actor->second;
     bool lost = e == "lost" || (registration && mind.role != role);
@@ -309,16 +330,19 @@ string Runtime::frame() {
     if (!seq)
         return {};
     string body = std::format("{} {}\n", session, seq);
+    constexpr size_t estimated_actor_bytes = 128;
+    body.reserve(body.size() + actors.size() * estimated_actor_bytes);
     auto recommend = [&](const auto &data, const auto &names, char tag, int threshold) {
-        if (data.empty())
+        if (!enabled || !tuning.learning || data.empty())
             return;
         for (auto team : {"red", "blue", "squad"})
             if (auto it = data.find(team); it != data.end()) {
-                auto p = it->second.predict();
-                auto best = std::max_element(p.probabilities.begin(), p.probabilities.end());
-                if (p.evidence >= threshold && *best >= .70)
+                auto prediction = it->second.predict();
+                auto best = std::ranges::max_element(prediction.probabilities);
+                if (prediction.evidence >= threshold && *best >= .70)
                     std::format_to(std::back_inserter(body), "{} {} {} {} {:.8f}\n", tag, team,
-                                   names[best - p.probabilities.begin()], p.observations, *best);
+                                   names[best - prediction.probabilities.begin()],
+                                   prediction.observations, *best);
             }
     };
     recommend(stacks, styles, 'P', 8);
@@ -352,16 +376,14 @@ string Runtime::frame() {
         packed = seq;
         cursor = next_cursor;
     }
-    // Rotation gives every actor a turn
-    auto start = std::lower_bound(records.begin(), records.end(), cursor,
-                                  [](auto &a, int id) { return a.id < id; });
-    std::rotate(records.begin(), start, records.end());
+    // Reserve part of each frame for actors that priority alone could starve
+    auto start = std::ranges::lower_bound(records, cursor, {}, &Record::id);
+    std::ranges::rotate(records, start);
     size_t first = 0, guaranteed = 0;
     while (first < records.size() && guaranteed < limit / 3)
         guaranteed += records[first++].bytes;
     next_cursor = records[first % records.size()].id;
-    std::stable_sort(records.begin() + first, records.end(),
-                     [](auto &a, auto &b) { return a.priority < b.priority; });
+    std::ranges::stable_sort(records.begin() + first, records.end(), {}, &Record::priority);
     string output;
     output.reserve(limit);
     output.append(body, 0, offsets[0]);
@@ -446,7 +468,7 @@ string Runtime::inspection(int actor) const {
     if (auto &body = c.body())
         std::format_to(out, "activation={:.3f}\n", body->activation());
     if (show_performance(m, clock)) {
-        auto t = m.task(clock, e);
+        auto t = m.task(a, e);
         std::format_to(out, "load={:.3f}\nmotor={:.3f}\nattention={:.3f}\nlatency={:.3f}\n", t.load,
                        t.motor_stability, t.attention_stability, t.latency_cost);
     }
@@ -648,19 +670,19 @@ void Runtime::restore(std::string_view raw) {
             throw std::invalid_argument("preference group");
         for (auto &[team, bytes] : group->items()) {
             const auto &binary = bytes.get_binary();
-            auto p = Preferences::restore(
+            auto preferences = Preferences::restore(
                 {reinterpret_cast<const char *>(binary.data()), binary.size()});
             if ((team != "red" && team != "blue" && (count != 3 || team != "squad")) ||
-                p.predict().probabilities.size() != count ||
-                p.discount() != (count == 3 ? 1. : tables()["retention"].get<double>()))
+                preferences.predict().probabilities.size() != count ||
+                preferences.discount() != (count == 3 ? 1. : tables()["retention"].get<double>()))
                 throw std::invalid_argument("preference categories");
-            result.emplace(team, std::move(p));
+            result.emplace(team, std::move(preferences));
         }
         return result;
     };
-    auto first = load("stack", 3);
+    auto saved_stacks = load("stack", 3);
     priorities = load("priority", 2);
-    stacks = std::move(first);
+    stacks = std::move(saved_stacks);
     changed = false;
 }
 } // namespace hf

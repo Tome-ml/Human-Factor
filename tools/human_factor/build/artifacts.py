@@ -142,6 +142,8 @@ def select(sha, configuration):
     )
     name = f"human-factor-{info['version']}-windows-x64-{configuration}"
     for run in runs["workflow_runs"]:
+        repository = run.get("repository") or {}
+        head = run.get("head_repository") or {}
         if not (
             run.get("status") == "completed"
             and run.get("conclusion") == "success"
@@ -149,12 +151,10 @@ def select(sha, configuration):
             and run.get("head_branch") == "main"
             and run.get("head_sha") == sha
             and run.get("path") == WORKFLOW
-            and (run.get("repository") or {}).get("id")
-            and run["repository"]["id"] == (run.get("head_repository") or {}).get("id")
-            and all(
-                (run.get(k) or {}).get("full_name", "").casefold() == REPO.casefold()
-                for k in ("repository", "head_repository")
-            )
+            and repository.get("id")
+            and repository["id"] == head.get("id")
+            and repository.get("full_name", "").casefold() == REPO.casefold()
+            and head.get("full_name", "").casefold() == REPO.casefold()
         ):
             continue
         matches = [
@@ -173,8 +173,8 @@ def select(sha, configuration):
             or owner.get("id") != run["id"]
             or owner.get("head_sha") != sha
             or owner.get("head_branch") != "main"
-            or owner.get("repository_id") != run["repository"]["id"]
-            or owner.get("head_repository_id") != run["repository"]["id"]
+            or owner.get("repository_id") != repository["id"]
+            or owner.get("head_repository_id") != repository["id"]
         ):
             raise ValueError("Artifact belongs to another run")
         if (

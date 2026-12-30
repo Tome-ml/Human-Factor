@@ -45,18 +45,27 @@ class Exploration {
             return roof != other.roof || (volume && other.volume && volume != other.volume);
         }
     };
+    struct Reach {
+        double x = 0, y = 0, z = 0, radius = 0;
+        bool contains(double, double, double) const;
+    };
     std::vector<Site> sites;
+    struct Step {
+        int site, first;
+    };
+    std::vector<Step> frontier;
+    std::vector<bool> seen;
 #ifdef HF_DEVELOPMENT
     bool capacity = false;
     struct Region {
         int samples = 0, gaps = 0, exits = 0, perimeter = 0, faces = 0;
-        int roof = -1, building = -1, firstExit = -1, skySides = 0;
+        int roof = -1, building = -1, first_exit = -1, sky_sides = 0;
         bool connector = false, arrived = false, volume = false, through = false;
         bool pending = false, transition = false, landing = false;
         bool canopy() const {
             // Open sky on opposite sides suggests a canopy
             return roof == 1 && !volume && !gaps && !faces && !connector &&
-                   ((skySides & 5) == 5 || (skySides & 10) == 10);
+                   ((sky_sides & 5) == 5 || (sky_sides & 10) == 10);
         }
         bool indoor() const { return roof == 1 && !canopy(); }
         bool exterior() const {
@@ -84,9 +93,16 @@ class Exploration {
     }
     int locate(double, double, double, double);
     static bool due(const Edge &, double, const Navigation &);
-    std::string plan(int, int, double, double, int, const Navigation &);
+    std::string plan(int, int, double, double, int, const Reach &, const Navigation &);
 
 public:
+    int known_sites() const { return static_cast<int>(sites.size()); }
+    int visited_sites() const {
+        int n = 0;
+        for (const auto &site : sites)
+            n += site.visited;
+        return n;
+    }
     std::string survey(const std::string &, double, std::istream &, const Navigation &);
 };
 } // namespace hf

@@ -54,7 +54,7 @@ def asset_record(audit, path, digest, method):
 
 def serialized(item):
     if item:
-        # Callers already verified the bytes or typed exports
+        # Callers verify the serialized bytes or decoded exports before recording these values
         for prop in item["properties"]:
             if prop["status"] in (PENDING, SAME):
                 prop["serialized"] = prop["requested"]

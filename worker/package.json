@@ -1,0 +1,13 @@
+{
+    "private": true,
+    "type": "module",
+    "scripts": {
+        "test": "node --experimental-strip-types --test test.mjs",
+        "check": "tsc --noEmit --strict --module esnext --moduleResolution bundler --target es2022 --lib es2022 --types @cloudflare/workers-types --resolveJsonModule --allowImportingTsExtensions --skipLibCheck index.ts migrate.ts"
+    },
+    "devDependencies": {
+        "@cloudflare/workers-types": "^4.20251125.0",
+        "typescript": "^5.9.3",
+        "wrangler": "^4.0.0"
+    }
+}

@@ -18,11 +18,7 @@ function Tasks.available(api, actor)
             actor:IsA("/Script/ReadyOrNot.SWATCharacter")
             or actor.bPreArrested ~= false
             or actor:IsExplosiveVestBeingDisarmed() ~= false
-        then
-            return
-        end
-        if
-            actor:IsBeingArrested() ~= false
+            or actor:IsBeingArrested() ~= false
             or actor.bIsPairedInteractionPlaying ~= false
             or actor:IsBeingTakenHostage() ~= false
             or actor:IsPlayingDead() ~= false

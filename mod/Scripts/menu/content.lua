@@ -1,0 +1,251 @@
+local levels = { "Very low", "Low", "Normal", "High", "Very high" }
+local presets = { "Recommended", "Realistic", "Unpredictable", "Aggressive", "Custom" }
+local pages = {
+    General = {
+        {
+            "enabled",
+            "Enable Human Factor",
+            false,
+            "Applies next mission. The PAK stays active even when Human Factor is off."
+                .. " To restore the original game assets, close the game and remove the PAK.",
+        },
+        {
+            "preset",
+            "Behavioral preset",
+            presets,
+            {
+                "Use the original Human Factor tuning.",
+                "Characters act more cautiously under pressure. Their reactions vary more.",
+                "Reactions vary more from one character to the next.",
+                "Suspects resist longer and react faster. They can still surrender.",
+                "Use your last individual character settings.",
+            },
+        },
+        {
+            "learning",
+            "Adaptive learning",
+            false,
+            "Characters learn from earlier outcomes. Officers can learn which orders you prefer.",
+        },
+        {
+            "memory",
+            "Psychological memory",
+            false,
+            "Characters remember past experiences and familiar places when making decisions.",
+        },
+        {
+            "social",
+            "Social influence",
+            false,
+            "Characters react to distress and other behavior they see nearby.",
+        },
+        {
+            "variation",
+            "Behavioral variability",
+            levels,
+            "Higher values make differences between characters more pronounced.",
+        },
+    },
+    Suspects = {
+        {
+            "aggression",
+            "Aggression",
+            levels,
+            "More aggressive suspects resist pressure to give up.",
+        },
+        {
+            "preservation",
+            "Self-preservation",
+            levels,
+            "Cautious suspects take fewer risks when they lose control.",
+        },
+        {
+            "stress",
+            "Stress sensitivity",
+            levels,
+            "How strongly danger affects a suspect's emotional state.",
+        },
+        {
+            "surrender",
+            "Surrender willingness",
+            levels,
+            "How readily a suspect gives in when challenged.",
+        },
+        {
+            "reaction",
+            "Reaction time",
+            { "Very short", "Short", "Normal", "Long", "Very long" },
+            "Longer reaction times delay a suspect's aim in combat.",
+        },
+        {
+            "hesitation",
+            "Decision hesitation",
+            levels,
+            "How long suspects hesitate before responding.",
+        },
+        {
+            "morale",
+            "Morale recovery",
+            levels,
+            "How quickly suspects regain composure during quiet periods.",
+        },
+    },
+    Civilians = {
+        {
+            "compliance",
+            "Compliance",
+            levels,
+            "How readily civilians follow your instructions.",
+        },
+        { "panic", "Panic sensitivity", levels, "How easily danger unsettles civilians." },
+        {
+            "flight",
+            "Flight tendency",
+            levels,
+            "Civilians withdraw more and cower for less time. The game decides when they run.",
+        },
+        {
+            "influence",
+            "Social influence",
+            levels,
+            "How strongly civilians react to what others do.",
+        },
+        {
+            "recovery",
+            "Stress recovery",
+            levels,
+            "How quickly civilians calm down after danger passes.",
+        },
+    },
+    SWAT = {
+        {
+            "mode",
+            "Autonomy",
+            { "Autonomous", "Assisted", "Player-directed" },
+            {
+                "Idle officers can scout ahead and handle local tasks. Your orders come first.",
+                "Officers help with nearby tasks without scouting ahead.",
+                "Officers wait for your orders before taking on tasks.",
+            },
+        },
+        { "explore", "Independent exploration", false, "Let idle officers scout ahead." },
+        {
+            "restrain",
+            "Automatic restraints",
+            false,
+            "Let officers restrain people without an order.",
+        },
+        {
+            "collect",
+            "Automatic evidence collection",
+            false,
+            "Let officers secure nearby evidence.",
+        },
+        {
+            "navigation",
+            "Navigation recovery",
+            false,
+            "Let officers try to move again when they get stuck.",
+        },
+        {
+            "spacing",
+            "Formation spacing",
+            levels,
+            "Higher values make trailing officers slow down more.",
+        },
+        {
+            "initiative",
+            "Initiative",
+            levels,
+            "At higher values, idle officers look for work sooner.",
+        },
+    },
+}
+
+local function reason(values, key)
+    if key ~= "enabled" and values.enabled == 0 then return "Enable Human Factor first." end
+    if key == "influence" and values.social == 0 then
+        return "Turn on Social influence in General."
+    end
+    if key == "explore" and values.mode ~= 0 then return "Requires Autonomous mode." end
+    if values.mode == 2 and (key == "collect" or key == "restrain" or key == "initiative") then
+        return "In Player-directed mode, officers wait for your orders."
+    end
+end
+
+local invitation = [[Tome.ml studies how learning affects the way characters react to you.
+
+If you're 18 or older, you can share mission statistics or rate missions.
+
+Joining is optional. You can use every gameplay feature offline.]]
+
+local information = [[Tome.ml research | Notice 1 | Adults only
+
+We study whether characters feel more realistic when they learn from earlier outcomes. All gameplay features work offline. You can say no or leave at any time.
+
+Mission statistics include the map, time played, outcome and settings. We count observed character responses, officer tasks and movement. We also record reported SWAT deaths at scoring. We measure how often the model's predictions match later events.
+
+Surveys include your ratings and show which questions you skipped. Each survey includes random participant and mission IDs, a survey ID, your consent revision and software and study versions. Surveys alone contain no gameplay statistics. If you share both, we link them by mission.
+
+Controlled experiments are a separate choice. Selected missions use standard settings. We randomly choose whether learning starts on or off, then switch it each mission. We record the condition and order even with survey-only participation. Your saved settings stay intact. Leave the study to return to your own settings.
+
+Tome.ml researchers may compare results and publish group findings. Ratings are optional. There is no reward or penalty for participating.]]
+
+local privacy = [[Privacy | Notice 1
+
+Records are pseudonymous. A random ID links your contributions. We exclude names, account IDs, chat, audio, images, hardware details, save files and replays. We do not ask for your date of birth.
+
+Windows protects a private key and up to 24 pending records in your local HumanFactor Research folder. Pending records expire after 30 days. We send them by HTTPS to research.tome.ml. Cloudflare processes network addresses to deliver requests. The study does not store IP addresses in research records or application logs.
+
+Only authorized researchers can access the private Cloudflare R2 bucket and downloaded copies. We keep submissions for up to 12 months. Consent and the deletion key verifier support your current participation. Reconciliation markers help remove deleted records from working copies.
+
+Withdraw here to stop collection and cancel pending uploads. We keep earlier submissions until they expire. Request deletion here to remove submitted records. Wait for online confirmation before removing local data. Losing this Windows key can prevent deletion. There is no account recovery.
+
+Offline copies and backups may take longer to update. Published group findings cannot be withdrawn. A request already in transit may arrive before withdrawal.]]
+
+local realism = {
+    "Choose a rating",
+    "Very unrealistic",
+    "Unrealistic",
+    "Neither realistic nor unrealistic",
+    "Realistic",
+    "Very realistic",
+    "Not Applicable",
+}
+local questions = {
+    { "How realistically did the suspects behave?", realism },
+    { "How realistically did the civilians behave?", realism },
+    {
+        "How competent were your SWAT teammates?",
+        {
+            "Choose a rating",
+            "Very incompetent",
+            "Incompetent",
+            "Neither competent nor incompetent",
+            "Competent",
+            "Very competent",
+            "Not Applicable",
+        },
+    },
+    {
+        "How immersive was the mission?",
+        {
+            "Choose a rating",
+            "Not at all immersive",
+            "Slightly immersive",
+            "Moderately immersive",
+            "Very immersive",
+            "Extremely immersive",
+        },
+    },
+    { "How realistic did the AI feel overall?", { table.unpack(realism, 1, #realism - 1) } },
+}
+
+return {
+    pages = pages,
+    reason = reason,
+    invitation = invitation,
+    information = information,
+    privacy = privacy,
+    questions = questions,
+}

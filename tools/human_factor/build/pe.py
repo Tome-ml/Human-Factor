@@ -78,6 +78,9 @@ def verify(blob, ue=None):
         "d3d11",
         "d3dcompiler_47",
         "bcryptprimitives",
+        "crypt32",
+        "winhttp",
+        "bcrypt",
         "advapi32",
         "ole32",
     }
@@ -107,7 +110,9 @@ def verify(blob, ue=None):
 def validate_mod(data, ue, development=False):
     imports = verify(data, ue)
     frame = b"HFDevelopmentFrame" if development else b"HFFrame"
-    if not all(key in data for key in (frame, b"HFSubmit", b"HFWork", b"HFCombatLayout")):
+    if not all(
+        key in data for key in (frame, b"HFSubmit", b"HFWork", b"HFCombatLayout", b"HFSettings")
+    ):
         raise ValueError("Missing in-process callbacks")
     if (
         (b"HFDevelopmentFrame" in data) != development

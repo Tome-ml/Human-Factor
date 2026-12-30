@@ -428,6 +428,91 @@ if scenario == "navigation" then
     end
     tower()
     member.work = nil
+    local function openGround(radius, indoors)
+        local roomQuery, size =
+            pawn.GetOverlappingActors, pawn.CapsuleComponent.GetScaledCapsuleRadius
+        local anchor, playerDistance = player.K2_GetActorLocation, player.GetDistanceTo
+        local origin, count, stopped = at, moves, stops
+        if not indoors then pawn.GetOverlappingActors = nil end
+        pawn.CapsuleComponent.GetScaledCapsuleRadius = returns(radius)
+        player.K2_GetActorLocation = returns({ X = 0, Y = 0, Z = 90 })
+        player.GetDistanceTo = function() return math.sqrt(at.X ^ 2 + at.Y ^ 2) end
+        at, destination = { X = 0, Y = 0, Z = 90 }, nil
+        member.nextApproach = nil
+        HFWork("reset 0")
+        local access = loaded["swat/access"]
+        local survey, delayed = access.survey, false
+        access.survey = function(o, t, system, heading, ...)
+            if heading and not delayed then
+                delayed = true
+                return nil, "sampling"
+            end
+            if delayed then assert(heading, "Lost heading between scans") end
+            return survey(o, t, system, heading, ...)
+        end
+        assert(explore(50))
+        local now, progress = 50, {}
+        for leg = 1, 4 do
+            for _ = 1, 6 do
+                if destination then break end
+                now = now + 0.5
+                update(now)
+            end
+            assert(destination, "No follow-up waypoint")
+            local goal = destination
+            assert(math.sqrt(goal.X ^ 2 + goal.Y ^ 2) <= 1200, "Scout sent beyond regroup range")
+            if leg == 4 then break end
+            progress[leg] = math.floor(goal.X)
+            local dx, dy = goal.X - at.X, goal.Y - at.Y
+            at.X, at.Y = at.X + dx / 2, at.Y + dy / 2
+            now = now + 0.5
+            update(now)
+            assert(destination == goal, "Replaced a progressing path")
+            at.X, at.Y, destination = goal.X - radius / 2, goal.Y, nil
+            now = now + 0.5
+            update(now)
+        end
+        assert(
+            delayed and progress[1] >= 300 and progress[2] >= 600 and progress[3] >= 900,
+            "Open ground progress in cm " .. table.concat(progress, ", ")
+        )
+        access.survey = survey
+        command(1, 103, "Cancel")
+        assert(not orders.trips[1] and not destination)
+        pawn.GetOverlappingActors, pawn.CapsuleComponent.GetScaledCapsuleRadius = roomQuery, size
+        player.K2_GetActorLocation, player.GetDistanceTo = anchor, playerDistance
+        at, moves, stops = origin, count, stopped
+    end
+    openGround(20, false)
+    openGround(35, true)
+    do
+        local query, origin, count = nav.FindPathToLocationSynchronously, at, moves
+        local samples, partial = 0, false
+        nav.FindPathToLocationSynchronously = function(_, _, _, goal)
+            if goal.X > 200 then
+                local path = route(goal)
+                path.IsPartial, partial = yes, true
+                return path
+            end
+            if goal.X == 140 and goal.Y == 0 then
+                samples = samples + 1
+                if samples > 1 then return route({ X = 110, Y = 0, Z = 0 }) end
+            end
+            return route(goal)
+        end
+        at = { X = 0, Y = 0, Z = 90 }
+        HFWork("reset 0")
+        assert(explore(60))
+        for i = 1, 4 do
+            update(60 + i / 2)
+        end
+        assert(partial and destination.X == 110 and orders.trips[1].destination.X == 140)
+        -- Inside the projected path radius, still short of the surveyed waypoint
+        at.X, destination = 80, nil
+        update(63)
+        assert(not orders.trips[1], "Accepted an early stop as a waypoint arrival")
+        nav.FindPathToLocationSynchronously, at, moves = query, origin, count
+    end
     HFWork("reset 0")
     orders.mode = "player-directed"
     for i = 69, 71 do
@@ -437,6 +522,9 @@ if scenario == "navigation" then
     orders.mode = "assisted"
     assert(not explore(72))
     orders.mode = "autonomous"
+    session.settings = { explore = 0 }
+    assert(not explore(72.5))
+    session.settings = nil
     blocked = true
     assert(explore(73))
     for t = 1, 4 do
@@ -667,6 +755,7 @@ if scenario == "navigation" then
                     step(220 + i)
                 end
                 assert(inputs == before and moves == previousMoves)
+                local recovery = member.recovery
                 restored = true
                 for i = 1, 90 do
                     step(220 + delay + i)
@@ -675,6 +764,9 @@ if scenario == "navigation" then
                     inputs == before + 1 and moves == previousMoves and queries < 25,
                     delay .. "/" .. queries
                 )
+                if delay == 60 then
+                    assert(recovery.stalledAt < 230 and recovery.started >= 280)
+                end
                 routing.cancel()
             end
         end
@@ -1063,7 +1155,11 @@ if scenario == "navigation" then
             building(120, distance)
         end
         building(120, 630, false, 420)
+        -- GetDistanceTo returns zero while the player follows the scout upstairs
+        local start = player.K2_GetActorLocation
+        player.K2_GetActorLocation = position
         building(120, nil, true)
+        player.K2_GetActorLocation = start
         nav.FindPathToLocationSynchronously = query
         member.nextApproach = nil
         loaded.UEHelpers.GetKismetSystemLibrary = system
@@ -1166,11 +1262,17 @@ if scenario == "navigation" then
     end
     assert(at.X > 500 and queries == 15, at.X .. "/" .. queries)
     partial = false
-    system:step({ [2] = entry }, 0, 280, player, { assistance = {}, seq = 1 })
+    job.settings = { collect = 0 }
+    system:step({ [2] = entry }, 0, 279.5, player, { assistance = {}, seq = 1 })
+    assert(handed == 0 and not job.task)
+    job.settings = nil
+    system:step({ [2] = entry }, 0, 281, player, { assistance = {}, seq = 1 })
     assert(handed == 1 and job.task and not orders.trips[1])
     item.EvidenceComponent.IsEvidenceCollected = yes
     local frame = { assistance = {}, seq = 2 }
-    assert(system:step({ [2] = entry }, 0, 281, player, frame) == "verified" and job.completed == 1)
+    assert(
+        system:step({ [2] = entry }, 0, 281.75, player, frame) == "verified" and job.completed == 1
+    )
     system:stop("request complete")
     HFWork("reset 0")
 
@@ -1261,6 +1363,11 @@ if scenario == "navigation" then
             command(5, 1, "FallIn")
             assert(not officer.npc.recovery and not actor.bRecalculatePathOnBlocked)
             assert(orders.intents[1] == orders.intents[2] and orders.intents[side].team == 5)
+            session.settings = { navigation = 0 }
+            poll(307)
+            assert(officer.npc.directive.intent == orders.intents[side])
+            assert(not officer.npc.recovery and not actor.bRecalculatePathOnBlocked)
+            session.settings = nil
             actor.bRecalculatePathOnBlocked = true
         end
         routing.cancel()
@@ -1552,6 +1659,73 @@ local api = {
     active = function() return adaptive end,
     ready = function() return not reason, reason end,
 }
+do
+    local entry = officer(1, 45)
+    local visits, point = 0, { x = 12, y = 0, z = 0, cell = "0/0/0" }
+    entry.routePoint = point
+    local map = { visit = function() visits = visits + 1 end }
+    local selection = { team = 1, manager = manager, map = map, automatic = true }
+    local team = Crew.scan(api, selection, { entry }, 0, 1)
+    assert(team[1].point == point and visits == 0)
+    selection.automatic = nil
+    team = Crew.scan(api, selection, { entry }, 0, 1)
+    assert(team[1].point.x == 45 and visits == 1)
+end
+do
+    local entry, work = officer(1, 0), HFWork
+    entry.pawn.CapsuleComponent = {
+        IsValid = yes,
+        GetOwner = function() return entry.pawn end,
+        GetScaledCapsuleRadius = function() return 35 end,
+        GetScaledCapsuleHalfHeight = function() return 90 end,
+    }
+    local traces, reply = 0
+    HFWork = function(request)
+        if request:match("^survey ") then return "check 2 0 140 0 0 0 0 0" end
+        reply = request
+    end
+    Access.survey(entry, 1, {
+        SphereTraceSingle = function(_, _, _, goal)
+            traces = traces + 1
+            assert(goal.X == 140 and goal.Z == 0)
+            return true
+        end,
+    }, nil, {})
+    HFWork = work
+    assert(traces == 1 and reply == "access 1 1 2 0 0")
+end
+do
+    local orders = { orderHooks = true, trips = {}, intents = {}, commandAt = {} }
+    local channel = { adaptive = true, connected = true, incoming = {} }
+    local idle = assert(package.searchpath("bindings/idle", package.path))
+    local env = setmetatable({ HFWork = none }, { __index = _G })
+    local function commandState() return 1, 0, manager end
+    local function fallingIn(activity) return activity == "formation" end
+    local helpers = setmetatable({ groundSpeed = zero, fallingIn = fallingIn }, { __index = api })
+    local opportunity = assert(loadfile(idle, "t", env))(
+        channel,
+        orders,
+        { ready = true },
+        helpers,
+        { autonomy = none },
+        {},
+        commandState,
+        api.teams
+    )
+    local free, busy = officer(6, 5), officer(7, 10)
+    local intent = { name = "DoArrestTarget", time = 0, frame = 1 }
+    orders.intents[1], manager.ClearingQueue = intent, {}
+    free.controller.CurrentActivity, free.controller.IsActivelyMovingOnPath = "formation", no
+    free.controller.bStopDecisionMaking, free.npc.formedAfter = false, intent.frame
+    free.pawn.bIsPairedInteractionPlaying, free.pawn.IsFullBodyMontagePlaying = false, no
+    busy.npc.work = "working"
+    busy.npc.directive = { intent = intent, purpose = "restrain" }
+    opportunity({ free, busy }, 1, 60, person)
+    assert(orders.readySides == 0)
+    busy.npc.directive.ended = true
+    opportunity({ busy, free }, 1, 61, person)
+    assert(orders.readySides == 1)
+end
 local function start(system)
     return system:start({ team = 1, manager = manager, persistent = true, priority = "people" })
 end

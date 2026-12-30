@@ -1,4 +1,5 @@
 #include "runtime.hpp"
+#include "research.hpp"
 #include "swat/coordination.hpp"
 #ifdef HF_DEVELOPMENT
 #include "health.hpp"
@@ -9,6 +10,8 @@
 #include <filesystem>
 #include <fstream>
 #include <format>
+#include <iterator>
+#include <memory>
 #include <mutex>
 #include <stdexcept>
 #include <utility>
@@ -27,7 +30,7 @@ using Lua = RC::LuaMadeSimple::Lua;
 namespace fs = std::filesystem;
 
 // Build 155543 does not expose cone scale via reflection
-static int combatLayout(const Lua &lua) {
+static bool supported_build() {
     bool supported = false;
 #ifdef _WIN32
     auto image = reinterpret_cast<const char *>(GetModuleHandleW(nullptr));
@@ -42,7 +45,11 @@ static int combatLayout(const Lua &lua) {
                     crc({image + 0x4cfe72c, 146}) == 0x67cba6f3u;
     }
 #endif
-    lua.set_bool(supported);
+    return supported;
+}
+
+static int combat_layout(const Lua &lua) {
+    lua.set_bool(supported_build());
     return 1;
 }
 
@@ -55,7 +62,108 @@ class Mod final : public RC::CppUserModBase {
             current = nullptr;
     }
     std::chrono::steady_clock::time_point retry_after{};
-    Runtime runtime;
+    Runtime ordinary;
+    std::unique_ptr<Runtime> trial;
+    Runtime &active() { return trial ? *trial : ordinary; }
+    Settings settings;
+    Research study;
+    Json effective;
+    fs::path root;
+    bool skip = false;
+    void measure_sites() {
+        if (study.measuring) {
+            study.metrics.counts["knownSites"] = work.surveyed().known_sites();
+            study.metrics.counts["visitedSites"] = work.surveyed().visited_sites();
+        }
+    }
+    void detach_metrics() {
+        auto &runtime = active();
+        if (!runtime.metrics)
+            return;
+        runtime.metrics = nullptr;
+        for (auto &[id, mind] : runtime.minds())
+            mind.metrics = nullptr;
+    }
+    void reset_study() {
+        measure_sites();
+        study.end();
+        study.restore = false;
+        trial.reset();
+        ordinary.metrics = nullptr;
+        ordinary.clear_actors();
+        stamp = 0;
+        packet.clear();
+    }
+    string menu(const string &request) {
+        if (request.starts_with("begin ")) {
+            stamp = 0;
+            packet.clear();
+            effective = settings.values();
+            if (!skip) {
+                try {
+                    effective = study.begin(request.substr(6), effective, supported_build());
+                } catch (...) {
+                    reset_study();
+                }
+            }
+            skip = false;
+            trial = study.controlled ? std::make_unique<Runtime>() : nullptr;
+            auto &runtime = active();
+            runtime.configure(effective);
+            runtime.metrics = study.measuring ? &study.metrics : nullptr;
+            work.configure(tables()["gameplay"]["modes"][effective["mode"].get<int>()]);
+            work.set_initiative(effective["initiative"]);
+            return controls(effective) + (study.measuring ? "metrics=1 " : "metrics=0 ") +
+                   (study.running() ? "studying=1" : "studying=0");
+        }
+        if (request == "end" || request == "travel") {
+            if (request == "travel")
+                skip = false;
+            reset_study();
+            return {};
+        }
+        if (request == "get" || request == "cancel" || request == "apply" ||
+            request.starts_with("set ") || request.starts_with("reset "))
+            return settings.edit(request);
+        if (request.starts_with("scored "))
+            measure_sites();
+        auto answer = study.command(request);
+        if (!study.measuring)
+            detach_metrics();
+        if (study.restore && trial)
+            skip = true;
+        return answer;
+    }
+    static int configure_menu(const Lua &lua) {
+        std::lock_guard guard(callbacks);
+        try {
+            if (!current || !lua.is_string())
+                return 0;
+            auto request = lua.get_string();
+            if (request.size() > 1024)
+                return 0;
+            lua.set_string(current->menu(string(request)));
+            return 1;
+        } catch (...) {
+            return 0;
+        }
+    }
+    void persist() {
+        if (!settings.dirty || root.empty())
+            return;
+        Json copy;
+        {
+            std::lock_guard guard(callbacks);
+            copy = settings.document();
+            settings.dirty = false;
+        }
+        try {
+            atomic_write(root / "gameplay.json", copy.dump(2));
+        } catch (...) {
+            std::lock_guard guard(callbacks);
+            settings.notice = "Could not write settings. Apply again to retry.";
+        }
+    }
     Coordination work;
     fs::path directory, preferences;
     std::mutex queue;
@@ -63,6 +171,7 @@ class Mod final : public RC::CppUserModBase {
     std::atomic_bool ready = false;
     unsigned failures = 0;
     std::time_t stamp = 0;
+    string packet;
 #ifdef HF_DEVELOPMENT
     Health health;
     Health::Clock::time_point hud_start;
@@ -129,20 +238,8 @@ class Mod final : public RC::CppUserModBase {
             if (!trace.empty() && !health.append(directory, trace))
                 error("Telemetry append failed");
 #endif
-            if (data.empty())
-                return;
-            auto tmp = directory / "preferences.tmp";
-            std::ofstream out(tmp, std::ios::binary);
-            out.exceptions(std::ios::badbit | std::ios::failbit);
-            out.write(data.data(), data.size());
-            out.close();
-#ifdef _WIN32
-            if (!MoveFileExW(tmp.c_str(), preferences.c_str(),
-                             MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
-                throw std::runtime_error("Unable to replace preferences");
-#else
-            fs::rename(tmp, preferences);
-#endif
+            if (!data.empty())
+                atomic_write(preferences, data);
         } catch (...) {
 #ifdef HF_DEVELOPMENT
             health.mark("writeFailure local state");
@@ -171,7 +268,7 @@ class Mod final : public RC::CppUserModBase {
             if (!stream.read(data.data(), static_cast<std::streamsize>(size)) ||
                 stream.peek() != std::char_traits<char>::eof() || stream.bad())
                 throw std::runtime_error("incomplete preferences");
-            runtime.restore(data);
+            ordinary.restore(data);
         }
         preferences = std::move(path);
     }
@@ -183,6 +280,7 @@ class Mod final : public RC::CppUserModBase {
             return 1;
         }
         auto &mod = *current;
+        mod.packet.clear();
 #ifdef HF_DEVELOPMENT
         mod.health.mark("produced");
         auto start = Health::Clock::now();
@@ -200,26 +298,39 @@ class Mod final : public RC::CppUserModBase {
                 operation.resize(std::min(operation.size(), operation.find_first_of("\r\n")));
                 mod.error("Unverified game interface " + operation);
             }
-            if (!mod.runtime.observe(event))
+            // A rejected upload can stop collection between Lua callbacks
+            if (!mod.study.measuring)
+                mod.detach_metrics();
+            auto &runtime = mod.active();
+            if (!runtime.observe(event))
                 throw std::invalid_argument("invalid or stale sample");
+            if (mod.study.measuring) {
+                try {
+                    mod.study.metrics.observe(event);
+                } catch (...) {
+                    mod.study.metrics.gap = true;
+                }
+            }
             mod.stamp = std::time(nullptr);
 #ifdef HF_DEVELOPMENT
             mod.health.mark("submitted", 1, elapsed(start));
             start = Health::Clock::now();
 #endif
-            if (!mod.preferences.empty() && mod.runtime.dirty()) {
-                auto saved = mod.runtime.save();
+            if (!mod.trial && !mod.preferences.empty() && runtime.dirty()) {
+                auto saved = runtime.save();
                 std::lock_guard lock(mod.queue);
                 mod.pending = std::move(saved);
                 mod.ready = true;
-                mod.runtime.saved();
+                runtime.saved();
             }
 #ifdef HF_DEVELOPMENT
             try {
-                mod.runtime.annotate(event);
+                if (kind == "snapshot" && !mod.effective.empty())
+                    event["gameplay"] = mod.effective;
+                runtime.annotate(event);
                 if (kind == "shadowTick") {
                     mod.health.mark("ticks");
-                    auto count = mod.runtime.minds().size();
+                    auto count = runtime.minds().size();
                     if (count)
                         mod.health.mark("evaluations", count);
                 }
@@ -274,24 +385,31 @@ class Mod final : public RC::CppUserModBase {
                 auto id = lua.get_integer();
                 if (id < 0 || id > INT32_MAX)
                     return 0;
-                lua.set_string(mod.health.inspection() + mod.runtime.inspection(int(id)));
+                lua.set_string(mod.health.inspection() + mod.active().inspection(int(id)));
                 return 1;
             }
-            auto start = Health::Clock::now();
 #endif
             if (!mod.stamp) {
                 lua.set_string("", 0);
                 return 1;
             }
-            auto body = mod.runtime.frame();
+            // Polls between submissions share the same simulation clock and sequence
+            if (mod.packet.empty()) {
 #ifdef HF_DEVELOPMENT
-            mod.health.mark("generated", 1, elapsed(start));
+                auto start = Health::Clock::now();
 #endif
-            lua.set_string(std::format("0000000000000001 {} {}", mod.stamp, body));
+                std::format_to(std::back_inserter(mod.packet), "0000000000000001 {} {}", mod.stamp,
+                               mod.active().frame());
+#ifdef HF_DEVELOPMENT
+                mod.health.mark("generated", 1, elapsed(start));
+#endif
+            }
+            lua.set_string(mod.packet);
 #ifdef HF_DEVELOPMENT
             mod.health.mark("returned");
 #endif
         } catch (...) {
+            mod.packet.clear();
             mod.error("Frame unavailable");
             lua.set_string("", 0);
         }
@@ -317,7 +435,7 @@ public:
     Mod() {
         ModName = STR("HumanFactor");
         ModAuthors = STR("Tome.ml");
-        ModVersion = STR("0.1.2");
+        ModVersion = STR("0.2.0");
         try {
 #ifdef _WIN32
 #ifdef HF_DEVELOPMENT
@@ -330,10 +448,10 @@ public:
             if (length && length < 32768)
                 directory = fs::path(buffer) / "Tome.ml" / "HumanFactor";
 #endif
-            work.loadMode(directory);
+            root = directory;
+            settings.load(root);
         } catch (...) {
-            work.loadMode({});
-            error("Autonomy setting unavailable");
+            error("Gameplay settings unavailable");
         }
         try {
 #ifdef HF_DEVELOPMENT
@@ -344,9 +462,14 @@ public:
         } catch (...) {
             error("Preferences unavailable, changes will stay in memory");
         }
+        try {
+            study.open(directory);
+        } catch (...) {
+            error("Research storage unavailable");
+        }
         register_on_lua_start(+[](CppUserModBase *mod, Lua &, Lua &main, Lua &, Lua *) {
             main.register_function("HFSubmit", submit);
-            main.register_function("HFCombatLayout", combatLayout);
+            main.register_function("HFCombatLayout", combat_layout);
 #ifdef HF_DEVELOPMENT
             main.register_function("HFDevelopmentFrame", frame);
             main.register_function("HFHealth", report);
@@ -354,6 +477,7 @@ public:
             main.register_function("HFFrame", frame);
 #endif
             main.register_function("HFWork", schedule);
+            main.register_function("HFSettings", configure_menu);
             std::lock_guard lock(callbacks);
             current = static_cast<Mod *>(mod);
         });
@@ -365,6 +489,7 @@ public:
         });
         register_on_ue4ss_update(+[](CppUserModBase *mod) {
             auto self = static_cast<Mod *>(mod);
+            self->persist();
             self->flush();
 #ifdef HF_DEVELOPMENT
             self->health.publish(self->directory, false);
@@ -373,6 +498,7 @@ public:
     }
     ~Mod() override {
         detach();
+        persist();
         flush(true);
 #ifdef HF_DEVELOPMENT
         health.publish(directory, true);

@@ -1,0 +1,390 @@
+local View = require("menu/widgets")
+local helpers = require("core/helpers")
+local Page = setmetatable({}, { __index = View })
+Page.__index = Page
+
+local id = "HumanFactor"
+local title = "Human Factor"
+local base = "/Game/Blueprints/Widgets/"
+local buttonPath = base .. "Common/W_Button.W_Button_C:BP_OnClicked"
+local listening, hooked
+
+-- Dispatch only after Slate has finished routing the click
+local function clicked(context)
+    local page = listening
+    if not page or not page.open or not helpers.active() then return end
+    local widget = context:get()
+    if not widget or not widget:IsValid() then return end
+    local button = page.buttons[widget:GetAddress()]
+    if button and helpers.same(button.widget, widget) and not button.queued then
+        button.queued = true
+        table.insert(page.clicks, button)
+    end
+end
+
+local function listen(page)
+    if not hooked then
+        local ok, pre, post = pcall(RegisterHook, buttonPath, clicked)
+        hooked = ok and (type(pre) == "number" and pre >= 0 or type(post) == "number" and post >= 0)
+        if not hooked then
+            print("[Human Factor] Options / native button event unavailable, using selection\n")
+        end
+    end
+    listening = page
+end
+
+local function class(path)
+    local asset = StaticFindObject(base .. path .. "." .. path:match("[^/]+$") .. "_C")
+    assert(asset and asset:IsValid(), "Missing " .. path)
+    return asset
+end
+
+local function selected(header)
+    local name = header.SelectedNavOption:ToString()
+    if name == "None" then name = header.PageHeaderNav.LastSelectedOption:ToString() end
+    if name:lower() == id:lower() then return id end
+    return name
+end
+
+-- AddHeaderNavOption leaves the visible buttons unchanged
+local function rebuild(nav, name)
+    nav:PopulateButtons()
+    if name ~= "None" then nav:OptionSelected(FName(name)) end
+end
+
+local function findButton(box)
+    for i = box:GetChildrenCount() - 1, 0, -1 do
+        local button = box:GetChildAt(i)
+        local label = helpers.attempt(function() return button.ButtonLabelText:ToString() end)
+        if label and label:lower() == title:lower() and button:IsVisible() then return button end
+    end
+end
+
+function Page.attach(host)
+    local header, parent = host.OptionsPageWrapper, host.SettingsSwitcher
+    if not header or not parent or not header:IsValid() or not parent:IsValid() then return end
+    local nav = header.PageHeaderNav
+    if not nav or not nav:IsValid() then return end
+    local box = nav.HB_Buttons
+    if not box or not box:IsValid() or box:GetChildrenCount() == 0 then return end
+    local self = setmetatable({
+        host = host,
+        kind = "options",
+        parent = parent,
+        header = header,
+        nav = nav,
+        last = selected(header),
+        inputs = {},
+        classes = {},
+        style = { TextBlock = host.DescriptionText },
+        library = StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary"),
+        buttons = {},
+        clicks = {},
+        container = class("Menus/Options/W_OptionsContainer_UE5"),
+        toggle = class("Menus/W_OnOffButton"),
+        carousel = class("Menus/W_CommonCarousel"),
+        headerClass = class("Common/W_Header"),
+        buttonClass = class("Common/W_Button"),
+        actionStyle = class("Styles/Buttons/SettingsButtonStyle"),
+        sectionStyle = class("Styles/Buttons/SubnavButtonStyle"),
+    }, Page)
+    assert(self.library and self.library:IsValid())
+    self.root = self:make("VerticalBox")
+    self.mount = self:make("VerticalBox")
+    self.sections = self:make("HorizontalBox")
+    self.scroll = self:make("ScrollBox")
+    self.footer = self:make("VerticalBox")
+    local source = helpers.attempt(function() return host.W_Options_Gameplay.Tab_Game end)
+    if source and source:IsValid() then
+        for _, key in ipairs({
+            "WidgetStyle",
+            "WidgetBarStyle",
+            "ScrollbarThickness",
+            "ScrollbarPadding",
+        }) do
+            pcall(function() self.scroll[key] = source[key] end)
+        end
+    end
+    assert(self.scroll:AddChild(self.root):IsValid())
+    assert(self.mount:AddChild(self.sections):IsValid())
+    self.mount:AddChild(self.scroll):SetSize({ SizeRule = 1, Value = 1 })
+    assert(self.mount:AddChild(self.footer):IsValid())
+    assert(parent:AddChild(self.mount):IsValid())
+    return self
+end
+
+function Page:register()
+    local name = selected(self.header)
+    local box = self.nav.HB_Buttons
+    local before = box:GetChildrenCount()
+    self.header:AddHeaderNavOption(FName(id), FText(title), false)
+    rebuild(self.nav, name)
+    local after = box:GetChildrenCount()
+    self.tabButton = findButton(box)
+    self.headerSize = after
+    if self.tabButton then
+        print("[Human Factor] Options / Human Factor tab attached\n")
+    else
+        local message = "[Human Factor] Options / tab label unconfirmed (%d to %d header widgets)\n"
+        print(message:format(before, after))
+    end
+end
+
+function Page:alive()
+    return View.alive(self)
+        and helpers.same(self.header, self.host.OptionsPageWrapper)
+        and helpers.same(self.nav, self.header.PageHeaderNav)
+        and helpers.same(self.parent, self.host.SettingsSwitcher)
+end
+
+function Page:sync()
+    -- A late native header rebuild can replace every button
+    local box, button = self.nav.HB_Buttons, self.tabButton
+    local detached = button and (not button:IsValid() or not helpers.same(button:GetParent(), box))
+    local size = box:GetChildrenCount()
+    if detached or size < self.headerSize then
+        self.headerSize = size
+        self.tabButton = findButton(box)
+        if not self.tabButton then self:register() end
+    end
+    local name = selected(self.header)
+    if name == "None" then return false end
+    if name ~= id then
+        self.last = name
+        if self.open then
+            self.open, self.status = false, nil
+            self:clear()
+        end
+        return false
+    end
+    if self.open then return false end
+    listen(self)
+    self.previous = self.parent:GetActiveWidget()
+    self.open = true
+    self.parent:SetActiveWidget(self.mount)
+    self.header:UpdateHeader(FText(""), FText(title))
+    self.host:ToggleResetButton(false)
+    self.host:ToggleApplyButton(false)
+    self.host:ToggleGamepadButton(false)
+    self.host.DescriptionText:SetText(FText(""))
+    print("[Human Factor] Options / Human Factor tab selected\n")
+    return true
+end
+
+local function unregister(self, superseded)
+    if not self.header:IsValid() or not helpers.same(self.nav, self.header.PageHeaderNav) then
+        return
+    end
+    if superseded and not helpers.same(self.tabButton, findButton(self.nav.HB_Buttons)) then
+        return
+    end
+    local name = selected(self.header)
+    if name == id and self.last ~= id and self.last ~= "None" then
+        name = self.last
+        helpers.attempt(function() self.header:SetHeaderNavSelection(FName(name)) end)
+    end
+    self.header:RemoveHeaderNavOption(FName(id))
+    if self.nav.HB_Buttons:IsValid() then rebuild(self.nav, name == id and "None" or name) end
+end
+
+local function restorePage(self)
+    if
+        self.parent:IsValid()
+        and self.previous
+        and self.previous:IsValid()
+        and helpers.same(self.previous:GetParent(), self.parent)
+        and helpers.same(self.parent:GetActiveWidget(), self.mount)
+    then
+        self.parent:SetActiveWidget(self.previous)
+    end
+end
+
+function Page:remove(superseded)
+    if listening == self then listening = nil end
+    helpers.attempt(unregister, self, superseded)
+    helpers.attempt(restorePage, self)
+    View.remove(self)
+end
+
+function Page:create(kind)
+    local widget = self.library:Create(self.host, kind, self.host:GetOwningPlayer())
+    assert(widget and widget:IsValid(), "Could not create settings control")
+    return widget
+end
+
+function Page:clear()
+    self.buttons, self.clicks, self.actions = {}, {}, {}
+    View.clear(self)
+    self.sections:ClearChildren()
+    self.footer:ClearChildren()
+    self.scroll:ScrollToStart()
+end
+
+local function spacing(top, bottom, side)
+    return { Left = side, Right = side, Top = top, top = top, Bottom = bottom, bottom = bottom }
+end
+
+function Page:heading(label)
+    local item = self:create(self.headerClass)
+    item.LabelText = FText(label)
+    item.bIsButton = false
+    local gap = self.root:GetChildrenCount() > 0 and 20 or 0
+    self.root:AddChild(item):SetPadding(spacing(gap, 10, 0))
+    item:SetLabel(FText(label))
+    item:SetVisibility(3)
+end
+
+function Page:setValue(input, value)
+    input.value = value
+    if input.choices then
+        input.widget:SetActiveByIndex(value)
+    else
+        input.widget:SetCheckedState(value == 1)
+    end
+end
+
+function Page:updateRow(input, value, disabled, tip)
+    if input.value ~= value then self:setValue(input, value) end
+    if input.disabled ~= disabled then
+        input.disabled = disabled
+        input.widget:SetIsEnabled(not disabled)
+        input.line:SetToolTipText(FText(disabled or ""))
+    end
+    local text = disabled or tip or ""
+    if input.tip ~= text then
+        input.tip = text
+        input.widget.DescriptionText = FText(text)
+    end
+end
+
+function Page:row(label, options, value, action, disabled, tip)
+    local line = self:create(self.container)
+    line.InputBindText = FText(label)
+    local widget = self:create(options and self.carousel or self.toggle)
+    if options then
+        local items = {}
+        for i, option in ipairs(options) do
+            items[i] = FText(option)
+        end
+        widget.OptionsAsText = items
+        widget.OptionsValueAsStrings = options
+    end
+    assert(line.SettingsContent:SetContent(widget):IsValid())
+    assert(self.root:AddChild(line):IsValid())
+    widget.DescriptionWidget = self.host.DescriptionText
+    if options and widget.Carousel:GetChildrenCount() ~= #options then
+        widget:CreateCarouselDefaultItems()
+    end
+    local input = {
+        line = line,
+        widget = widget,
+        choices = options,
+        label = label,
+        action = action,
+        focus = options and widget.FocusButton or widget.btn_Toggle,
+    }
+    self:updateRow(input, value, disabled, tip)
+    self.inputs[#self.inputs + 1] = input
+    return input
+end
+
+function Page:button(label, action, disabled, group, selected, row)
+    local widget = self:create(self.buttonClass)
+    local isSection = selected ~= nil
+    local style = isSection and self.sectionStyle or self.actionStyle
+    local caption = FText(label)
+    widget.ButtonLabelText = caption
+    widget.bShouldSelectUponReceivingFocus = false
+    local slot
+    if row then
+        local line = self:create(self.container)
+        line.InputBindText = FText(row)
+        slot = line.SettingsContent:SetContent(widget)
+        assert(self.root:AddChild(line):IsValid())
+        if disabled then line:SetToolTipText(FText(disabled)) end
+    else
+        slot = (group or self.root):AddChild(widget)
+    end
+    assert(slot:IsValid())
+    if group then slot:SetSize({ SizeRule = 1, Value = 1 }) end
+    if not row then
+        slot:SetPadding(isSection and spacing(0, 10, 0) or spacing(2, 2, group and 2 or 0))
+    end
+    widget:SetStyle(style)
+    widget:SetButtonText(caption)
+    widget:SetIsSelectable(isSection or not hooked)
+    widget:SetIsToggleable(false)
+    if selected then widget:SetIsSelected(true, false) end
+    if disabled then
+        widget:SetIsEnabled(false)
+        widget:SetToolTipText(FText(disabled))
+    elseif not selected then
+        local button = { widget = widget, label = row or label, action = action }
+        self.buttons[widget:GetAddress()] = button
+        self.actions[#self.actions + 1] = button
+    end
+    return widget
+end
+
+function Page:command(label, verb, action, disabled)
+    self:button(verb, action, disabled, nil, nil, label)
+end
+
+function Page:tabs(labels, current, select)
+    for _, label in ipairs(labels) do
+        self:button(label, function() select(label) end, nil, self.sections, label == current)
+    end
+end
+
+function Page:toolbar(items)
+    local group = self:make("HorizontalBox")
+    self.footer:AddChild(group):SetPadding(spacing(8, 0, 0))
+    for _, item in ipairs(items) do
+        self:button(item[1], item[2], nil, group)
+    end
+end
+
+function Page:focus(label)
+    for _, button in ipairs(self.actions) do
+        if button.label == label then
+            button.widget:SetUserFocus(self.host:GetOwningPlayer())
+            return
+        end
+    end
+    View.focus(self, label)
+end
+
+function Page:poll()
+    if not self.open or not helpers.same(self.parent:GetActiveWidget(), self.mount) then return end
+    -- Apply and tab changes need the last input even if it arrived in this poll
+    for _, input in ipairs(self.inputs) do
+        local widget = input.widget
+        if not widget:IsValid() then error("menu rebuilt") end
+        local value = input.choices and widget.ActiveWidgetIndexInternal
+            or (widget.IsActive and 1 or 0)
+        if
+            not input.disabled
+            and value ~= input.value
+            and (not input.choices or (value >= 0 and value < #input.choices))
+        then
+            input.value = value
+            input.action(value)
+        end
+    end
+    local button = table.remove(self.clicks, 1)
+    if not hooked then
+        for _, action in ipairs(self.actions) do
+            if action.widget:GetSelected() then
+                action.widget:SetIsSelected(false, false)
+                button = action
+                break
+            end
+        end
+    end
+    if button and button.widget:IsValid() and button.widget:GetIsEnabled() then
+        button.queued = nil
+        button.action()
+    end
+end
+
+return Page
