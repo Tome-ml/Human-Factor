@@ -10,6 +10,11 @@ static const Json &versions() {
     return tables()["research"]["version"];
 }
 
+static bool compatible_version(const Json &version) {
+    return version == versions() ||
+           std::ranges::contains(tables()["research"]["compatibleVersions"], version);
+}
+
 static Json empty_state() {
     return {{"notice", versions()["consent"]},
             {"invited", false},
@@ -30,15 +35,17 @@ static bool has_credentials(const Json &profile) {
 
 static bool participating(const Json &profile) {
     return field(profile, "withdrawn") == false && field(profile, "adult") == true &&
-           field(profile, "version") == versions() && has_credentials(profile) &&
+           compatible_version(field(profile, "version")) && has_credentials(profile) &&
            field(profile, "statistics").is_boolean() && field(profile, "surveys").is_boolean() &&
            field(profile, "experiments").is_boolean();
 }
 
 static bool permitted(const Json &profile, const Json &record) {
+    Json version;
     for (const auto &[key, value] : versions().items())
-        if (field(record, key) != value)
-            return false;
+        version[key] = field(record, key);
+    if (!compatible_version(version))
+        return false;
     auto &kind = text(record, "kind");
     const auto &arm = text(record, "condition");
     return participating(profile) && field(record, "participant") == profile["participant"] &&
@@ -77,7 +84,7 @@ void Research::open(const std::filesystem::path &root) {
             } else if (removing) {
                 if (not_withdrawn)
                     revoke(action);
-            } else if (not_withdrawn && (field(profile, "version") != versions() ||
+            } else if (not_withdrawn && (!compatible_version(field(profile, "version")) ||
                                          field(state, "notice") != versions()["consent"])) {
                 revoke("withdraw");
                 message = "Terms changed. Participation has stopped.";
@@ -673,7 +680,8 @@ void Research::process() {
             else if (action != "protocol") {
                 body = {{"participant", profile.at("participant")}};
                 if (action == "enroll" || action == "consent") {
-                    body.update(versions());
+                    // A retry must match the original request even after a client upgrade
+                    body.update(profile.at("version"));
                     for (auto key :
                          {"revision", "previous", "statistics", "experiments", "surveys"})
                         body[key] = profile.at(key);

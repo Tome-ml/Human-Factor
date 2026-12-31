@@ -123,9 +123,10 @@ The `exports` folder holds a hash manifest and separate files for missions, surv
 and joined records. The full outer join keeps unmatched records. A match requires
 the same participant, consent revision and mission ID. The mission must have a survey
 due and the survey must permit linking. Both records must agree on condition and order
-and use the same versions. Use a fresh download for Semblance 0.9.1.
-The importer rejects earlier records, including cached ones.
-Archived versions in `research.json` are for checking historical files in isolation.
+and use the same versions. Run a fresh download after upgrading. The Worker accepts
+queued records from compatible builds under their original versions. The download
+skips those earlier builds so the analysis covers only the current version.
+Archived studies in `research.json` still fail import. Check them separately.
 
 JSONL retains metadata. CSV prefixes dotted fields by type, indexes arrays in
 dictionary order and distinguishes `MISSING` from `NOT_APPLICABLE`. The `analyze`

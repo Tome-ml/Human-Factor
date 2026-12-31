@@ -128,9 +128,10 @@ Preserve access records, withdrawal markers and the maintenance cursor.
 
 Before enabling collection, confirm privacy and research approvals, review
 the [Notice](mod/Scripts/menu/content.lua) and check provider logs and backup access.
-The Worker requires the complete version in [research.json](data/research.json),
-including Semblance 0.9.1. Verify the client matches the Worker and test deletion and
-rejection of earlier queues in isolation. Production sets `COLLECT` to `"true"` on
+Update the Worker before distributing the client. It accepts only the current and
+explicitly compatible versions in [research.json](data/research.json), including
+Semblance 0.9.1. Test deletion and rejection of archived queues in isolation.
+Production sets `COLLECT` to `"true"` on
 a normal deployment. Keep collection paused if rolling back to an earlier revision.
 
 Deploy with `npx wrangler deploy --env production`. This binds `BUCKET` and assigns

@@ -18,7 +18,7 @@ async function source(bucket: R2Bucket, key: string) {
     check(exact(doc, ["record", "ingested", "sha256"]))
     const record = doc.record
     check(object(record) && (kind === "mission" || kind === "survey"))
-    check([schema.version, ...schema.archivedVersions].some(v => valid(record, kind, v)))
+    check(valid(record, kind) || schema.archivedVersions.some(v => valid(record, kind, v)))
     check(record.participant === id && record.mission === mission)
     check(typeof doc.ingested === "number" && Number.isSafeInteger(doc.ingested))
     check(doc.sha256 === await digest(canonical(record)))

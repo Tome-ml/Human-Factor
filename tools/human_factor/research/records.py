@@ -49,7 +49,10 @@ def validate(row: dict, *, archived=False) -> None:
     exact(row, [*RESEARCH["version"], *RESEARCH["common"], *RESEARCH[kind]])
     version = {key: row[key] for key in RESEARCH["version"]}
     require(all(type(version[k]) is type(v) for k, v in RESEARCH["version"].items()))
-    require(version == RESEARCH["version"] or archived and version in RESEARCH["archivedVersions"])
+    require(
+        version == RESEARCH["version"]
+        or archived and version in RESEARCH["archivedVersions"] + RESEARCH["compatibleVersions"]
+    )
     for k in ("participant", "revision", "mission"):
         require(isinstance(row[k], str) and re.fullmatch(ID, row[k]))
     position, first = row["position"], row["first"]
@@ -224,15 +227,21 @@ def download(root, s3, bucket="human-factor-research", now=None):
             continue
         name = sha(canonical([key, tag])) + ".json"
         path = cache / name
-        if path.exists():
-            doc = checked(key, path.read_bytes())
+        cached = path.exists()
+        if cached:
+            doc = checked(key, path.read_bytes(), archived=True)
         else:
             response = s3.get_object(Bucket=bucket, Key=key, IfMatch=tag)
             with closing(response["Body"]) as source:
                 data = source.read(MAX_BYTES)
-            doc = checked(key, data)
-            write(path, data)
+            doc = checked(key, data, archived=True)
         row = doc["record"]
+        version = {k: row[k] for k in RESEARCH["version"]}
+        if version != RESEARCH["version"]:
+            require(version in RESEARCH["compatibleVersions"])
+            continue
+        if not cached:
+            write(path, data)
         if doc["ingested"] < boundary or row["participant"] in withdrawn:
             continue
         identity = row["participant"], row["mission"], row["kind"]

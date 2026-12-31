@@ -258,6 +258,10 @@ static void recovery(const fs::path &root, const char *program) {
     require(_spawnl(_P_WAIT, program, "hf_study", folder.c_str(), nullptr) == 73);
     offline = true;
     auto saved = read_private(root / file);
+    const auto &prior = tables()["research"]["compatibleVersions"][0];
+    saved["profile"]["version"] = prior;
+    saved["inProgress"].update(prior);
+    store_private(root / file, saved);
     const auto &partial = saved.at("inProgress");
     require(partial["gameplay"] == defaults() && partial["counts"]["moves"] == 1);
     require(partial["counts"]["restoredProgress"] == 1 && partial["swatKilled"] == 1);
@@ -288,6 +292,8 @@ static void recovery(const fs::path &root, const char *program) {
             wait_for(study, "will try again");
     }
     auto pending = read_private(root / file);
+    require(pending["profile"] == saved["profile"]);
+    require(pending["queue"][0]["record"]["mod"] == "0.2.0");
     require(!pending.contains("inProgress") && pending.at("tries") == 1);
     pending["retry"] = 0;
     pending["inProgress"] = partial;

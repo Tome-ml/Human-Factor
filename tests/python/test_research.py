@@ -5,6 +5,7 @@ import unittest
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
 from human_factor.data.missions import BY_KEY
 
@@ -204,6 +205,19 @@ class Research(unittest.TestCase):
         survey = synthetic("a", 1, 4) | {"linked": True}
         with self.assertRaises(ValueError):
             list(joined([stored, {"record": survey}]))
+
+    def test_compatible_queues_keep_their_original_build_out_of_current_exports(self):
+        previous = RESEARCH["compatibleVersions"][0]
+        self.assertEqual(previous, RESEARCH["version"] | {"mod": "0.2.0"})
+        bucket = Bucket()
+        bucket.add(synthetic("a", 1) | previous)
+        with TemporaryDirectory() as tmp, patch.dict(RESEARCH["version"], mod="0.2.1"):
+            root = Path(tmp)
+            bucket.add(synthetic("a", 2))
+            download(root, bucket)
+            self.assertEqual([d["record"]["mission"] for d in dataset(root)], [f"{2:032x}"])
+            with self.assertRaises(ValueError):
+                validate(synthetic("a", 1) | previous)
 
     def test_old_study_cannot_enter_current_download_or_cached_exports(self):
         bucket = Bucket()

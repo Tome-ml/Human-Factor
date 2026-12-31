@@ -206,6 +206,25 @@ test("the study version excludes old queues while preserving removal rights", as
     assert.equal((await (await env.BUCKET.get(key)).json()).status, "deleted")
 })
 
+test("compatible consent and retries preserve the original version of each record", async () => {
+    const { post, env } = fixture()
+    const prior = schema.compatibleVersions[0]
+    assert.deepEqual(prior, { ...schema.version, mod: "0.2.0" })
+    const original = { ...enrollment, ...prior }
+    await post("enroll", original, 200)
+    await post("enroll", original, 200)
+    await post("mission", { ...gameRecord, ...prior }, 200)
+    if (prior.mod !== schema.version.mod) await post("survey", survey, 409)
+    await post("survey", { ...survey, ...prior }, 200)
+    const saved = await env.BUCKET.get(recordKeys(env.BUCKET)[0])
+    assert.equal((await saved.json()).record.mod, prior.mod)
+    const id = "d".repeat(32)
+    await post("mission", { ...gameRecord, id, mission: id, mod: "0.3.0" }, 400)
+    await post("mission", { ...gameRecord, id, mission: id }, 200)
+    await post("consent", { ...enrollment, previous: revision, revision: id }, 200)
+    await post("mission", { ...gameRecord, ...prior }, 403)
+})
+
 test("stored consent must still authorize collection", async () => {
     const { post, env } = fixture()
     await post("enroll", enrollment, 200)
