@@ -23,7 +23,15 @@ from human_factor.build.pe import Image, verify
 ROOT = Path(__file__).resolve().parents[3]
 if Path(__file__).resolve().parents[2].name != "tools" and "HF_SOURCE_ROOT" in os.environ:
     ROOT = Path(os.environ["HF_SOURCE_ROOT"]).resolve()
-MODEL_INPUTS = ("CMakeLists.txt", "pyproject.toml", "LICENSE", "README.md", "native", "src")
+MODEL_INPUTS = (
+    "CMakeLists.txt",
+    "pyproject.toml",
+    "MANIFEST.in",
+    "LICENSE",
+    "README.md",
+    "native",
+    "src",
+)
 
 
 @cache
@@ -87,22 +95,32 @@ def inspect_semblance(root):
             (root / name).is_file()
             for name in (
                 "LICENSE",
+                "MANIFEST.in",
                 "README.md",
                 "src/semblance/__init__.py",
+                "src/semblance/py.typed",
                 "src/semblance/learning/__init__.py",
                 "src/semblance/learning/outcomes.py",
                 "native/include/semblance/semblance.hpp",
-                "native/src/semblance.cpp",
-                "native/src/random.cpp",
-                "native/src/state.cpp",
+                "native/src/adaptation.cpp",
+                "native/src/character.cpp",
+                "native/src/decisions.cpp",
+                "native/src/internal.hpp",
+                "native/src/learning.cpp",
                 "native/src/outcomes.cpp",
+                "native/src/physiology.cpp",
+                "native/src/random.cpp",
+                "native/src/restore.cpp",
+                "native/src/serialization.hpp",
+                "native/src/social.cpp",
+                "native/src/state.cpp",
             )
         )
     ):
         raise ValueError(f"Expected Semblance {version} Python sources and native SDK at {root}")
 
     # The source digest omits these wheel inputs
-    for name in ("setup.py", "setup.cfg", "MANIFEST.in"):
+    for name in ("setup.py", "setup.cfg"):
         path = root / name
         if path.exists() or path.is_symlink() or path.is_junction():
             raise ValueError(f"Unexpected Semblance build input: {name}")

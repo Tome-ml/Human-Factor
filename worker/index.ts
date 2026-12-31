@@ -1,5 +1,6 @@
 import {
     canonical,
+    compatible,
     consent,
     digest,
     exact,
@@ -194,6 +195,7 @@ async function storeRecord(bucket: R2Bucket, body: Submission, at: number, etag:
                 ingested: number
             }>()
             if (
+                !compatible(record) ||
                 record.participant !== id || record.mission !== mission || !record.surveyDue ||
                 ["condition", "first", "position", "revision"].some(k => body[k] !== record[k])
             )

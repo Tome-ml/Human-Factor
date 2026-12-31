@@ -38,13 +38,17 @@ def build(output):
     resources["human_factor/analysis/probe.lua"] = ROOT / "analysis/probe.lua"
     model = Path(files("semblance")).resolve()
     model_dist = distribution("tome-ml-semblance")
-    if model_dist.version != "0.6.2" or model_dist.locate_file("semblance").resolve() != model:
-        raise SystemExit("Freeze with the tome-ml-semblance 0.6.2 wheel in a clean environment")
+    human_factor = distribution("tome-ml-human-factor")
+    if (
+        f"tome-ml-semblance=={model_dist.version}" not in (human_factor.requires or ())
+        or model_dist.locate_file("semblance").resolve() != model
+    ):
+        raise SystemExit("Freeze with the exact tome-ml-semblance wheel required by Human Factor")
     resources.update(
         {name: model / name.removeprefix("semblance/") for name in inference_fingerprints()}
     )
     for dist, name in (
-        (distribution("tome-ml-human-factor"), "LICENSE"),
+        (human_factor, "LICENSE"),
         (model_dist, "LICENSE"),
         (installer, "COPYING.txt"),
     ):

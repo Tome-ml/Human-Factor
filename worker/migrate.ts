@@ -1,4 +1,4 @@
-import { canonical, digest, exact, object, valid } from "./schema.ts"
+import { canonical, digest, exact, object, schema, valid } from "./schema.ts"
 import { create, indexKey, legacyKey, lookup, received, reserve, stem } from "./storage.ts"
 
 const legacy = /^records\/([a-f0-9]{32})\/([a-f0-9]{32})\/(mission|survey)\.json$/
@@ -17,7 +17,8 @@ async function source(bucket: R2Bucket, key: string) {
     const doc: unknown = JSON.parse(text)
     check(exact(doc, ["record", "ingested", "sha256"]))
     const record = doc.record
-    check(object(record) && (kind === "mission" || kind === "survey") && valid(record, kind))
+    check(object(record) && (kind === "mission" || kind === "survey"))
+    check([schema.version, ...schema.archivedVersions].some(v => valid(record, kind, v)))
     check(record.participant === id && record.mission === mission)
     check(typeof doc.ingested === "number" && Number.isSafeInteger(doc.ingested))
     check(doc.sha256 === await digest(canonical(record)))

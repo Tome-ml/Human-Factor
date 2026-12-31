@@ -43,12 +43,13 @@ def exact(obj, keys):
     require(isinstance(obj, dict) and set(obj) == set(keys))
 
 
-def validate(row: dict) -> None:
+def validate(row: dict, *, archived=False) -> None:
     kind = row.get("kind")
     require(kind in ("mission", "survey"))
     exact(row, [*RESEARCH["version"], *RESEARCH["common"], *RESEARCH[kind]])
-    for key, version in RESEARCH["version"].items():
-        require(type(row[key]) is type(version) and row[key] == version)
+    version = {key: row[key] for key in RESEARCH["version"]}
+    require(all(type(version[k]) is type(v) for k, v in RESEARCH["version"].items()))
+    require(version == RESEARCH["version"] or archived and version in RESEARCH["archivedVersions"])
     for k in ("participant", "revision", "mission"):
         require(isinstance(row[k], str) and re.fullmatch(ID, row[k]))
     position, first = row["position"], row["first"]
@@ -134,7 +135,7 @@ def checked(key: str, data: bytes) -> dict:
     row = doc["record"]
     require(isinstance(row, dict) and sha(canonical(row)) == doc["sha256"])
     require(integer(doc["ingested"], 10**13))
-    validate(row)
+    validate(row, archived=True)
     legacy = LEGACY.fullmatch(key)
     if legacy:
         require(legacy.groups() == (row["participant"], row["mission"], row["kind"]))
@@ -290,5 +291,6 @@ def joined(records):
             mission = pair["mission"]["record"]
             survey = pair["survey"]["record"]
             require(mission["surveyDue"] and survey["linked"])
-            require(all(mission[k] == survey[k] for k in ("first", "condition", "position")))
+            fields = (*RESEARCH["version"], "first", "condition", "position")
+            require(all(mission[k] == survey[k] for k in fields))
         yield pair

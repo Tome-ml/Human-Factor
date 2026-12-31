@@ -186,12 +186,22 @@ class BuildWorkflow(Fixture):
                 'license="Apache-2.0"\nlicense-files=["LICENSE"]'
             ),
             "CMakeLists.txt": f"project(Semblance VERSION {version} LANGUAGES CXX)",
+            "MANIFEST.in": "include tests/python/test_*.py\n",
             "native/include/semblance/semblance.hpp": "header\n",
-            "native/src/semblance.cpp": "model\n",
-            "native/src/random.cpp": "random\n",
-            "native/src/state.cpp": "state\n",
+            "native/src/adaptation.cpp": "adaptation\n",
+            "native/src/character.cpp": "character\n",
+            "native/src/decisions.cpp": "decisions\n",
+            "native/src/internal.hpp": "internal\n",
+            "native/src/learning.cpp": "learning\n",
             "native/src/outcomes.cpp": "outcomes\n",
+            "native/src/physiology.cpp": "physiology\n",
+            "native/src/random.cpp": "random\n",
+            "native/src/restore.cpp": "restore\n",
+            "native/src/serialization.hpp": "serialization\n",
+            "native/src/social.cpp": "social\n",
+            "native/src/state.cpp": "state\n",
             "src/semblance/__init__.py": "reference\n",
+            "src/semblance/py.typed": "",
             "src/semblance/learning/__init__.py": "learning\n",
             "src/semblance/learning/outcomes.py": "outcomes\n",
             "LICENSE": "a",
@@ -260,10 +270,13 @@ class BuildWorkflow(Fixture):
             (root / "src/semblance/__init__.py").write_bytes(b"reference\r\n")
             self.assertEqual(acquire.inspect_semblance(root), original)
             for name in (
+                "MANIFEST.in",
                 "src/semblance/__init__.py",
+                "src/semblance/py.typed",
                 "src/semblance/learning/__init__.py",
                 "src/semblance/learning/outcomes.py",
                 "native/include/semblance/semblance.hpp",
+                "native/src/character.cpp",
                 "native/src/state.cpp",
                 "native/src/outcomes.cpp",
                 "LICENSE",
@@ -283,6 +296,11 @@ class BuildWorkflow(Fixture):
         with self.assertRaisesRegex(ValueError, "Unexpected Semblance build input"):
             acquire.inspect_semblance(root)
         (root / "setup.py").unlink()
+        character = root / "native/src/character.cpp"
+        character.unlink()
+        with self.assertRaisesRegex(ValueError, "Semblance"):
+            acquire.inspect_semblance(root)
+        character.write_bytes(inputs["native/src/character.cpp"].encode())
         (root / "CMakeLists.txt").write_bytes(b"project(Semblance VERSION 0.3.0)")
         with self.assertRaisesRegex(ValueError, "Semblance"):
             acquire.inspect_semblance(root)
@@ -1313,6 +1331,7 @@ def check_package(out, source):
                 p.relative_to(source / "src").as_posix(): p
                 for p in (source / "src/semblance").rglob("*.py")
             }
+            sources["semblance/py.typed"] = source / "src/semblance/py.typed"
             assert sorted(n for n in wheel.namelist() if not n.startswith(info)) == sorted(sources)
             for name, path in sources.items():
                 assert wheel.read(name) == path.read_bytes()

@@ -172,7 +172,7 @@ See the [study design and data dictionary](tools/human_factor/research/README.md
 ## License
 
 Human Factor uses the [MIT License](LICENSE). Semblance uses the
-[Apache License 2.0](https://github.com/Tome-ml/Semblance/blob/dcb57619166320043e8c6ee4acc92e1f4b7d75c4/LICENSE).
+[Apache License 2.0](https://github.com/Tome-ml/Semblance/blob/2685cd530a786cf4c67a9300fc1a58446d1056f0/LICENSE).
 
 The mod folder's `NOTICE` credits UE4SS and its dependencies. The loader's license
 is in `ue4ss\LICENSE`. Game content belongs to its respective owners. Tome.ml

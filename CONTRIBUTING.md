@@ -1,7 +1,7 @@
 # Contributing to Human Factor
 
 Run PowerShell from the repository root on Windows x64. [pyproject.toml](pyproject.toml)
-pins Semblance 0.6.2 by revision and digest.
+pins Semblance 0.9.1 by revision and digest.
 
 ## Build from source
 

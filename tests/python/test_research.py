@@ -162,6 +162,23 @@ class Research(unittest.TestCase):
         with self.assertRaises(ValueError):
             validate(row | {"deviation": "shutdown"})
 
+    def test_archived_semblance_records_keep_their_version(self):
+        bucket = Bucket()
+        mission = synthetic("a", 1) | {"semblance": "0.6.2"}
+        bucket.add(mission)
+        key, data = next(iter(bucket.data.items()))
+        stored = checked(key, data)
+        self.assertEqual(stored["record"], mission)
+        with self.assertRaises(ValueError):
+            validate(mission)
+        for change in ({"semblance": "0.0.0"}, {"consent": True}, {"protocol": 0}):
+            bucket.add(mission | change)
+            with self.subTest(change=change), self.assertRaises(ValueError):
+                checked(key, bucket.data[key])
+        survey = synthetic("a", 1, 4) | {"linked": True}
+        with self.assertRaises(ValueError):
+            list(joined([stored, {"record": survey}]))
+
     def test_download_resumes_and_removes_withdrawn_records(self):
         s3 = Bucket()
         s3.add(synthetic("a", 1))

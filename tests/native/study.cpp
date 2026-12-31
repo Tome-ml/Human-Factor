@@ -140,6 +140,7 @@ static void exercise(const fs::path &root) {
         study.command("submit 6 0 3 0 4");
         require(study.command("scored failed").contains("survey=0"));
         auto only = Json::parse(study.command("preview 0"));
+        require(only["semblance"] == HF_SEMBLANCE_VERSION);
         require(!only.contains("counts") && !only.contains("map") && !only["linked"] &&
                 only["answers"]["suspect"] == "na" && only["answers"]["civilian"].is_null());
         study.end();
@@ -179,6 +180,7 @@ static void exercise(const fs::path &root) {
         offline = true;
         require(study.command("scored completed").contains("survey=0"));
         auto doc = Json::parse(study.command("preview 0"));
+        require(doc["semblance"] == HF_SEMBLANCE_VERSION);
         require(doc["intervals"]["suspectCooperation"] == Json::array({1, 1000}));
         const auto &counts = doc["counts"];
         require(counts["moves"] == 2 && counts["rejectedMoves"] == 1);
@@ -215,6 +217,16 @@ static void exercise(const fs::path &root) {
     }
     auto file = fs::path("Research") / "state.bin";
     auto saved = read_private(root / file);
+    {
+        auto previous = saved;
+        previous["profile"]["version"]["semblance"] = "0.6.2";
+        previous["inProgress"]["semblance"] = "0.6.2";
+        store_private(root / "previous" / file, previous);
+        Research study(synthetic);
+        study.open(root / "previous");
+        auto status = study.command("research");
+        require(status.contains("participating=0") && status.contains("pending=0"));
+    }
     for (auto permission : {"statistics", "experiments"}) {
         auto restricted = root / permission;
         auto denied = saved;

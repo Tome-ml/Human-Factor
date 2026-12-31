@@ -712,6 +712,8 @@ class Mind:
         if not details:
             return None, None
         inputs = asdict(stimulus)
+        if not stimulus.adaptation_id:
+            inputs.pop("adaptation_id")
         if stimulus.stimulus is None:
             inputs.pop("stimulus")
         return dict(

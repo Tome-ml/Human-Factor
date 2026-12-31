@@ -32,8 +32,8 @@ export function identifier(value: unknown): value is string {
 
 export const versionKeys = Object.keys(schema.version)
 
-export function compatible(record: ObjectData) {
-    return Object.entries(schema.version).every(([key, value]) => record[key] === value)
+export function compatible(record: ObjectData, version = schema.version) {
+    return Object.entries(version).every(([key, value]) => record[key] === value)
 }
 
 export function consent(request: ObjectData, enroll: boolean) {
@@ -128,10 +128,14 @@ function validSurvey(survey: ObjectData) {
     return answered
 }
 
-export function valid(record: ObjectData, kind: "mission" | "survey"): record is Submission {
+export function valid(
+    record: ObjectData,
+    kind: "mission" | "survey",
+    version = schema.version,
+): record is Submission {
     if (
         !exact(record, [...versionKeys, ...schema.common, ...schema[kind]]) ||
-        !compatible(record) ||
+        !compatible(record, version) ||
         !identifier(record.revision) ||
         !identifier(record.participant) ||
         !identifier(record.mission) ||

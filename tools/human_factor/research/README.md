@@ -121,7 +121,9 @@ the local dataset. Refresh all working copies. Never publish individual records.
 The `exports` folder holds a hash manifest and separate files for missions, surveys
 and joined records. The full outer join keeps unmatched records. A match requires
 the same participant, consent revision and mission ID. The mission must have a survey
-due and the survey must permit linking. Both records must agree on condition and order.
+due and the survey must permit linking. Both records must agree on condition and order
+and use the same versions. The importer accepts archived versions listed in
+`research.json`. New submissions must match the current version.
 
 JSONL retains metadata. CSV prefixes dotted fields by type, indexes arrays in
 dictionary order and distinguishes `MISSING` from `NOT_APPLICABLE`. The `analyze`

@@ -134,6 +134,8 @@ class SessionReplay(unittest.TestCase):
             _, omitted, actual = replay.process(row, now, 1, "2", details=False)
             if row["event"] != "character":
                 self.assertIsNotNone(decision)
+            if row["event"] == "encounter":
+                self.assertNotIn("adaptation_id", decision["inputs"])
             self.assertIsNone(omitted)
             self.assertEqual(actual, update)
             self.assertEqual(replay.evidence_seq, full.evidence_seq)

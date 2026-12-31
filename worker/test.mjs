@@ -258,12 +258,12 @@ test("withdrawal wins a race with a record and repeated enrollment", async () =>
 })
 
 const recordKeys = bucket => [...bucket.entries.keys()].filter(k => k.startsWith("records/"))
-async function legacyMission(bucket) {
+async function legacyMission(bucket, record = gameRecord) {
     const old = legacyKey(participant, mission, "mission")
     const doc = {
-        record: gameRecord,
+        record,
         ingested: Date.UTC(2026, 11, 30, 18, 56, 6),
-        sha256: await digest(canonical(gameRecord)),
+        sha256: await digest(canonical(record)),
     }
     const row = await bucket.put(old, JSON.stringify(doc))
     row.uploaded = new Date(doc.ingested + 25)
@@ -316,6 +316,18 @@ test("verified move retains the receipt, retry behavior and survey association",
     await post("survey", survey, 200)
     await post("delete", { participant }, 200)
     assert.deepEqual(recordKeys(bucket), [])
+})
+
+test("archived Semblance records can migrate but cannot receive new surveys", async () => {
+    const { post, env: { BUCKET: bucket } } = fixture()
+    await post("enroll", enrollment, 200)
+    const archived = { ...gameRecord, semblance: "0.6.2" }
+    await post("mission", archived, 400)
+    const original = await legacyMission(bucket, archived)
+    assert.deepEqual(await migrate(bucket), { verified: 1, retired: 0 })
+    const copy = recordKeys(bucket).find(k => k !== original.key)
+    assert.equal(await (await bucket.get(copy)).text(), await original.text())
+    await post("survey", survey, 409)
 })
 
 test("damaged destinations leave the original untouched", async () => {
