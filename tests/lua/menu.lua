@@ -304,6 +304,7 @@ os.time = function()
 end
 local settings = { enabled = 1, social = 1, learning = 1, preset = 0, mode = 0 }
 local enrollment, failedRead, failedWrite
+local availability = ""
 local surveys = false
 local function report(invite, stats, trials, frequency, message)
     local member = enrollment ~= nil
@@ -347,7 +348,7 @@ HFSettings = function(req)
     end
     if req == "stopSurveys" then surveys = false end
     if req == "check" or req == "research" or req == "stopSurveys" or result ~= "" then
-        return result .. report(false, enrollment and 1 or 0, 0, surveys and 5 or 0)
+        return result .. availability .. report(false, enrollment and 1 or 0, 0, surveys and 5 or 0)
     end
     local key, n = req:match("^set (%w+) (%d+)$")
     if key then
@@ -375,7 +376,7 @@ local menu = require("menu/options")
 local function find(label, parent)
     for _, w in ipairs(parent.children) do
         if w.InputBindText == label then return w.SettingsContent:GetChildAt(0) end
-        if w.ButtonLabelText == label or w.LabelText == label then return w end
+        if w.ButtonLabelText == label or w.LabelText == label or w.text == label then return w end
         local child = find(label, w)
         if child then return child end
     end
@@ -553,7 +554,16 @@ sendClick(control(permissions))
 timer()
 assert(not find(save, switcher.active) and control("Retry verification"))
 enrollment = "saved"
+availability = "disabled=1 "
 menu.tick()
+assert(control("Enrollment verified. Research is paused while Human Factor is disabled."))
+assert(control("Mission statistics  |  On"))
+availability = "unsupported=1 "
+menu.tick()
+assert(control("Enrollment verified. Research requires a supported game build."))
+availability = ""
+menu.tick()
+assert(control("Research active. Your choices apply to eligible missions."))
 assert(control(permissions).enabled and control("Withdraw participation"))
 assert(control("Stop sharing mission statistics") and not find("Stop surveys", switcher.active))
 assert(calls["consent 1 1 0 0"] == 2 and calls.check == 1 and calls.apply == 1)

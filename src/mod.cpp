@@ -133,6 +133,12 @@ class Mod final : public RC::CppUserModBase {
         if (request.starts_with("scored ") || request.starts_with("sample "))
             measure_sites();
         auto answer = study.command(request);
+        if (answer.starts_with("approved=")) {
+            if (!supported_build())
+                answer.insert(0, "unsupported=1 ");
+            else if (settings.values()["enabled"] != 1)
+                answer.insert(0, "disabled=1 ");
+        }
         if (!study.measuring)
             detach_metrics();
         if (study.restore && trial)

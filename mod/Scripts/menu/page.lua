@@ -562,6 +562,8 @@ local function mountNotice(self, cancel)
     self.headerClass = class("Common/W_Header")
     self.root = self:make("VerticalBox")
     self.scroll = modal.ScrollBox_TextBlock
+    body:SetVisibility(4)
+    self.scroll:SetVisibility(0)
     assert(self.scroll:AddChild(self.root):IsValid())
     self.open = true
 end

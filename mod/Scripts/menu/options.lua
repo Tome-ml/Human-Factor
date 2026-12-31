@@ -94,6 +94,12 @@ end
 local function enrollmentStatus(status)
     if not status then return unavailable end
     if status.participating == 1 then
+        if status.unsupported == 1 then
+            return "Enrollment verified. Research requires a supported game build."
+        end
+        if status.disabled == 1 then
+            return "Enrollment verified. Research is paused while Human Factor is disabled."
+        end
         return "Research active. Your choices apply to eligible missions."
     end
     if status.adult == 1 and status.verifying == 0 then
