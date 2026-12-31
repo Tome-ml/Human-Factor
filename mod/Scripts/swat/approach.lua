@@ -539,6 +539,9 @@ local function advance(t, seen, manager, now, player, scanError, engaged)
     end
     if now - t.since >= 15 then return abandon(t, now, "exhausted") end
     if not t.pending and now - t.last < 5 then return end
+    if life.settings and life.settings.navigation == 0 then
+        return finish(t, "recovery disabled", true)
+    end
     if not t.stall then
         if t.purpose == "yield" then t.episode = nil end
         t.stall = t.last

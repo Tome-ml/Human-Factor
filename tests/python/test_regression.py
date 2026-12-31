@@ -11,12 +11,14 @@ from tempfile import TemporaryDirectory
 from human_factor.analysis.replay import history, native_interval, recorded
 from human_factor.analysis.validation import session as validation
 from human_factor.analysis.validation.learning import native_outcome
-from human_factor.reference.behavior import combat_timing, task_performance
+from human_factor.reference.behavior import combat_timing, proposal, task_performance
+from human_factor.reference.bridge import frame
 from human_factor.reference.character import Mind
 from human_factor.reference.engine import run
 from human_factor.reference.learning import DIRECTION, PAUSE_TARGETS, WITNESS
 from human_factor.reference.observations import index_tick
 from human_factor.reference.preferences import load_preferences
+from human_factor.reference.settings import DEFAULTS, GAMEPLAY
 from human_factor.resources import MOD
 
 
@@ -24,6 +26,91 @@ def event(name, seq, **fields):
     return dict(
         session="1-2-3", seq=seq, utc="2026-01-01T00:00:00Z", event=name, gameSeconds=seq, **fields
     )
+
+
+class Gameplay(unittest.TestCase):
+    @staticmethod
+    def encounter(role, seed, settings, *, social=False, quiet=0):
+        mind = Mind(str(seed), role, "sensitive", DEFAULTS | settings)
+        stage = "combat" if role == "suspect" else "alert"
+        mind.process(event("character", 1, stage=stage, eligible=True, cowerActivities=1), 1, 1)
+        if social:
+            cue = event(
+                "socialSignal", 2, episode=1, expression="flight", sense="sight",
+                eligible=True, influenced=False, sender=2, hesitating=False,
+            )
+            mind.process(cue, 2, 1, "peer")
+        else:
+            mind.process(event("encounter", 2, eligible=True, stage=stage), 2, 1)
+        now = 2 + quiet
+        return proposal(mind, now, mind.character.emotion_at(now))
+
+    def test_independent_behavior_controls(self):
+        def compare(role, key, field, direction=1, **options):
+            with self.subTest(key=key, field=field):
+                values = [
+                    sum(
+                        self.encounter(role, seed, {key: value}, **options)[field]
+                        for seed in range(40)
+                    ) * direction
+                    for value in (0, 2, 4)
+                ]
+                self.assertLess(values[0], values[1], values)
+                self.assertLess(values[1], values[2], values)
+
+        compare("suspect", "aggression", "turn")
+        compare("suspect", "aggression", "willingness", -1)
+        compare("suspect", "preservation", "pause", -1)
+        compare("suspect", "preservation", "willingness")
+        compare("suspect", "stress", "blend")
+        compare("suspect", "surrender", "willingness")
+        compare("suspect", "reaction", "settle")
+        compare("suspect", "hesitation", "pause")
+        compare("suspect", "morale", "willingness", -1)
+        compare("suspect", "morale", "recovery")
+        compare("civilian", "compliance", "willingness")
+        compare("civilian", "panic", "blend")
+        compare("civilian", "flight", "cower", -1)
+        compare("civilian", "influence", "blend", social=True)
+        compare("civilian", "recovery", "blend", -1, quiet=20)
+        self.assertIsNone(self.encounter("civilian", 0, {"social": 0}, social=True))
+        self.assertIsNotNone(self.encounter("civilian", 0, {"social": 1}, social=True))
+
+    def test_learning_and_recall_have_independent_effects_on_later_responses(self):
+        def respond(learning, memory, hesitating):
+            settings = DEFAULTS | {"learning": learning, "memory": memory}
+            mind = Mind("repeat", "civilian", "default", settings)
+            mind.process(event("character", 1, stage="alert", eligible=True), 1, 1)
+            cue = event("visualContact", 2, eligible=True, localPlayer=True, hesitating=False)
+            mind.process(cue, 2, 1)
+            response = event("earlyResponse", 3, cueSeq=2, eligible=True, hesitating=hesitating)
+            mind.process(response, 3, 1)
+            mind.process(dict(cue, seq=4, gameSeconds=4), 4, 1)
+            return proposal(mind, 4, mind.character.emotion_at(4))["pause"]
+
+        self.assertEqual(respond(0, 0, True), respond(0, 0, False))
+        self.assertGreater(respond(1, 0, True), respond(1, 0, False))
+        self.assertNotEqual(respond(0, 1, True), respond(0, 0, True))
+
+    def test_presets_character_differences_and_squad_pace(self):
+        def spread(settings):
+            turns = [self.encounter("suspect", i, settings)["turn"] for i in range(64)]
+            return max(turns) - min(turns)
+
+        normal, realistic, unpredictable, aggressive = GAMEPLAY["presets"]
+        self.assertLess(spread({"variation": 0}), spread(normal))
+        self.assertLess(spread(normal), spread(unpredictable))
+        self.assertEqual(spread(unpredictable), spread({"variation": 4}))
+        baseline = self.encounter("suspect", 1, normal)
+        self.assertLess(self.encounter("suspect", 1, aggressive)["settle"], baseline["settle"])
+        self.assertNotEqual(self.encounter("suspect", 1, realistic)["pause"], baseline["pause"])
+        speeds = []
+        for level in (0, 2, 4):
+            officer = Mind("officer", "swat", "default", DEFAULTS | {"spacing": level})
+            officer.process(event("character", 1, stage="calm", officerKind="squad"), 1, 1)
+            speeds.append(int(frame(officer, 1, 1).splitlines()[1].split()[4]))
+        self.assertLess(speeds[0], speeds[1])
+        self.assertLess(speeds[1], speeds[2])
 
 
 class SessionReplay(unittest.TestCase):

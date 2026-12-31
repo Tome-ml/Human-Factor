@@ -301,6 +301,9 @@ local function options(view, initialMessage)
         if message == "" then
             message = response
                 or (unsaved and "Unsaved changes" or "Changes take effect next mission.")
+            if life.settings and life.settings.controlled == 1 and state.enabled == 1 then
+                message = message .. " This experiment uses standard settings and assigns learning."
+            end
         end
         notice:SetText(FText(message))
     end
@@ -334,7 +337,12 @@ local function options(view, initialMessage)
     end
     local function apply()
         local result = read("apply")
-        status(result, result.dirty == 0 and "Applied. Changes take effect next mission." or nil)
+        if result.dirty == 0 and result.enabled == 0 then
+            if life.settings and life.settings.enabled == 1 then life.restoreGameplay = true end
+            status(result, "Runtime behavior disabled. The PAK stays active.")
+        else
+            status(result, result.dirty == 0 and "Applied. Changes take effect next mission." or nil)
+        end
     end
     local function cancel()
         if unsaved then

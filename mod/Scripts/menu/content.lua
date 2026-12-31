@@ -6,7 +6,7 @@ local pages = {
             "enabled",
             "Enable Human Factor",
             false,
-            "Applies next mission. The PAK stays active even when Human Factor is off."
+            "Apply to stop running behavior or enable it next mission. The PAK stays active."
                 .. " To restore the original game assets, close the game and remove the PAK.",
         },
         {
@@ -51,7 +51,7 @@ local pages = {
             "aggression",
             "Aggression",
             levels,
-            "More aggressive suspects resist pressure to give up.",
+            "More aggressive suspects turn faster in combat and resist pressure to give up.",
         },
         {
             "preservation",
@@ -85,9 +85,9 @@ local pages = {
         },
         {
             "morale",
-            "Morale recovery",
+            "Morale",
             levels,
-            "How quickly suspects regain composure during quiet periods.",
+            "Higher morale helps suspects resist pressure and regain composure sooner.",
         },
     },
     Civilians = {

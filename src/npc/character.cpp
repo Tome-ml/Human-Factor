@@ -30,8 +30,7 @@ static Personality variation(const string &id, const string &role, const string 
     }
     if (role != "swat") {
         int sensitivity = role == "suspect" ? tuning.stress : tuning.panic;
-        if (sensitivity)
-            p.arousal_sensitivity = unit(p.arousal_sensitivity * (1 + .15 * sensitivity));
+        p.arousal_sensitivity *= 1 + .15 * sensitivity;
         if (role == "civilian")
             p.half_life /= 1 + .18 * tuning.recovery;
     }

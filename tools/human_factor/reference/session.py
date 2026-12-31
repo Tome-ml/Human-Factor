@@ -35,9 +35,10 @@ class Session:
             clock = ObservationClock()
             if clock.read(row) is None:
                 return False
+            settings = effective(row.get("gameplay", {}))
             self.retired.append(self.name)
             self.begin(current, clock)
-            self.settings = effective(row.get("gameplay", {}))
+            self.settings = settings
         else:
             previous = self.clock.now
             if index <= self.seq or (moment := self.clock.read(row)) is None:

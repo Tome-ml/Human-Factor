@@ -75,7 +75,11 @@ Open **Options → Human Factor** from the main or pause menu. Hover for help.
 **Reset all** resets gameplay settings, including Custom, and leaves your
 [research permissions](#research) alone.
 
-Turning off **Enable Human Factor** in **General** leaves the PAK active.
+Turning off **Enable Human Factor** in **General** stops runtime changes on the
+next game poll after **Apply**. Human Factor releases its movement overrides and
+restores temporary edits it still owns. The PAK stays active. Turning the mod
+back on takes effect next mission. A controlled experiment temporarily uses
+Recommended settings and assigns learning without changing your saved preferences.
 [Uninstall](#uninstall) to restore the original game assets.
 
 | Behavioral preset | Effect |

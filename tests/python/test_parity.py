@@ -247,13 +247,24 @@ def check_autonomy(executable):
 
 
 def compare_settings(executable):
-    rows = fixtures()
+    templates = {}
+    for row in fixtures():
+        templates.setdefault(row["session"], []).append(row)
+    scenarios = list(templates.values())
     settings = [
         DEFAULTS | {"preset": i} | preset for i, preset in enumerate(GAMEPLAY["presets"])
-    ] + [DEFAULTS | {"preset": 4, key: 0 if value else 1} for key, value in DEFAULTS.items()]
-    for row in rows:
-        if row["seq"] == 1:
-            row["gameplay"] = settings[int(row["session"].split("-")[-1]) % len(settings)]
+    ]
+    for key, (_, maximum, _) in GAMEPLAY["controls"].items():
+        if key != "preset":
+            settings.extend(DEFAULTS | {"preset": 4, key: value} for value in (0, maximum))
+    settings.extend([{"enabled": 0}, None])
+    rows = []
+    for index, values in enumerate(settings):
+        template = scenarios[index % len(scenarios)]
+        mission = [dict(row, session=f"123-4-{index}") for row in template]
+        if values is not None:
+            mission[0]["gameplay"] = values
+        rows.extend(mission)
     with subprocess.Popen(
         [executable], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, bufsize=1
     ) as runtime:

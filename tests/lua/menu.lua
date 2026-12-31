@@ -537,6 +537,31 @@ click("Stop surveys")
 assert(not calls.stopSurveys)
 click("Confirm")
 assert(calls.stopSurveys == 1 and not calls.never and not find("Stop surveys", switcher.active))
+do
+    local seen = {}
+    for _, category in ipairs({ "General", "Suspects", "Civilians", "SWAT" }) do
+        click(category)
+        for _, row in ipairs(content.pages[category]) do
+            local key, label, choices = table.unpack(row)
+            assert(not seen[key])
+            seen[key] = true
+            local before = settings[key] or 0
+            local after = choices and #choices - 1 or 1 - before
+            click(label, choices and after)
+            assert(settings[key] == after and calls["set " .. key .. " " .. after])
+            click(label, choices and before)
+            assert(settings[key] == before)
+        end
+        click("Reset " .. category)
+        assert(calls["reset " .. category])
+    end
+    click("General")
+    session.settings = { enabled = 1, controlled = 1 }
+    click("Enable Human Factor")
+    click("Apply")
+    assert(session.restoreGameplay)
+    session.settings, session.restoreGameplay = nil, nil
+end
 menu.close(true)
 assert(not nav.buttons.HumanFactor and nav.HB_Buttons:GetChildrenCount() == 11)
 assert(nav.ActiveButton == nav.buttons.audio)

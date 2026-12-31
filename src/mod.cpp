@@ -112,11 +112,12 @@ class Mod final : public RC::CppUserModBase {
             skip = false;
             trial = study.controlled ? std::make_unique<Runtime>() : nullptr;
             auto &runtime = active();
-            runtime.configure(effective);
+            runtime.clear_actors();
             runtime.metrics = study.measuring ? &study.metrics : nullptr;
             work.configure(tables()["gameplay"]["modes"][effective["mode"].get<int>()]);
             work.set_initiative(effective["initiative"]);
             return controls(effective) + (study.measuring ? "metrics=1 " : "metrics=0 ") +
+                   (study.controlled ? "controlled=1 " : "controlled=0 ") +
                    (study.running() ? "studying=1" : "studying=0");
         }
         if (request == "end" || request == "travel") {
@@ -305,7 +306,7 @@ class Mod final : public RC::CppUserModBase {
             if (!mod.study.measuring)
                 mod.detach_metrics();
             auto &runtime = mod.active();
-            if (!runtime.observe(event))
+            if (!runtime.observe(event, &mod.effective))
                 throw std::invalid_argument("invalid or stale sample");
             if (mod.study.measuring) {
                 try {

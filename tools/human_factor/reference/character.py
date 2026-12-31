@@ -101,9 +101,7 @@ class Mind:
             if sensitivity:
                 traits = replace(
                     traits,
-                    arousal_sensitivity=min(
-                        1.0, traits.arousal_sensitivity * (1 + 0.15 * sensitivity)
-                    ),
+                    arousal_sensitivity=traits.arousal_sensitivity * (1 + 0.15 * sensitivity),
                 )
             if role == "civilian":
                 traits = replace(

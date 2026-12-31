@@ -525,6 +525,18 @@ if scenario == "navigation" then
     session.settings = { explore = 0 }
     assert(not explore(72.5))
     session.settings = nil
+    do
+        local before, stopped = moves, stops
+        session.settings = { navigation = 0 }
+        assert(explore(73))
+        for i = 1, 4 do update(73 + i / 2) end
+        assert(moves == before + 1)
+        update(81)
+        assert(moves == before + 1 and not orders.trips[1] and stops == stopped + 1)
+        moves, stops, member.nextApproach = before, stopped, nil
+        session.settings = nil
+        HFWork("reset 0")
+    end
     blocked = true
     assert(explore(73))
     for t = 1, 4 do
@@ -1727,7 +1739,24 @@ do
     assert(orders.readySides == 1)
 end
 local function start(system)
-    return system:start({ team = 1, manager = manager, persistent = true, priority = "people" })
+    return system:start({
+        team = 1, manager = manager, persistent = true, priority = "people",
+        settings = { restrain = 0, collect = 0 },
+    })
+end
+do
+    local auto = Assistance.new(setmetatable({ emit = function() return 1 end }, { __index = api }))
+    local job = auto:start({
+        team = 1, manager = manager, automatic = true, autonomous = true,
+        settings = { restrain = 0, collect = 0 },
+    })
+    auto:step(seen, 1, 0, {}, { assistance = {}, seq = seq })
+    assert(not job.task and #calls == 0)
+    job.settings.restrain = 1
+    auto:step(seen, 1, 2, {}, { assistance = {}, seq = seq })
+    assert(job.task and calls[1] == person)
+    auto:stop("test ended")
+    calls = {}
 end
 local system = Assistance.new(api)
 local job = start(system)

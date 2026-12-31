@@ -197,8 +197,7 @@ public:
     static constexpr auto max_preference_bytes = 8192u;
     Metrics *metrics = nullptr;
     void clear_actors();
-    void configure(const Json &values);
-    bool observe(const Json &row);
+    bool observe(const Json &row, const Json *live = nullptr);
     string frame();
     string save() const;
     void restore(std::string_view);

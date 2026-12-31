@@ -116,13 +116,7 @@ void Runtime::clear_actors() {
 #endif
 }
 
-void Runtime::configure(const Json &values) {
-    tuning = Tuning(values);
-    enabled = values["enabled"] == 1;
-    clear_actors();
-}
-
-bool Runtime::observe(const Json &row) {
+bool Runtime::observe(const Json &row, const Json *live) {
     const auto &current = text(row, "session");
     const auto &e = text(row, "event");
     const auto &role = field(row, "role");
@@ -139,14 +133,24 @@ bool Runtime::observe(const Json &row) {
         if (std::ranges::find(retired, current) != retired.end() ||
             !std::regex_match(current, name))
             return false;
+        Json replay;
+        if (!live) {
+            replay = defaults();
+            if (row.contains("gameplay")) {
+                if (!row["gameplay"].is_object())
+                    return false;
+                replay.update(row["gameplay"]);
+                if (!valid_controls(replay))
+                    return false;
+            }
+            live = &replay;
+        }
+        tuning = Tuning(*live);
+        enabled = live->at("enabled") == 1;
         if (retired.size() == 64)
             retired.pop_front();
         retired.push_back(session);
-        const auto &gameplay = field(row, "gameplay");
-        if (valid_controls(gameplay))
-            configure(gameplay);
-        else
-            clear_actors();
+        clear_actors();
         session = current;
     } else {
         if (n <= seq || now < clock)

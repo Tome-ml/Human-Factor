@@ -45,12 +45,13 @@ local function moraleAdjustment(pawn, npc, state, morale, pressure, challenge, a
         return 0
     end
     if not challenge and pawn:IsHesitatingFor(state.pause / 1000) ~= true then return 0 end
+    -- A hard cap at the challenge threshold made every accepted shout equally strong
+    local drive = state.willingness * (pressure and 0.10 or 0.05)
     return math.min(
-        tuning.moraleStep,
+        tuning.moraleStep * drive / (tuning.moraleStep + drive),
         tuning.moraleBudget - (npc.moraleSpent or 0),
         morale * 0.05,
-        morale - 0.1,
-        state.willingness * (pressure and 0.10 or 0.05)
+        morale - 0.1
     )
 end
 

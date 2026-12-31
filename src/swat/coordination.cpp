@@ -75,7 +75,7 @@ std::string Coordination::evaluate(std::string_view request) {
     )
         return mode == "autonomous" ? exploration.survey(op, now, in, routes) : std::string{};
     if (op == "idle")
-        return idle(now, in);
+        return mode == "player-directed" ? std::string{} : idle(now, in);
     if (op == "choose")
         return choose(now, in);
     return routes.update(op, now, in);

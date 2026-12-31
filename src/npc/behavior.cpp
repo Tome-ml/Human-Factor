@@ -65,11 +65,13 @@ Proposal Mind::propose(const Emotion &emotion, double now) const {
     const double calm = emotion.composure();
     const auto decision = intent && !officer ? current(now, emotion) : Decision{};
     const auto assessment = intent && !officer ? decision.appraisal : appraisal(now, emotion);
+    double resistance = .065 * tuning.aggression * (1 - .6 * decision.self_preservation);
     if (proposal.combat_timing) {
         auto performance = task(assessment, emotion);
         double reserve = (practice - .5) * .10 + (traits.agency - .5) * .06;
-        proposal.turn =
-            std::max(-20, nearest(100 * reserve - 20 * (1 - performance.motor_stability)));
+        double commitment = stage == "combat" ? resistance : 0;
+        proposal.turn = std::clamp(
+            nearest(100 * (reserve + commitment) - 20 * (1 - performance.motor_stability)), -20, 17);
         proposal.settle = std::clamp(
             nearest(36 * performance.latency_cost - 120 * reserve) + 6 * tuning.reaction, -16, 38);
         proposal.tracking = -nearest(18 * (1 - performance.attention_stability));
@@ -127,8 +129,8 @@ Proposal Mind::propose(const Emotion &emotion, double now) const {
             willingness = unit(willingness +
                                strength * (pressure * emotion.distress * (1 - assessment.control)) *
                                    decision.withdrawal * (1 - .5 * resilience));
-            double resistance = .065 * tuning.aggression * (1 - .6 * decision.self_preservation);
             willingness = unit(willingness + strength * (.09 * tuning.surrender - resistance));
+            willingness = unit(willingness * (1 - .20 * tuning.morale));
             factor = unit(factor * (1 + .20 * tuning.morale));
         } else if (role == "civilian")
             willingness = unit(willingness + strength * .09 * tuning.compliance);
@@ -142,6 +144,9 @@ Proposal Mind::propose(const Emotion &emotion, double now) const {
                        .30 * emotion.anger - .65 * willingness - .32 * decision.self_preservation -
                        .18 * practice;
         double peer = social_prior * traits.social_susceptibility * (1 - assessment.control);
+        // Two notches span one 500 ms game poll
+        if (role == "suspect")
+            pause += .25 * tuning.hesitation;
         pause += strength * (peer + pause_prior * (.55 + decision.hesitation) +
                              .35 * stationary * decision.hesitation + .28 * decision.withdrawal -
                              .20 * assessment.familiarity);

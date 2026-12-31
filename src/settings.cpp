@@ -111,6 +111,9 @@ Settings::Settings() : saved(default_document()), draft(saved) {
 }
 
 void Settings::load(const fs::path &root) {
+    saved = draft = default_document();
+    notice.clear();
+    dirty = locked = false;
     memory_only = root.empty();
     if (memory_only) {
         notice = "Local storage is unavailable. Changes last until you quit.";
@@ -132,7 +135,8 @@ void Settings::load(const fs::path &root) {
                 notice = "Newer settings found. Update Human Factor to edit them.";
                 return;
             }
-            if (field(doc, "version") != schema()["version"] || !valid_controls(doc.at("values")) ||
+            if (!field(doc, "version").is_number_integer() || doc["version"] != schema()["version"] ||
+                !valid_controls(doc.at("values")) ||
                 !valid_controls(doc.at("custom")))
                 throw std::invalid_argument("Invalid saved settings");
             saved = std::move(doc);

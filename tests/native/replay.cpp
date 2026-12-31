@@ -1,4 +1,4 @@
-#include "runtime.hpp"
+#include "settings.hpp"
 #include "swat/coordination.hpp"
 #include <iostream>
 #ifdef HF_DEVELOPMENT
@@ -65,8 +65,34 @@ int main(int argc, char **argv) {
         mission.clear_actors();
         if (!mission.minds().empty() || mission.observe(actor))
             return 18;
+        hf::Settings settings;
+        settings.edit("set enabled 0");
+        settings.edit("apply");
+        auto next = actor;
+        next["session"] = "1-1-2";
+        if (!mission.observe(next, &settings.values()) || !mission.minds().empty())
+            return 21;
+        settings.edit("set enabled 1");
+        settings.edit("apply");
+        next["session"] = "1-1-3";
+        if (!mission.observe(next, &settings.values()) || !mission.frame().contains("M 1 swat"))
+            return 22;
     }
     hf::Coordination work;
+    for (auto [level, first] : {std::pair{0, 4}, {2, 2}, {4, 1}}) {
+        hf::Coordination idle;
+        idle.set_initiative(level);
+        idle.evaluate("reset 0");
+        for (int i = 0; i <= first; ++i) {
+            auto reply = idle.evaluate("idle " + std::to_string(i * .5) + " 1");
+            if ((reply == "start") != (i == first))
+                return 19;
+        }
+        idle.configure("player-directed");
+        for (int i = 0; i < 12; ++i)
+            if (!idle.evaluate("idle " + std::to_string(5 + i * .5) + " 1").empty())
+                return 20;
+    }
     if (!work.evaluate("idle 0 2").empty() || !work.evaluate("idle 0.5 2").empty() ||
         !work.evaluate("idle 1 0").empty() || !work.evaluate("idle 1.5 5").empty() ||
         !work.evaluate("idle 2 5").empty() || work.evaluate("idle 2.5 5") != "start" ||

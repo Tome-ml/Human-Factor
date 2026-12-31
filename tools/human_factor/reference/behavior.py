@@ -54,11 +54,11 @@ def combat_timing(mind, now, emotion, decision=None):
     appraisal = decision.appraisal if decision is not None else None
     task = task_performance(mind, now, emotion, appraisal=appraisal)
     # Movement already reduces native accuracy
+    if decision is None and mind.decision:
+        decision = mind.current(now, emotion)
+    preservation = decision.self_preservation if decision else 0.0
     cone = -1
     if mind.weapon_skill >= 0:
-        if decision is None and mind.decision:
-            decision = mind.current(now, emotion)
-        preservation = decision.self_preservation if decision else 0.0
         load = (
             0.55 * task.load
             + 0.25 * (1 - task.attention_stability)
@@ -67,8 +67,12 @@ def combat_timing(mind, now, emotion, decision=None):
         load = max(0.0, min(1.0, load * (1 + 0.2 * preservation)))
         cone = round(60 * load * load * (1 - 0.5 * mind.weapon_skill))
     reserve = (mind.practice - 0.5) * 0.10 + (mind.character.personality.agency - 0.5) * 0.06
+    if mind.stage == "combat":
+        reserve_turn = reserve + resistance(mind, preservation)
+    else:
+        reserve_turn = reserve
     return dict(
-        turn=max(-20, round(100 * reserve - 20 * (1 - task.motor_stability))),
+        turn=max(-20, min(17, round(100 * reserve_turn - 20 * (1 - task.motor_stability)))),
         settle=max(
             -16,
             min(
@@ -131,6 +135,10 @@ def responsiveness(mind, now, emotion, strength=None, appraisal=None):
     )
 
 
+def resistance(mind, preservation):
+    return 0.065 * level(mind.settings, "aggression") * (1 - 0.6 * preservation)
+
+
 def proposal(mind, now, state, timing=None):
     strength = mind.influence(now, state)
     if not strength:
@@ -168,11 +176,11 @@ def proposal(mind, now, state, timing=None):
         willingness = min(
             1, willingness + strength * strain * decision.withdrawal * (1 - 0.5 * mind.resilience)
         )
-        resistance = (
-            0.065 * level(mind.settings, "aggression") * (1 - 0.6 * decision.self_preservation)
+        surrender = 0.09 * level(mind.settings, "surrender") - resistance(
+            mind, decision.self_preservation
         )
-        surrender = 0.09 * level(mind.settings, "surrender") - resistance
         willingness = min(1, max(0, willingness + strength * surrender))
+        willingness = min(1, willingness * (1 - 0.20 * level(mind.settings, "morale")))
         factor = min(1, factor * (1 + 0.20 * level(mind.settings, "morale")))
     elif mind.role == "civilian":
         willingness = min(
@@ -188,6 +196,8 @@ def proposal(mind, now, state, timing=None):
         - 0.32 * decision.self_preservation
         - 0.18 * mind.practice
     )
+    if mind.role == "suspect":
+        pause += 0.25 * level(mind.settings, "hesitation")
     social_pause = (
         mind.social_prior * traits.social_susceptibility * (1 - decision.appraisal.control)
     )

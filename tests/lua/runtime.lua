@@ -1218,6 +1218,16 @@ if scenario == "diagnostics" then
                     and math.abs(patient.moraleSpent - (0.5 - value)) < 1e-7
                     and value >= 0.48
             )
+            local function response(willingness, pause)
+                patient.nextMorale, patient.moraleSpent = nil, nil
+                value = 0.5
+                state.willingness, state.pause = willingness, pause
+                challenge(36)
+                return 0.5 - value
+            end
+            assert(response(0.2, 1500) == 0)
+            assert(response(0.2, 500) > 0)
+            assert(response(0.2, 500) < response(0.5, 500))
             channel.incoming, channel.adaptive, channel.connected = incoming, adaptive, token
             eligibility.canReact, eligibility.combatActivity, helpers.FindOrAddFName =
                 react, combat, find
@@ -1673,6 +1683,31 @@ local replacement = actor(99)
 replacement.Pawn, p2.Controller = p2, replacement
 assert(recover(replacement, p2, s2))
 assert(p2.FocusTurnSpeed == 10 and p2.TurnDegreesPerSecond == 80)
+do
+    local move = loaded["npc/movement"]
+    local function speed(pace)
+        local controller, pawn, officer = combatant(8)
+        officer.role, officer.officerKind, officer.activity = "swat", "squad", controller.CurrentActivity
+        officer.shadow.role, officer.shadow.pace = "swat", pace
+        controller.GetCombatActivity = noop
+        controller.GetFallinActivity = function() return officer.activity end
+        controller.GetActivityQueueCount = function() return 0 end
+        controller.GetMoveStatus = function() return 3 end
+        controller.IsMoving = yes
+        pawn.IsActiveForMovement, pawn.bIsMoving, pawn.bIsCrouched = yes, true, false
+        pawn.bMovementLocked, pawn.bIsWaiting = false, false
+        local movement = actor(130)
+        movement.GetCharacterOwner = function() return pawn end
+        pawn.CharacterMovement = movement
+        movement.MovementMode, movement.MaxWalkSpeed = 1, 400
+        assert(move.modulate(controller, pawn, officer, "formation spacing", life.gameSeconds))
+        local limit = movement.MaxWalkSpeed
+        loaded["npc/restoration"].releaseLimit(officer, false)
+        assert(movement.MaxWalkSpeed == 400)
+        return limit
+    end
+    assert(speed(7) == 372 and speed(13) == 348 and speed(19) == 324)
+end
 local resets = {}
 env.HFSettings = function(request)
     if request == "end" or request == "travel" then resets[#resets + 1] = request end
