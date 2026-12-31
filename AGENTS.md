@@ -11,20 +11,23 @@
 - `tools/human_factor/` handles builds and replay analysis. `worker/` handles submissions.
   Use `tools/human_factor/research/` for analysis. Keep study data out of game logs.
 
+## Documentation
+
+Match [player disclosures](README.md#research) to the in-game notice. Keep builds and
+Worker operations in [CONTRIBUTING.md](CONTRIBUTING.md) and preserve the separate
+[research guide](tools/human_factor/research/README.md). Update only affected passages.
+Skip summaries and duplicate release histories. An empty diff is fine.
+
 ## Build and test
 
-Follow [CONTRIBUTING.md](CONTRIBUTING.md) for pinned dependencies and commands.
 Use [offline tests](CONTRIBUTING.md#test-without-starting-the-game) unless the user
 requests a live run. Missing mappings can start the game.
 
-Add regression tests for behavior changes. Use `tests/python/test_*.py` with `test_*`
-methods, `tests/lua/` for scenarios and `tests/native/` for harnesses.
-There is no minimum coverage percentage.
+Cover behavior changes in `tests/python/` and the relevant Lua or native harness.
 
 ## Coding style
 
-Follow `.editorconfig`. Use four spaces and a 100-column limit, with two spaces
-for CMake and YAML. Use clang-format for C++ and StyLua for Lua 5.4. Run
+Follow `.editorconfig`. Use clang-format for C++ and StyLua for Lua 5.4. Run
 `ruff check tools tests/python`.
 
 Use `PascalCase` for C++ types, `snake_case` for C++ and Python functions and

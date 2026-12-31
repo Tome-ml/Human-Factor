@@ -1,10 +1,11 @@
 # Contributing to Human Factor
 
-Run PowerShell from the repository root on Windows x64. Use CMake 3.24+ and the
-Visual Studio C++ workload with MSVC 19.43+. [pyproject.toml](pyproject.toml)
+Run PowerShell from the repository root on Windows x64. [pyproject.toml](pyproject.toml)
 pins Semblance 0.6.2 by revision and digest.
 
 ## Build from source
+
+Use CMake 3.24+ and the Visual Studio C++ workload with MSVC 19.43+.
 
 Close *Ready or Not*. Replace the example path with a `.usmap` for Steam build
 155543. **Without a mapping file or a cached copy, the build can start the game**
@@ -34,26 +35,33 @@ to compare the installed files with the archive and build receipt.
 
 ### Redistribution review
 
-For production builds, `build.ps1` looks for
-`%LOCALAPPDATA%\Tome.ml\HumanFactor\review.json`.
-Use `-Review C:\path\review.json` to select another review. Supply the same
-review for verification. The [review checks](tools/human_factor/build/release.py)
-require approval for the exact game archive and UE4SS download, including the
-component notices to ship.
+For production builds, `build.ps1` reads `%LOCALAPPDATA%\Tome.ml\HumanFactor\review.json`
+if present. To use another review, pass `-Review C:\path\review.json` for both build and
+verification. [Approval](tools/human_factor/build/release.py) must cover the exact game
+archive and UE4SS download and include the component notices to ship.
 
-With an approved review, the production ZIP is `dist\HumanFactor-0.2.0.zip`.
-Keep development builds private. Packaging does not deploy the Worker.
+An approved local build produces `dist\HumanFactor-<version>.zip`. Keep development
+builds private. Packaging does not deploy the Worker.
 
-## Test without starting the game
+## Python setup
 
 Activate a 64-bit Python 3.12+ virtual environment. Choose an unused SDK path outside
-the repository. The coordinator trace skips unless Lua 5.4 is on `PATH`.
+the repository.
 
 ```powershell
 $env:HF_SOURCE_ROOT = $PWD.Path
 $sdk = Join-Path $env:TEMP 'hf-semblance'
 python -I tools/human_factor/build/acquire.py $sdk
 python -m pip install $sdk .
+```
+
+## Test without starting the game
+
+After [Python setup](#python-setup), run the following in the same shell. The coordinator
+trace skips unless Lua 5.4 is on `PATH`. The parity build needs the
+[native toolchain](#build-from-source) and an unused work directory.
+
+```powershell
 python -I -m unittest discover -s tests/python
 python -I tests/python/test_parity.py --build $sdk --work build/parity
 ```

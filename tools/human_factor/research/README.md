@@ -96,7 +96,8 @@ See [Worker setup](../../../CONTRIBUTING.md#research-service) for deployment.
 
 ## Researcher workflow
 
-Use the [pinned environment](../../../CONTRIBUTING.md#test-without-starting-the-game) and a
+Follow [Python setup](../../../CONTRIBUTING.md#python-setup). Analysis needs no game
+installation. For downloads, use a
 [bucket-scoped, read-only R2 token](https://developers.cloudflare.com/r2/api/tokens/).
 Supply `CLOUDFLARE_ACCOUNT_ID`, `AWS_ACCESS_KEY_ID` and `AWS_SECRET_ACCESS_KEY` through
 your secret manager. Run from the repository root and keep the output outside Git.
