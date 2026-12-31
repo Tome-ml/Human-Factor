@@ -71,7 +71,8 @@ Proposal Mind::propose(const Emotion &emotion, double now) const {
         double reserve = (practice - .5) * .10 + (traits.agency - .5) * .06;
         double commitment = stage == "combat" ? resistance : 0;
         proposal.turn = std::clamp(
-            nearest(100 * (reserve + commitment) - 20 * (1 - performance.motor_stability)), -20, 17);
+            nearest(100 * (reserve + commitment) - 20 * (1 - performance.motor_stability)), -20,
+            17);
         proposal.settle = std::clamp(
             nearest(36 * performance.latency_cost - 120 * reserve) + 6 * tuning.reaction, -16, 38);
         proposal.tracking = -nearest(18 * (1 - performance.attention_stability));

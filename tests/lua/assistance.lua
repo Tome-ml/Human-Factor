@@ -529,7 +529,9 @@ if scenario == "navigation" then
         local before, stopped = moves, stops
         session.settings = { navigation = 0 }
         assert(explore(73))
-        for i = 1, 4 do update(73 + i / 2) end
+        for i = 1, 4 do
+            update(73 + i / 2)
+        end
         assert(moves == before + 1)
         update(81)
         assert(moves == before + 1 and not orders.trips[1] and stops == stopped + 1)
@@ -1740,14 +1742,22 @@ do
 end
 local function start(system)
     return system:start({
-        team = 1, manager = manager, persistent = true, priority = "people",
+        team = 1,
+        manager = manager,
+        persistent = true,
+        priority = "people",
         settings = { restrain = 0, collect = 0 },
     })
 end
 do
     local auto = Assistance.new(setmetatable({ emit = function() return 1 end }, { __index = api }))
+    local route = Access.route
+    Access.route = function(officer, target) return officer.pawn:GetDistanceTo(target) end
     local job = auto:start({
-        team = 1, manager = manager, automatic = true, autonomous = true,
+        team = 1,
+        manager = manager,
+        automatic = true,
+        autonomous = true,
         settings = { restrain = 0, collect = 0 },
     })
     auto:step(seen, 1, 0, {}, { assistance = {}, seq = seq })
@@ -1755,7 +1765,17 @@ do
     job.settings.restrain = 1
     auto:step(seen, 1, 2, {}, { assistance = {}, seq = seq })
     assert(job.task and calls[1] == person)
+    job.settings.navigation = 0
+    job.task.obstructed = 2
+    auto:defer(job, "obstructed", 3, true)
+    auto:step(seen, 1, 15, {}, { assistance = {}, seq = seq })
+    assert(not job.task and #calls == 1)
+    job.settings.collect = 1
+    auto:step(seen, 1, 17, {}, { assistance = {}, seq = seq })
+    assert(job.task and #calls == 2 and calls[2] == item)
     auto:stop("test ended")
+    Access.route = route
+    a.npc.duty, b.npc.duty = nil, nil
     calls = {}
 end
 local system = Assistance.new(api)

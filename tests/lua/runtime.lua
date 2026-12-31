@@ -1687,7 +1687,8 @@ do
     local move = loaded["npc/movement"]
     local function speed(pace)
         local controller, pawn, officer = combatant(8)
-        officer.role, officer.officerKind, officer.activity = "swat", "squad", controller.CurrentActivity
+        officer.role, officer.officerKind, officer.activity =
+            "swat", "squad", controller.CurrentActivity
         officer.shadow.role, officer.shadow.pace = "swat", pace
         controller.GetCombatActivity = noop
         controller.GetFallinActivity = function() return officer.activity end
@@ -1700,7 +1701,7 @@ do
         movement.GetCharacterOwner = function() return pawn end
         pawn.CharacterMovement = movement
         movement.MovementMode, movement.MaxWalkSpeed = 1, 400
-        assert(move.modulate(controller, pawn, officer, "formation spacing", life.gameSeconds))
+        assert(move.modulate(controller, pawn, officer, "spacing", life.gameSeconds))
         local limit = movement.MaxWalkSpeed
         loaded["npc/restoration"].releaseLimit(officer, false)
         assert(movement.MaxWalkSpeed == 400)

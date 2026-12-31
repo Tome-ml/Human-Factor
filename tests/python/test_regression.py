@@ -36,8 +36,15 @@ class Gameplay(unittest.TestCase):
         mind.process(event("character", 1, stage=stage, eligible=True, cowerActivities=1), 1, 1)
         if social:
             cue = event(
-                "socialSignal", 2, episode=1, expression="flight", sense="sight",
-                eligible=True, influenced=False, sender=2, hesitating=False,
+                "socialSignal",
+                2,
+                episode=1,
+                expression="flight",
+                sense="sight",
+                eligible=True,
+                influenced=False,
+                sender=2,
+                hesitating=False,
             )
             mind.process(cue, 2, 1, "peer")
         else:
@@ -52,7 +59,8 @@ class Gameplay(unittest.TestCase):
                     sum(
                         self.encounter(role, seed, {key: value}, **options)[field]
                         for seed in range(40)
-                    ) * direction
+                    )
+                    * direction
                     for value in (0, 2, 4)
                 ]
                 self.assertLess(values[0], values[1], values)

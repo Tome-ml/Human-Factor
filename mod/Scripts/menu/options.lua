@@ -341,7 +341,10 @@ local function options(view, initialMessage)
             if life.settings and life.settings.enabled == 1 then life.restoreGameplay = true end
             status(result, "Runtime behavior disabled. The PAK stays active.")
         else
-            status(result, result.dirty == 0 and "Applied. Changes take effect next mission." or nil)
+            status(
+                result,
+                result.dirty == 0 and "Applied. Changes take effect next mission." or nil
+            )
         end
     end
     local function cancel()
@@ -623,7 +626,13 @@ local function search()
         host, owner = mainMenu(world)
         kind = "invite"
     end
-    if not host and surveyDue and life.studying and life.session and helpers.worldKey(world) == life.current then
+    if
+        not host
+        and surveyDue
+        and life.studying
+        and life.session
+        and helpers.worldKey(world) == life.current
+    then
         local options = View.find("W_MissionOptions_C")
         if options or View.find("W_MissionScore_ScorePanel_C") then
             host = options or View.find("W_MissionScore_C") or View.find("W_MissionEnd_C")

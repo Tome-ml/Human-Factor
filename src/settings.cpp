@@ -135,8 +135,8 @@ void Settings::load(const fs::path &root) {
                 notice = "Newer settings found. Update Human Factor to edit them.";
                 return;
             }
-            if (!field(doc, "version").is_number_integer() || doc["version"] != schema()["version"] ||
-                !valid_controls(doc.at("values")) ||
+            if (!field(doc, "version").is_number_integer() ||
+                doc["version"] != schema()["version"] || !valid_controls(doc.at("values")) ||
                 !valid_controls(doc.at("custom")))
                 throw std::invalid_argument("Invalid saved settings");
             saved = std::move(doc);

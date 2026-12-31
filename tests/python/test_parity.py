@@ -251,9 +251,7 @@ def compare_settings(executable):
     for row in fixtures():
         templates.setdefault(row["session"], []).append(row)
     scenarios = list(templates.values())
-    settings = [
-        DEFAULTS | {"preset": i} | preset for i, preset in enumerate(GAMEPLAY["presets"])
-    ]
+    settings = [DEFAULTS | {"preset": i} | preset for i, preset in enumerate(GAMEPLAY["presets"])]
     for key, (_, maximum, _) in GAMEPLAY["controls"].items():
         if key != "preset":
             settings.extend(DEFAULTS | {"preset": 4, key: value} for value in (0, maximum))

@@ -6,7 +6,8 @@ local pages = {
             "enabled",
             "Enable Human Factor",
             false,
-            "Apply to stop running behavior or enable it next mission. The PAK stays active."
+            "Turn off and apply to stop runtime changes now. Turning on takes effect next mission."
+                .. " The PAK stays active."
                 .. " To restore the original game assets, close the game and remove the PAK.",
         },
         {

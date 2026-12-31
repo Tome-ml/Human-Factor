@@ -84,6 +84,9 @@ local function release(job, now)
 end
 
 function Assistance:defer(job, reason, now, retry)
+    if reason == "obstructed" and job.settings and job.settings.navigation == 0 then
+        retry = false
+    end
     self.tasks:interrupt(job.task, reason, now, retry)
     release(job, now)
 end
