@@ -93,8 +93,11 @@ function Widget:IsA(name)
     if self == main then return name == "/Script/ReadyOrNot.MainMenu_V3" end
     return name == "/Script/UMG." .. self.kind
 end
-function Widget:IsInViewport() return true end
-function Widget:GetOwningPlayer() return self end
+function Widget:IsInViewport() return not self.detached end
+function Widget:GetOwningPlayer() return self.owner or self end
+function Widget:IsLocalPlayerController() return self.localPlayer end
+function Widget:GetWorld() return self.world end
+function Widget:GetWidget() return self.widget end
 function Widget:GetParent() return self.parent end
 function Widget:GetChildrenCount() return #self.children end
 function Widget:GetChildAt(i) return self.children[i + 1] end
@@ -213,9 +216,11 @@ switcher:SetActiveWidget(game)
 header:SetHeaderNavSelection(FName("game"))
 local library = new("Library")
 function library:Create(owner, class, player)
-    assert((owner == host or owner == main or owner == modal) and owner == player)
+    assert(owner == host or owner == main or owner == modal)
+    assert(player == (owner == main and main.controller or owner:GetOwningPlayer()))
     local w = new(class.kind)
     if w.kind == "W_StandardModal_C" then
+        w.owner = player
         w.WidgetTree = { RootWidget = new("Overlay") }
         w.rtxt_Description, w.ScrollBox_TextBlock = new("RichTextBlock"), new("ScrollBox")
         w.btn_Cancel, w.btn_Ok = new("Cancel"), new("OK")
@@ -247,10 +252,11 @@ StaticConstructObject = function(class)
     assert(class.kind ~= "CheckBox" and class.kind ~= "ComboBoxString")
     return new(class.kind)
 end
-local dialog = new("UserWidget")
+local dialog, actor = new("UserWidget")
 FindAllOf = function(name)
     assert(name ~= "W_Options_Gameplay_UE5_C")
     if name == "W_Options_UE5_C" then return { host } end
+    if name == "MainMenuActor_C" and actor then return { actor } end
     if name == "W_MainMenu_Wrapper_C" and main then return { main.wrapper } end
     if name == blocker then return { dialog } end
     if name == "W_StandardModal_C" and modal then return { modal } end
@@ -516,6 +522,7 @@ assert(
 
 world.GetFullName = function() return "MainMenuV3" end
 main = new("Menu")
+main.localPlayer, main.world = true, world
 main.wrapper = new("UserWidget")
 main.wrapper.WidgetStack = { GetActiveWidget = function() return main end }
 main.MainMenuOverlay = new("UserWidget")
@@ -527,7 +534,6 @@ HFCombatLayout = function() return false end
 main.LoginComplete = false
 local solo, invited, accepted, dismissed = true, false, 0, 0
 package.loaded["core/helpers"].singlePlayer = function() return solo end
-package.loaded.UEHelpers.GetPlayerController = function() return main end
 HFSettings = function(command)
     if command == "accept 1" then
         accepted, invited = accepted + 1, true
@@ -587,7 +593,23 @@ show()
 modal:DeactivateWidget()
 timer()
 assert(not modal and not invited and not timer)
-main.MainMenuOverlay = nil
+main.wrapper = nil
+main.detached, main.bShowMouseCursor = true, false
+actor = new("MainMenuActor")
+actor.Widget = new("WidgetComponent")
+actor.Widget.widget = main
+actor.Widget.bReceiveHardwareInput = true
+main.controller = new("Controller")
+main.controller.localPlayer, main.controller.world = true, world
+main.MainMenuOverlay.owner = main.controller
+waitMenu()
+actor.world = world
+main.MainMenuOverlay.detached = true
+waitMenu()
+main.MainMenuOverlay.detached = false
+main.controller.localPlayer = false
+waitMenu()
+main.controller.localPlayer = true
 show()
 dialog.hidden = false
 blocker = "W_DLC_Acknowledgement_C"

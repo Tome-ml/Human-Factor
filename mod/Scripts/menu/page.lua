@@ -215,7 +215,7 @@ function Page:remove(superseded)
             self.host:RemoveFromParent()
         end
         if not superseded and self.previous:IsValid() and self.menu:IsActivated() then
-            self.previous:SetUserFocus(self.menu:GetOwningPlayer())
+            self.previous:SetUserFocus(self.owner)
         end
         return
     end
@@ -447,9 +447,8 @@ local function bindCancel(event)
     return type(pre) == "number" and pre >= 0 or type(post) == "number" and post >= 0
 end
 
-function Page.notice(menu)
+function Page.notice(menu, owner)
     local library = StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary")
-    local owner = menu:GetOwningPlayer()
     local modal = library:Create(menu, class("Common/W_StandardModal"), owner)
     assert(modal and modal:IsValid())
     backHook = backHook or bindCancel("BP_OnHandleBackAction")
@@ -485,6 +484,7 @@ function Page.notice(menu)
         kind = "invite",
         host = modal,
         menu = menu,
+        owner = owner,
         previous = previous,
         library = library,
         buttonClass = class("Common/W_Button"),

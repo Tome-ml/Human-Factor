@@ -478,19 +478,34 @@ local function waitFor(reason)
     print("[Human Factor] Menu / waiting for " .. reason .. "\n")
 end
 
+local function menuHost(world)
+    -- MainMenuActor mounts the menu on a WidgetComponent and adds only its overlay to the viewport
+    for _, actor in ipairs(FindAllOf("MainMenuActor_C") or {}) do
+        if
+            actor:IsValid()
+            and not actor:HasAnyFlags(helpers.templates)
+            and helpers.same(actor:GetWorld(), world)
+        then
+            local component = actor.Widget
+            if component and component:IsValid() and component:IsVisible() then
+                local menu = component:GetWidget()
+                if menu and menu:IsValid() then return menu, component end
+            end
+        end
+    end
+    local wrapper = View.find("W_MainMenu_Wrapper_C")
+    if wrapper then return wrapper.WidgetStack:GetActiveWidget() end
+    return View.find("W_MainMenu_V3_C")
+end
+
 local function mainMenu(world)
     if not helpers.singlePlayer(world) then return waitFor("single player") end
-    local wrapper = View.find("W_MainMenu_Wrapper_C")
-    local menu = wrapper and wrapper.WidgetStack:GetActiveWidget() or View.find("W_MainMenu_V3_C")
-    if
-        not menu
-        or not menu:IsValid()
-        or not menu:IsA("/Script/ReadyOrNot.MainMenu_V3")
-        or not menu:IsActivated()
-        or not menu:IsVisible()
-        or not menu:GetIsEnabled()
-    then
-        return waitFor("the active main menu")
+    local menu, component = menuHost(world)
+    if not menu or not menu:IsValid() then return waitFor("the main menu widget") end
+    if not menu:IsA("/Script/ReadyOrNot.MainMenu_V3") then return waitFor("the main page") end
+    if not menu:IsActivated() then return waitFor("menu activation") end
+    if not menu:IsVisible() or not menu:GetIsEnabled() then
+        return waitFor("the visible main menu")
     end
     -- LoginComplete tracks Epic Online Services, even when solo play is available
     local button = menu.SinglePlayerButton
@@ -504,8 +519,20 @@ local function mainMenu(world)
     then
         return waitFor("single-player controls")
     end
-    local owner = menu:GetOwningPlayer()
-    if not helpers.same(owner, UEHelpers.GetPlayerController(world)) then
+    local surface = menu
+    if component then
+        surface = menu.MainMenuOverlay
+        if not surface or not surface:IsValid() or not surface:IsInViewport() then
+            return waitFor("the menu overlay")
+        end
+    end
+    local owner = surface:GetOwningPlayer()
+    if
+        not owner
+        or not owner:IsValid()
+        or not owner:IsLocalPlayerController()
+        or not helpers.same(owner:GetWorld(), world)
+    then
         return waitFor("the local menu owner")
     end
     if blocked(menu) then return waitFor("the game dialog to close") end
@@ -513,9 +540,10 @@ local function mainMenu(world)
         menu:HasUserFocusedDescendants(owner)
         or menu:HasUserFocus(owner)
         or owner.bShowMouseCursor
+        or (component and component.bReceiveHardwareInput)
     then
         waiting = nil
-        return menu
+        return menu, owner
     end
     return waitFor("menu input")
 end
@@ -548,7 +576,7 @@ local function search()
     local world = UEHelpers.GetWorld()
     if not world or not world:IsValid() then return end
     local host = View.find("W_Options_UE5_C")
-    local kind, result
+    local kind, result, owner
     if host then
         kind = "options"
     elseif
@@ -556,7 +584,8 @@ local function search()
         and world:GetFullName():lower():find("mainmenu", 1, true)
         and read("research").invite == 1
     then
-        host, kind = mainMenu(world), "invite"
+        host, owner = mainMenu(world)
+        kind = "invite"
     end
     if not host and life.studying and life.session and helpers.worldKey(world) == life.current then
         local scoring = world.GameState.ScoringManager
@@ -594,7 +623,7 @@ local function search()
     end
     local view
     if kind == "invite" then
-        view = Page.notice(host)
+        view = Page.notice(host, owner)
     else
         view = (kind == "options" and Page or View).attach(host, kind)
     end
