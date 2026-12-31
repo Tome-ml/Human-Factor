@@ -402,6 +402,7 @@ local function recordScore()
     local scoring = world.GameState.ScoringManager
     if not scoring or not scoring:IsValid() then return end
     local failed, cleared = scoring.bCachedMissionFailed, scoring.bCachedHasClearedMission
+    if type(failed) ~= "boolean" or type(cleared) ~= "boolean" then return end
     if not failed and not cleared then return end
     local result = failed == cleared and "scored" or failed and "failed" or "completed"
     local killed = helpers.attempt(function() return #world.GameState.KilledSWATCharacters end)

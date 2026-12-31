@@ -954,6 +954,11 @@ loops[2]()
 loops[2]()
 assert(#loops == 2 and session.mission == 5 and session.channel.adaptive)
 assert(table.concat(transitions, " ") == "begin end begin end begin travel begin travel begin")
+current = object(83)
+current.GetFullName = returns("MainMenu")
+loops[2]()
+assert(not session.session and transitions[#transitions] == "end")
+current = mission
 env.HFSettings = settingsRequest
 do
     local settings, attempts = env.HFSettings, 0

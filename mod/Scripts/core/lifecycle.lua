@@ -172,6 +172,10 @@ local function killedOfficers(world) return #world.GameState.KilledSWATCharacter
 local function poll(snapshot)
     local world = helpers.attempt(UEHelpers.GetWorld)
     local key, address, name = helpers.worldKey(world)
+    if life.studying and world and world:IsValid() then
+        local package = name or world:GetFullName()
+        if package:lower():find("mainmenu", 1, true) then return leave("main menu") end
+    end
     if not world or not key then
         return unavailable(world and world:IsValid() and "game state missing" or "world missing")
     end

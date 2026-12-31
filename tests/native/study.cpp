@@ -14,6 +14,7 @@ namespace fs = std::filesystem;
 static std::atomic_int calls, submissions;
 static std::atomic_bool offline, reject_update, reject_join, outdated, hold_join;
 static std::atomic_int enrollments, deletions;
+static std::atomic_bool hold_upload;
 
 static void require(bool condition, std::source_location loc = std::source_location::current()) {
     if (!condition)
@@ -41,8 +42,11 @@ static Reply synthetic(const string &route, const Json &, const Json &body,
         for (int i = 0; i < 3000 && hold_join; ++i)
             std::this_thread::sleep_for(1ms);
     }
-    if (route == "mission" || route == "survey")
+    if (route == "mission" || route == "survey") {
         ++submissions;
+        for (int i = 0; i < 3000 && hold_upload; ++i)
+            std::this_thread::sleep_for(1ms);
+    }
     if (route == "delete")
         ++deletions;
     return {200,
@@ -264,12 +268,26 @@ static void recovery(const fs::path &root, const char *program) {
     store_private(root / file, pending);
     offline = false;
     {
+        hold_upload = true;
         Research study(synthetic);
         study.open(root);
+        for (int i = 0; i < 250 && !submissions; ++i)
+            std::this_thread::sleep_for(10ms);
+        require(submissions == 1);
+        study.begin(world, defaults(), true);
+        study.metrics.observe({{"event", "snapshot"}, {"seq", 1}, {"gameSeconds", 0}});
+        study.command("sample 5 0");
+        study.flush_pending();
+        auto during = read_private(root / file);
+        require(during.at("inProgress").at("durationMs") == 5000);
+        require(during.at("queue").size() == 1);
+        hold_upload = false;
         wait_for(study, "pending=0");
         require(submissions == 1);
         submissions = 0;
         offline = true;
+        study.end();
+        study.command("clear");
         for (int i = 0; i < 3; ++i) {
             study.begin(world, defaults(), true);
             study.metrics.observe({{"event", "snapshot"}, {"seq", 1}, {"gameSeconds", 0}});
