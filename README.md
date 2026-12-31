@@ -20,16 +20,16 @@ Human Factor changes how suspects and civilians react to you in single-player
 may hesitate to comply. Characters learn from encounters through
 [Semblance](https://github.com/Tome-ml/Semblance).
 
-Idle SWAT officers can scout ahead. They can also restrain people and secure
-evidence without waiting for you. Your orders take priority. Officers can reroute
-when stuck or step aside for a teammate.
+Idle SWAT officers can scout ahead and handle tasks such as securing evidence
+or restraining people. Your orders take priority. Officers can reroute when stuck
+or step aside for a teammate.
 
 ## Install
 
 Use the Steam version of *Ready or Not* on 64-bit Windows, build **155543**.
-The player ZIP includes Semblance and UE4SS 4.0.0 (revision `30afe5ff`).
-Windows also needs the x64 Microsoft Visual C++ Redistributable. If Windows reports
-a missing `MSVCP140.dll` or `VCRUNTIME140.dll`, install or repair that package.
+The player ZIP includes Semblance and [UE4SS](https://github.com/UE4SS-RE/RE-UE4SS)
+4.0.0 (revision `30afe5ff`). Install the x64 Microsoft Visual C++ Redistributable.
+Repair it if Windows reports a missing `MSVCP140.dll` or `VCRUNTIME140.dll`.
 
 1. Close the game. Get `HumanFactor-*.zip` from
    [Releases](https://github.com/Tome-ml/Human-Factor/releases) when available,
@@ -65,14 +65,13 @@ you installed for Human Factor and restore your backups.
 
 ## Settings
 
-Open **Options → Human Factor** from the main or pause menu. Hover over a setting
-for help. Choose **Apply** to save changes for the next mission. **Cancel** asks
-before discarding edits. **Reset all** resets gameplay settings, including Custom,
-and leaves your [research permissions](#research) alone.
+Open **Options → Human Factor** from the main or pause menu. Hover for help.
+**Apply** saves changes for the next mission. **Cancel** asks before discarding edits.
+**Reset all** resets gameplay settings, including Custom, and leaves your
+[research permissions](#research) alone.
 
-In **General**, you can adjust how characters learn and react to each other.
-Turning off **Enable Human Factor** leaves the PAK active. [Uninstall](#uninstall)
-to restore the original game assets.
+Turning off **Enable Human Factor** in **General** leaves the PAK active.
+[Uninstall](#uninstall) to restore the original game assets.
 
 | Behavioral preset | Effect |
 | --- | --- |
@@ -96,9 +95,8 @@ You can turn automatic restraints and evidence collection on or off separately.
 **Independent exploration** requires Autonomous mode. **Navigation recovery** and
 **Formation spacing** work in every mode.
 
-Use **Suspects** to adjust how quickly suspects react or how readily they surrender.
-Under **Civilians**, flight tendency affects withdrawal and cowering. The game
-decides when civilians run.
+**Suspects** controls reaction speed and willingness to surrender. Under **Civilians**,
+flight tendency affects withdrawal and cowering. The game decides when civilians run.
 
 ## Troubleshooting
 
@@ -133,10 +131,13 @@ research-enabled build. You must be at least 18.
 | Permission | What you share |
 | --- | --- |
 | Share mission statistics | Map, duration, outcome, settings, character responses, officer tasks, movement, reported SWAT deaths and prediction accuracy |
-| Post-mission surveys | Optional ratings after each eligible mission, every fifth mission or never. Skipping has no penalty. Surveys alone omit mission statistics. |
+| Post-mission surveys | Optional ratings and skipped questions. Choose every eligible mission, every fifth mission or never. Skipping has no penalty. Surveys alone omit mission statistics. |
 | Controlled experiments | Condition and order, even with surveys alone. Requires surveys or statistics. Learning alternates on and off under standard settings. Your saved settings stay intact. |
 
 Only authorized researchers can access submissions. Random IDs link your records.
+Submissions include software and study versions and your consent revision. If you
+share both surveys and statistics, we link them by mission.
+
 We exclude names, account and device IDs, locations, file paths, saves, chat,
 recordings, screenshots and raw diagnostics. Cloudflare processes IP addresses for
 HTTPS requests, including availability checks. The study keeps no IP log.
@@ -152,8 +153,8 @@ survey permission and clear pending submissions, choose **Stop surveys**.
 
 **Withdraw participation** stops collection and cancels pending uploads. A request
 in transit may still arrive. Researchers exclude withdrawn records on their next sync.
-Tome.ml keeps submissions for up to 12 months. Consent verification and withdrawal
-records may remain for up to 12 months after you leave.
+Earlier submissions stay in storage for up to 12 months from receipt. Consent
+verification and withdrawal records may remain for up to 12 months after you leave.
 
 For earlier removal, choose **Request deletion of submitted data**. **Wait for
 “Submitted records deleted” before deleting local research data or your Windows
@@ -166,16 +167,16 @@ Published group findings remain public.
 <a id="finding-a-submission"></a>
 <a id="researcher-workflow"></a>
 
-The [research guide](tools/human_factor/research/README.md) explains how the study
-works and how authorized researchers analyze the data.
+See the [study design and data dictionary](tools/human_factor/research/README.md).
 
 ## License
 
 Human Factor uses the [MIT License](LICENSE). Semblance uses the
 [Apache License 2.0](https://github.com/Tome-ml/Semblance/blob/dcb57619166320043e8c6ee4acc92e1f4b7d75c4/LICENSE).
 
-Game content belongs to its respective owners. Tome.ml reserves rights to its branding
-and trademarks.
+The mod folder's `NOTICE` credits UE4SS and its dependencies. The loader's license
+is in `ue4ss\LICENSE`. Game content belongs to its respective owners. Tome.ml
+reserves rights to its branding and trademarks.
 
 <p align="center">
   <a href="https://tome.ml">
