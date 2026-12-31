@@ -488,7 +488,7 @@ function Page.notice(menu)
         previous = previous,
         library = library,
         buttonClass = class("Common/W_Button"),
-        actionStyle = class("Styles/Buttons/SimpleButtonStyle"),
+        actionStyle = class("Styles/Buttons/DefaultButtonStyle"),
         inputs = {},
         classes = {},
         style = {},

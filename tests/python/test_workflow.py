@@ -615,7 +615,7 @@ class RuntimeArtifacts(Fixture):
         files = {
             "Scripts/main.lua": b"\x1bLua\x54 HFSubmit HFFrame HFWork HFCombatLayout HFShotConeScale RegisterCustomProperty"
             b" HFSettings W_Options_UE5_C StaticConstructObject"
-            b" W_StandardModal Help improve AI behavior accept 1 join 1"
+            b" W_MainMenu_V3_C W_StandardModal Help improve AI behavior accept 1 join 1"
             b" FindPathToLocationSynchronously bRecalculatePathOnBlocked"
             b" MoveToLocation NavigationRaycast GetCurrentPath autonomous"
             b" SWAT command hooks GiveCollectEvidenceCommand GiveRestrainCommand"
@@ -648,7 +648,13 @@ class RuntimeArtifacts(Fixture):
         self.assertEqual(artifacts.unpack(path, item, SHA, "production", target), data)
         validate.assert_called_once_with(b"fixture", b"fixture loader", False)
         licenses.assert_called_once_with(files, self.root)
-        for marker in (b"W_StandardModal", b"Help improve AI behavior", b"accept 1", b"join 1"):
+        for marker in (
+            b"W_MainMenu_V3_C",
+            b"W_StandardModal",
+            b"Help improve AI behavior",
+            b"accept 1",
+            b"join 1",
+        ):
             with self.subTest(marker=marker), self.assertRaisesRegex(ValueError, "Missing native"):
                 artifacts.bundle.check(files["Scripts/main.lua"].replace(marker, b""))
         for marker in (

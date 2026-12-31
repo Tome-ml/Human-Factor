@@ -247,11 +247,12 @@ StaticConstructObject = function(class)
     assert(class.kind ~= "CheckBox" and class.kind ~= "ComboBoxString")
     return new(class.kind)
 end
+local dialog = new("UserWidget")
 FindAllOf = function(name)
     assert(name ~= "W_Options_Gameplay_UE5_C")
     if name == "W_Options_UE5_C" then return { host } end
     if name == "W_MainMenu_Wrapper_C" and main then return { main.wrapper } end
-    if name == blocker then return { new("UserWidget") } end
+    if name == blocker then return { dialog } end
     if name == "W_StandardModal_C" and modal then return { modal } end
 end
 local now, dirty = 0, 0
@@ -517,11 +518,13 @@ world.GetFullName = function() return "MainMenuV3" end
 main = new("Menu")
 main.wrapper = new("UserWidget")
 main.wrapper.WidgetStack = { GetActiveWidget = function() return main end }
-main.MainMenuOverlay = { IsValid = function() return true end, WidgetStack = new("Stack") }
+main.MainMenuOverlay = new("UserWidget")
+main.MainMenuOverlay.WidgetStack = new("Stack")
 main.SinglePlayerButton, main.SettingsButton = new("Single"), new("Settings")
 main.SettingsButton.focused = true
 main:ActivateWidget()
-HFCombatLayout = function() return true end
+HFCombatLayout = function() return false end
+main.LoginComplete = false
 local solo, invited, accepted, dismissed = true, false, 0, 0
 package.loaded["core/helpers"].singlePlayer = function() return solo end
 package.loaded.UEHelpers.GetPlayerController = function() return main end
@@ -544,32 +547,49 @@ local function waitMenu()
     assert(not modal)
 end
 waitMenu()
-main.LoginComplete = true
-waitMenu()
 main.bShowMouseCursor = true
+main.SinglePlayerButton.enabled = false
+waitMenu()
+main.SinglePlayerButton.enabled = true
+main.SinglePlayerButton.hidden = true
+waitMenu()
+main.SinglePlayerButton.hidden = false
+main.Searching = true
+waitMenu()
+main.Searching = false
+main.MultiplayerActive = true
+waitMenu()
+main.MultiplayerActive = false
 solo = false
 waitMenu()
 solo = true
 main.MainMenuOverlay.WidgetStack.active = new("Popup")
 waitMenu()
-main.MainMenuOverlay.WidgetStack.active = nil
+main.MainMenuOverlay.hidden = true
 for _, name in ipairs({ "W_ShaderCompilation_C", "W_DLC_Acknowledgement_C", "W_StandardModal_C" }) do
     blocker = name
     waitMenu()
 end
-blocker = nil
+dialog.hidden = true
 local function show()
     invited = false
     menu.tick()
     assert(not modal)
     menu.tick()
     assert(modal.TitleBar == "HUMAN FACTOR" and modal.description == content.invitation)
+    assert(find("ACCEPT", modal).style == "DefaultButtonStyle_C")
     assert(modal.btn_Cancel.ButtonLabelText == "DECLINE" and modal.btn_Cancel.focused)
     assert(modal.Size.X == 900 and modal.Size.Y == 700)
     main.SettingsButton.focused = false
 end
 local context = { get = function() return modal end }
 show()
+modal:DeactivateWidget()
+timer()
+assert(not modal and not invited and not timer)
+main.MainMenuOverlay = nil
+show()
+dialog.hidden = false
 blocker = "W_DLC_Acknowledgement_C"
 menu.tick()
 assert(not modal and not invited and not timer)

@@ -123,6 +123,7 @@ def check(blob, development=False):
         b"W_Options_UE5_C",
         b"StaticConstructObject",
         b"HFCombatLayout",
+        b"W_MainMenu_V3_C",
         b"W_StandardModal",
         b"Help improve AI behavior",
         b"accept 1",

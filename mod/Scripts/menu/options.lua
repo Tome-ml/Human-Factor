@@ -16,7 +16,7 @@ local headings = {
 local frequencies = { "Never", "Every mission", "Every five missions" }
 local current, candidate, nextSearch, timer, unsaved
 local draw, close, blocked
-local lastError
+local lastError, waiting
 
 local function read(command)
     local raw, values = assert(HFSettings(command)), {}
@@ -348,7 +348,10 @@ local function options(view, initialMessage)
 end
 
 local function invitation(view, status, focus)
-    local function dismiss() close(false) end
+    local function dismiss()
+        close(false)
+        if not status then HFSettings("decline") end
+    end
     if status then
         view.status = status
         local message = status.message
@@ -362,7 +365,6 @@ local function invitation(view, status, focus)
     end
     local function accept()
         if blocked(view.menu, view.host) then return close(false, true) end
-        view.accepted = true
         invitation(view, read("accept 1"))
     end
     local function learn()
@@ -392,9 +394,6 @@ close = function(travel, superseded)
     if view then
         helpers.attempt(view.remove, view, superseded)
         if superseded then return end
-        if view.kind == "invite" and view.shown and not view.accepted then
-            helpers.attempt(HFSettings, "decline")
-        end
         if view.kind == "survey" and view.session == life.session and not life.studying then
             helpers.attempt(HFSettings, "skip")
         end
@@ -434,9 +433,10 @@ end
 
 blocked = function(menu, own)
     local overlay = menu.MainMenuOverlay
-    if not overlay or not overlay:IsValid() then return true end
-    local active = overlay.WidgetStack:GetActiveWidget()
-    if active and active:IsValid() then return true end
+    if overlay and overlay:IsValid() and overlay:IsVisible() then
+        local active = overlay.WidgetStack:GetActiveWidget()
+        if active and active:IsValid() and active:IsVisible() then return true end
+    end
     for _, widget in ipairs(FindAllOf("CommonActivatableWidget") or {}) do
         if
             widget:IsValid()
@@ -459,7 +459,12 @@ blocked = function(menu, own)
         "W_StandardModal_C",
     }) do
         for _, widget in ipairs(FindAllOf(name) or {}) do
-            if widget:IsValid() and not helpers.same(widget, own) and widget:IsInViewport() then
+            if
+                widget:IsValid()
+                and not helpers.same(widget, own)
+                and widget:IsInViewport()
+                and widget:IsVisible()
+            then
                 return true
             end
         end
@@ -467,8 +472,14 @@ blocked = function(menu, own)
     return false
 end
 
+local function waitFor(reason)
+    if reason == waiting then return end
+    waiting = reason
+    print("[Human Factor] Menu / waiting for " .. reason .. "\n")
+end
+
 local function mainMenu(world)
-    if not HFCombatLayout or not HFCombatLayout() or not helpers.singlePlayer(world) then return end
+    if not helpers.singlePlayer(world) then return waitFor("single player") end
     local wrapper = View.find("W_MainMenu_Wrapper_C")
     local menu = wrapper and wrapper.WidgetStack:GetActiveWidget() or View.find("W_MainMenu_V3_C")
     if
@@ -478,23 +489,35 @@ local function mainMenu(world)
         or not menu:IsActivated()
         or not menu:IsVisible()
         or not menu:GetIsEnabled()
-        or not menu.LoginComplete
-        or menu.Searching
-        or menu.MultiplayerActive
-        or not menu.SinglePlayerButton:GetIsEnabled()
-        or blocked(menu)
     then
-        return
+        return waitFor("the active main menu")
+    end
+    -- LoginComplete tracks Epic Online Services, even when solo play is available
+    local button = menu.SinglePlayerButton
+    if
+        menu.Searching
+        or menu.MultiplayerActive
+        or not button
+        or not button:IsValid()
+        or not button:IsVisible()
+        or not button:GetIsEnabled()
+    then
+        return waitFor("single-player controls")
     end
     local owner = menu:GetOwningPlayer()
-    if not helpers.same(owner, UEHelpers.GetPlayerController(world)) then return end
+    if not helpers.same(owner, UEHelpers.GetPlayerController(world)) then
+        return waitFor("the local menu owner")
+    end
+    if blocked(menu) then return waitFor("the game dialog to close") end
     if
         menu:HasUserFocusedDescendants(owner)
         or menu:HasUserFocus(owner)
         or owner.bShowMouseCursor
     then
+        waiting = nil
         return menu
     end
+    return waitFor("menu input")
 end
 
 local function search()
@@ -591,7 +614,6 @@ local function search()
         end),
         "Menu timer unavailable"
     )
-    view.shown = true
     if kind == "survey" then life.studying = nil end
 end
 
