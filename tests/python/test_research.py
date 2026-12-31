@@ -5,7 +5,6 @@ import unittest
 from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
 
 from human_factor.data.missions import BY_KEY
 
@@ -211,7 +210,7 @@ class Research(unittest.TestCase):
         self.assertEqual(previous, RESEARCH["version"] | {"mod": "0.2.0"})
         bucket = Bucket()
         bucket.add(synthetic("a", 1) | previous)
-        with TemporaryDirectory() as tmp, patch.dict(RESEARCH["version"], mod="0.2.1"):
+        with TemporaryDirectory() as tmp:
             root = Path(tmp)
             bucket.add(synthetic("a", 2))
             download(root, bucket)

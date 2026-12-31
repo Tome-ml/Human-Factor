@@ -4,7 +4,7 @@
 
 <div align="center">
 
-[![Version](https://img.shields.io/badge/version-0.2.0-111111?style=flat-square&labelColor=555555)](https://github.com/Tome-ml/Human-Factor/releases)
+[![Version](https://img.shields.io/badge/version-0.2.1-111111?style=flat-square&labelColor=555555)](https://github.com/Tome-ml/Human-Factor/releases)
 [![CI](https://img.shields.io/github/actions/workflow/status/Tome-ml/Human-Factor/ci.yml?branch=main&label=CI&color=111111&style=flat-square&labelColor=555555)](https://github.com/Tome-ml/Human-Factor/actions/workflows/ci.yml)
 ![game](https://img.shields.io/badge/Ready%20or%20Not-155543-111111?style=flat-square&labelColor=555555)
 ![Lua](https://img.shields.io/badge/Lua-5.4-111111?style=flat-square&labelColor=555555)

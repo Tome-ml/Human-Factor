@@ -216,7 +216,7 @@ test("compatible consent and retries preserve the original version of each recor
     await post("enroll", original, 200)
     await post("enroll", original, 200)
     await post("mission", { ...gameRecord, ...prior }, 200)
-    if (prior.mod !== schema.version.mod) await post("survey", survey, 409)
+    await post("survey", survey, 409)
     await post("survey", { ...survey, ...prior }, 200)
     const saved = await env.BUCKET.get(recordKeys(env.BUCKET)[0])
     assert.equal((await saved.json()).record.mod, prior.mod)

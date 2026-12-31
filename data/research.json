@@ -1,5 +1,5 @@
 {
-  "version": {"schema": 1, "protocol": 1, "consent": 1, "mod": "0.2.0", "semblance": "0.9.1"},
+  "version": {"schema": 1, "protocol": 1, "consent": 1, "mod": "0.2.1", "semblance": "0.9.1"},
   "compatibleVersions": [
     {"schema": 1, "protocol": 1, "consent": 1, "mod": "0.2.0", "semblance": "0.9.1"}
   ],
