@@ -640,9 +640,6 @@ string Research::command(const string &request) {
             save();
         }
 #endif
-    } else if (request == "join 1" || (request == "accept 1" && state["invited"] == false)) {
-        if (profile.empty())
-            return consent(1, 1, 0, 0);
     } else if (op == "decline" && profile.empty()) {
         auto next = state;
         next["invited"] = true;

@@ -25,6 +25,7 @@ local function read(command)
         values[key] = tonumber(value)
     end
     values.message = message ~= "" and message or header:gsub("%w+=%d+%s*", "")
+    values.raw = raw
     return values
 end
 
@@ -36,63 +37,164 @@ local function confirm(view, text, action)
     view:focus("Back")
 end
 
-local function consent(view)
-    local adult, stats, experiments, frequency = false, 0, 0, 0
-    view:row("I am at least 18 and agree to the Notice", nil, 0, function(n) adult = n == 1 end)
-    view:row("Share mission statistics", nil, 0, function(n) stats = n end)
-    view:row(
-        "Participate in controlled behavioral experiments",
-        nil,
-        0,
-        function(n) experiments = n end
-    )
-    local survey, rate
-    survey = view:row("Post-mission surveys", nil, 0, function(n)
-        if (frequency > 0) == (n == 1) then return end
-        frequency = n
-        view:setValue(rate, n)
-    end)
-    rate = view:row("Survey frequency", frequencies, 0, function(n)
-        frequency = n == 2 and 5 or n
-        view:setValue(survey, n == 0 and 0 or 1)
-    end)
-    view:text(
-        "Select every permission you want to keep. Changing consent clears pending records."
-            .. " Your choices apply next mission."
-    )
-    local note = view:text("")
-    view:button("Save consent", function()
-        if not adult then
-            note:SetText(FText("Read the notice and confirm your age first."))
-            return
+local unavailable = "Research preferences are unavailable. Reopen Research to try again."
+
+local function researchState(command)
+    local status = helpers.attempt(read, command or "research")
+    if not status or not status.epoch or not status.pending then return end
+    for _, key in ipairs({
+        "approved", "invite", "adult", "statistics", "experiments", "surveys", "participating",
+        "busy", "key", "verifying", "muted", "archived", "online", "restore", "survey",
+    }) do
+        if status[key] ~= 0 and status[key] ~= 1 then return end
+    end
+    local rate = status.frequency
+    if rate ~= 0 and rate ~= 1 and rate ~= 5 then return end
+    if (rate > 0) ~= (status.surveys == 1) then return end
+    if status.adult == 1 and status.key ~= 1 then return end
+    if status.adult == 0 and status.statistics + status.experiments + status.surveys > 0 then
+        return
+    end
+    return status
+end
+
+local function frequencyIndex(value)
+    return value == 5 and 2 or value
+end
+
+local function notice(view, back)
+    if view.kind == "invite" then
+        view:present("Back", back)
+    else
+        view:clear()
+    end
+    for _, section in ipairs(content.notice) do
+        view:heading(view.kind == "invite" and section.title:upper() or section.title)
+        view:text(section.text)
+    end
+    if view.kind == "options" then
+        view:toolbar({ { "Back", back } })
+        view:focus("Back")
+    end
+end
+
+local function enrollmentStatus(status)
+    if not status then return unavailable end
+    if status.participating == 1 then
+        return "Research active. Your choices apply to eligible missions."
+    end
+    if status.adult == 1 and status.verifying == 0 then
+        return "Research is paused. " .. status.message
+    end
+    if status.message ~= "" then return status.message end
+    return "Research is off."
+end
+
+local function consent(view, saved)
+    local invited = view.kind == "invite"
+    local adult, stats = saved.adult, saved.statistics
+    local trials, frequency = saved.experiments, saved.frequency
+    local note
+    local function feedback(text)
+        note:SetText(FText(text))
+        view.scroll:ScrollWidgetIntoView(note, false, 0, 8)
+    end
+    local function cancel()
+        if not invited then return draw(view) end
+        local result = researchState("decline")
+        if result and result.saved == 1 then return close(false) end
+        feedback("Research is off. Could not save your decision. You can close this notice.")
+        view.back = function() close(false) end
+        view.host.btn_Cancel:SetButtonText(FText("Close"))
+    end
+    local function submit(all)
+        if invited and blocked(view.menu, view.host) then return close(false, true) end
+        if adult ~= 1 then
+            return feedback("Confirm your age and agree to the research notice first.")
         end
-        if experiments == 1 and stats == 0 and frequency == 0 then
-            note:SetText(FText("To join an experiment, enable surveys or mission statistics."))
-            return
+        if not all and stats == 0 and frequency == 0 then
+            if trials == 1 then
+                return feedback("Experiments require mission statistics or surveys.")
+            end
+            if invited then return feedback("Choose a permission or select Decline.") end
+            if saved.adult == 0 then
+                return feedback("Choose a permission or cancel to stay out of the study.")
+            end
+            return feedback("Choose a permission or cancel. To leave, use Withdraw participation.")
         end
-        local result = read(("consent 1 %d %d %d"):format(stats, experiments, frequency))
-        if result.busy ~= 1 or result.online ~= 1 then
-            note:SetText(FText("Check service availability before joining."))
-            return
+        local currentState = researchState()
+        if not currentState or currentState.approved ~= 1 then return feedback(unavailable) end
+        if currentState.epoch ~= saved.epoch or currentState.busy == 1
+            or currentState.key ~= saved.key or currentState.frequency ~= saved.frequency
+        then
+            return feedback("Your research status changed. Reopen Research to review it.")
+        end
+        local command = ("consent 1 %d %d %d"):format(
+            all and 1 or stats, all and 1 or trials, all and 5 or frequency
+        )
+        local result = researchState(command)
+        if not result then return feedback("Could not confirm the save. Check Research in settings.") end
+        if result.saved ~= 1 then
+            return feedback(result.message ~= "" and result.message or unavailable)
         end
         if result.restore == 1 then life.restoreGameplay = true end
-        draw(view)
-    end)
+        draw(view, nil, result)
+    end
+
+    local function edit(returning)
+        view.status = nil
+        if invited then
+            view:present("Decline", cancel)
+            view:text(content.invitation)
+        else
+            view:clear()
+            view:heading("Research permissions")
+        end
+        view:button("View Research Notice", function()
+            notice(view, function() edit(true) end)
+        end)
+        view:row("I am at least 18 and agree to the research notice", nil, adult, function(n)
+            adult = n
+        end)
+        view:row("Share mission statistics", nil, stats, function(n) stats = n end, nil,
+            "Share mission outcomes and timing, including interrupted attempts."
+                .. " We record AI responses and officer activity under a random ID.")
+        view:row("Participate in controlled behavioral experiments", nil, trials,
+            function(n) trials = n end, nil,
+            "Selected missions use standard settings and alternate learning on and off."
+                .. " Your saved settings stay intact. Requires statistics or surveys.")
+        local survey, rate
+        survey = view:row("Post-mission surveys", nil, frequency == 0 and 0 or 1, function(n)
+            frequency = n
+            view:setValue(rate, n)
+        end, nil, "Rate AI behavior after eligible missions. You can skip any survey.")
+        rate = view:row("Survey frequency", frequencies, frequencyIndex(frequency), function(n)
+            frequency = n == 2 and 5 or n
+            view:setValue(survey, n == 0 and 0 or 1)
+        end, nil, "Choose how often to see a survey. Never turns surveys off.")
+        if saved.adult == 1 then
+            view:text("Changing permissions stops collection now and clears pending submissions."
+                .. " New permissions apply after verification on the next eligible mission.")
+        else
+            view:text("Accept All shares mission statistics and joins controlled experiments."
+                .. " Surveys appear every fifth eligible mission. Sharing starts after verification.")
+        end
+        note = view:text("")
+        if saved.adult == 0 then
+            view:button("Accept All", function() submit(true) end)
+        end
+        view:button("Save Preferences", function() submit(false) end)
+        if not invited then view:toolbar({ { "Cancel", cancel } }) end
+        if returning or not invited then view:focus("View Research Notice") end
+    end
+    edit()
 end
 
 local function details(view, page)
     view.status = nil
     view:clear()
-    if page == "join" then
-        view:text((content.invitation:gsub("<[^>]+>", "")))
-        view:toolbar({
-            { "Back", function() draw(view) end },
-            { "Learn More", function() details(view, "notice") end },
-            { "Accept", function() draw(view, nil, read("join 1")) end },
-        })
-        return view:focus("Back")
-    end
-    local status = read("research")
+    local status = researchState()
+    if not status then return draw(view) end
     if page == "pending" then
         local i = math.min(view.record or 1, status.pending)
         view:text("Pending submissions  " .. i .. " / " .. status.pending)
@@ -124,80 +226,77 @@ local function details(view, page)
         view:text("Choose Review beside Pending submissions to see what is waiting to upload.")
     else
         for _, section in ipairs(content.notice) do
-            if page == section.page or page == "consent" or page == "notice" then
+            if page == section.page then
                 view:heading(section.title)
                 view:text(section.text)
             end
         end
-        if page == "consent" then consent(view) end
     end
-    local function back()
-        if page == "notice" then return details(view, "join") end
-        draw(view)
-    end
-    view:toolbar({ { "Back", back } })
+    view:toolbar({ { "Back", function() draw(view) end } })
+    view:focus("Back")
 end
 
 local function research(view)
-    local status = view.status or read("research")
-    view.status = status
+    local status = view.status or researchState()
+    view.status = status or {}
     view:heading("Participation")
-    if status.message ~= "" then view:text(status.message) end
-    if status.approved == 1 and status.key == 0 and status.busy == 0 then
-        view:command("Share mission statistics", "Join", function() details(view, "join") end)
+    view:text(enrollmentStatus(status))
+    if not status then return end
+    if status.participating == 1 and status.message ~= "" then view:text(status.message) end
+    if status.adult == 1 then
+        local function flag(enabled) return enabled == 1 and "On" or "Off" end
+        view:text("Mission statistics  |  " .. flag(status.statistics))
+        view:text("Controlled experiments  |  " .. flag(status.experiments))
+        view:text("Surveys  |  " .. frequencies[frequencyIndex(status.frequency) + 1])
+        if status.muted == 1 then
+            view:text("Survey prompts are muted. Choose Stop surveys to revoke permission.")
+        end
     end
-    if status.approved == 1 and status.online == 0 and status.busy == 0 then
+    if status.approved == 1 and (status.key == 0 or status.adult == 1) then
+        view:command("Research permissions", status.key == 0 and "Join" or "Review", function()
+            local saved = researchState()
+            if not saved or saved.approved ~= 1 or saved.busy == 1
+                or (saved.key == 1 and saved.adult ~= 1) then
+                return draw(view, nil, saved)
+            end
+            consent(view, saved)
+        end, status.busy == 1 and "A request is pending." or nil)
+    end
+    if status.approved == 1 and status.verifying == 1 then
+        view:button("Retry verification", function() draw(view, nil, researchState("check")) end)
+    elseif status.approved == 1 and status.online == 0 and status.busy == 0 then
         view:command("Research enrollment", "Check availability", function()
             confirm(
                 view,
                 "Contact research.tome.ml to check enrollment?"
                     .. " Cloudflare will process your IP address. No research record is sent.",
-                function()
-                    HFSettings("check")
-                    draw(view)
-                end
+                function() draw(view, nil, researchState("check")) end
             )
         end)
-    end
-    local disabled = (status.busy == 1 and "A request is pending.")
-        or (
-            status.key == 1
-            and status.participating == 0
-            and "Request deletion or remove the old local key first."
-        )
-    if status.approved == 1 and status.online == 1 then
-        view:command(
-            "Research permissions",
-            "Review",
-            function() details(view, "consent") end,
-            disabled
-        )
-    end
-    if status.participating == 1 then
-        local function flag(enabled) return enabled and "On" or "Off" end
-        view:text("Mission statistics  |  " .. flag(status.statistics == 1))
-        view:text("Controlled experiments  |  " .. flag(status.experiments == 1))
-        local index = status.frequency == 5 and 3 or status.frequency + 1
-        view:text("Surveys  |  " .. frequencies[index])
     end
     local function action(label, command, prompt)
         view:button(label, function()
             confirm(view, prompt, function()
-                if read(command).restore == 1 then life.restoreGameplay = true end
-                draw(view)
+                local result = researchState(command)
+                if result and result.restore == 1 then life.restoreGameplay = true end
+                draw(view, nil, result)
             end)
         end)
     end
     for _, item in ipairs({
         { status.experiments, "Leave controlled experiments", "stopTrials" },
         { status.statistics, "Stop sharing mission statistics", "stopStats" },
-        { status.surveys, "Stop surveys", "stopSurveys" },
+        { math.max(status.surveys, status.muted), "Stop surveys", "stopSurveys" },
     }) do
         if status.busy == 0 and item[1] == 1 then
             action(item[2], item[3], "Stop now and clear pending submissions?")
         end
     end
     view:heading("Study information")
+    view:button("View Research Notice", function()
+        view.status = nil
+        notice(view, function() draw(view) end)
+    end)
     for _, item in ipairs({
         { "Preview collected data", "preview" },
         { "Research information", "information" },
@@ -285,14 +384,14 @@ local function discard(view)
 end
 
 local function options(view, initialMessage)
-    local values = read("get")
     local category = view.category or "General"
     view:tabs(categories, category, function(section)
         view.category = section
         draw(view)
     end)
-    unsaved = values.dirty == 1
     if category == "Research" then return research(view) end
+    local values = read("get")
+    unsaved = values.dirty == 1
     local rows = {}
     local notice = view:text("", view.footer)
     local function status(state, response)
@@ -362,39 +461,18 @@ local function options(view, initialMessage)
     })
 end
 
-local function invitation(view, status, focus)
-    local function dismiss()
-        close(false)
-        if not status then HFSettings("decline") end
-    end
-    if status then
-        view.status = status
-        local message = status.message
-        if status.participating == 1 then
-            message = "Mission statistics will start with your next eligible mission."
-        elseif status.busy == 1 then
-            message = message .. "\nYou can close this notice and check Research in settings."
+draw = function(view, response, status)
+    if view.kind == "invite" then
+        if not status then
+            local saved = researchState()
+            if not saved or saved.invite ~= 1 then return close(false) end
+            return consent(view, saved)
         end
-        view:present(message, "CLOSE", dismiss)
+        view.status = status
+        view:present("Close", function() close(false) end)
+        view:text(enrollmentStatus(status))
         return
     end
-    local function accept()
-        if blocked(view.menu, view.host) then return close(false, true) end
-        invitation(view, read("accept 1"))
-    end
-    local function learn()
-        view:present(content.notice, "BACK", function()
-            invitation(view, nil, "LEARN MORE")
-        end)
-    end
-    view:present(content.invitation, "DECLINE", dismiss, {
-        { "ACCEPT", accept },
-        { "LEARN MORE", learn },
-    }, focus)
-end
-
-draw = function(view, response, status)
-    if view.kind == "invite" then return invitation(view, status) end
     view:clear()
     view.status = status
     if view.kind == "survey" then return survey(view) end
@@ -445,6 +523,7 @@ end
 local function update(view)
     if not helpers.same(view.world, UEHelpers.GetWorld()) then return close(true) end
     if view.kind == "survey" and view.session ~= life.session then return close(false) end
+    if view.kind == "invite" and view.cancel then return view:poll() end
     if not view:alive() then return close(false) end
     if view.kind == "options" and view:sync() then
         if view.confirmDraft then
@@ -594,21 +673,22 @@ local function search()
     local status = current and current.status
     local surveyDue
     if life.studying or status then
-        local result = read("research")
-        surveyDue = result.survey == 1
-        if not surveyDue then surveyDue = helpers.attempt(recordScore) end
-        if life.studying and result.restore == 1 then life.restoreGameplay = true end
-        if
-            status
-            and (
-                result.message ~= status.message
-                or result.pending ~= status.pending
-                or result.online ~= status.online
-                or result.busy ~= status.busy
-                or result.participating ~= status.participating
-            )
-        then
-            draw(current, nil, result)
+        local result = status and researchState() or nil
+        if status and status.raw ~= (result and result.raw) then
+            if result or current.kind == "options" then
+                draw(current, nil, result)
+            else
+                current.status = {}
+                current:present("Close", function() close(false) end)
+                current:text(unavailable)
+            end
+        end
+        if life.studying then
+            result = result or helpers.attempt(read, "research")
+            if not result then return end
+            surveyDue = result.survey == 1
+            if not surveyDue then surveyDue = helpers.attempt(recordScore) end
+            if result.restore == 1 then life.restoreGameplay = true end
         end
     end
     if current then return end
@@ -621,7 +701,7 @@ local function search()
     elseif
         not life.studying
         and world:GetFullName():lower():find("mainmenu", 1, true)
-        and read("research").invite == 1
+        and (researchState() or {}).invite == 1
     then
         host, owner = mainMenu(world)
         kind = "invite"
@@ -664,6 +744,7 @@ local function search()
         view:register()
     else
         draw(view)
+        if current ~= view then return end
     end
     timer = assert(
         LoopInGameThreadWithDelay(100, function()

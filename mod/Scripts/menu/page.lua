@@ -233,8 +233,10 @@ end
 function Page:clear()
     self.buttons, self.clicks, self.actions = {}, {}, {}
     View.clear(self)
-    self.sections:ClearChildren()
-    self.footer:ClearChildren()
+    if self.kind == "options" then
+        self.sections:ClearChildren()
+        self.footer:ClearChildren()
+    end
     self.scroll:ScrollToStart()
 end
 
@@ -256,7 +258,11 @@ end
 
 function Page:setValue(input, value)
     input.value = value
-    if input.choices then
+    if self.kind == "invite" then
+        local caption = FText(input.choices[value + 1])
+        input.widget.ButtonLabelText = caption
+        input.widget:SetButtonText(caption)
+    elseif input.choices then
         input.widget:SetActiveByIndex(value)
     else
         input.widget:SetCheckedState(value == 1)
@@ -278,6 +284,15 @@ function Page:updateRow(input, value, disabled, tip)
 end
 
 function Page:row(label, options, value, action, disabled, tip)
+    if self.kind == "invite" then
+        local input = { choices = options or { "Off", "On" }, value = value }
+        self:text("<EmphasisYellow>" .. label .. "</>" .. (tip and "\n" .. tip or ""))
+        input.widget = self:button(input.choices[value + 1], function()
+            self:setValue(input, (input.value + 1) % #input.choices)
+            action(input.value)
+        end)
+        return input
+    end
     local line = self:create(self.container)
     line.InputBindText = FText(label)
     local widget = self:create(options and self.carousel or self.toggle)
@@ -503,7 +518,7 @@ function Page.notice(menu, owner)
     return self
 end
 
-local function mountNotice(self, text, cancel)
+local function mountNotice(self, cancel)
     local modal = self.host
     local layout = StaticFindObject("/Script/UMG.Default__WidgetLayoutLibrary")
     local size = layout:GetViewportSize(self.menu)
@@ -518,7 +533,7 @@ local function mountNotice(self, text, cancel)
     popup.UpperSlot:SetVisibility(1)
     local wrapper = modal.W_PageWrapper
     wrapper.bUseFixedAspect = false
-    modal.ModalDescription = FText(text)
+    modal.ModalDescription = FText("")
     modal.CancelButtonText = FText(cancel)
     modal.ShowOkButton, modal.ShowApplyButton, modal.ShowCancelButton = false, false, true
     local description = modal.rtxt_Description
@@ -531,7 +546,7 @@ local function mountNotice(self, text, cancel)
 
     -- Keep the modal's input bindings and move its controls after Blueprint construction
     local body, footer = modal.SB_DescriptionBox, modal.btn_Cancel:GetParent()
-    self.group = modal.btn_Ok:GetParent()
+    modal.btn_Ok:GetParent():SetVisibility(1)
     body:RemoveFromParent()
     footer:RemoveFromParent()
     body:SetMaxDesiredHeight(math.min(520, size.Y / scale * 0.65))
@@ -543,49 +558,32 @@ local function mountNotice(self, text, cancel)
     assert(wrapper.PageContent:SetContent(popup):IsValid())
     modal:SetVisibility(0)
     wrapper:SetVisibility(0)
+    description:SetVisibility(1)
+    self.headerClass = class("Common/W_Header")
+    self.root = self:make("VerticalBox")
+    self.scroll = modal.ScrollBox_TextBlock
+    assert(self.scroll:AddChild(self.root):IsValid())
     self.open = true
 end
 
-local function mountDetails(self, sections)
+function Page:text(label, parent)
+    if self.kind ~= "invite" then return View.text(self, label, parent) end
     local description = self.host.rtxt_Description
-    self.headerClass = class("Common/W_Header")
-    self.root = self:make("VerticalBox")
-    for _, section in ipairs(sections) do
-        self:heading(section.title:upper())
-        local body = self:make("RichTextBlock")
-        body.TextStyleSet = description.TextStyleSet
-        body.WrapTextAt = description.WrapTextAt
-        body.AutoWrapText = true
-        body:SetText(FText(section.text))
-        assert(self.root:AddChild(body):IsValid())
-    end
-    assert(self.host.ScrollBox_TextBlock:AddChild(self.root):IsValid())
+    local body = self:make("RichTextBlock")
+    body.TextStyleSet = description.TextStyleSet
+    body.WrapTextAt = description.WrapTextAt
+    body.AutoWrapText = true
+    body:SetText(FText(label))
+    self.root:AddChild(body):SetPadding(spacing(8, 4, 0))
+    return body
 end
 
-function Page:present(text, cancel, back, actions, focus)
-    local modal = self.host
-    if not self.open then mountNotice(self, text, cancel) end
-    for _, button in ipairs(self.actions) do
-        button.widget:RemoveFromParent()
-    end
-    self.buttons, self.clicks, self.actions = {}, {}, {}
+function Page:present(cancel, back)
+    if not self.open then mountNotice(self, cancel) end
+    self:clear()
     self.armed, self.cancel, self.back = false, false, back
-    local details = type(text) == "table"
-    if details and not self.root then mountDetails(self, text) end
-    if self.root then self.root:SetVisibility(details and 4 or 1) end
-    modal.rtxt_Description:SetVisibility(details and 1 or 3)
-    if not details then modal:SetDescriptionText(FText(text)) end
-    modal.ScrollBox_TextBlock:ScrollToStart()
-    modal.btn_Cancel:SetButtonText(FText(cancel))
-    self.group:SetVisibility(actions and 4 or 1)
-    for _, item in ipairs(actions or {}) do
-        self:button(item[1], item[2], nil, self.group)
-    end
-    if focus then
-        self:focus(focus)
-    else
-        modal.btn_Cancel:SetUserFocus(modal:GetOwningPlayer())
-    end
+    self.host.btn_Cancel:SetButtonText(FText(cancel))
+    self.host.btn_Cancel:SetUserFocus(self.owner)
 end
 
 return Page

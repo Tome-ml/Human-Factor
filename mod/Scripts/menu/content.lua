@@ -177,24 +177,20 @@ end
 local invitation = [[<EmphasisYellow>HUMAN FACTOR</>
 Help improve AI behavior
 
-Tome.ml is studying how machine learning affects the realism of characters in Ready or Not.
-
-By participating, you agree to share <EmphasisYellow>pseudonymous gameplay statistics</> for research. A random ID links your missions. We do not collect personal account information, voice recordings or chat messages.
-
-Participation is optional. You can withdraw at any time through the Human Factor settings.
-
-By accepting, you confirm that you are <EmphasisYellow>at least 18 years old</>.]]
+Tome.ml studies how machine learning affects the realism of characters in Ready or Not. Joining is optional. You can change your choices at any time in Options > Human Factor > Research.]]
 
 local information =
-    [[We study whether characters feel more realistic when they learn from earlier outcomes. All gameplay features work offline. You can say no or leave at any time.
+    [[Tome.ml studies whether characters feel more realistic when they learn from earlier outcomes. You must be at least 18 to join. All gameplay features work offline. You can decline or leave at any time.
+
+Choose statistics or surveys, or both. Experiments require at least one of these permissions. Accept All includes experiments and mission statistics, with a survey every fifth eligible mission. We verify your enrollment before participation starts on an eligible mission. Changing permissions stops collection and clears unsent records.
 
 Mission statistics include the map, time played, outcome and settings. We count observed character responses, officer tasks and movement. We also record reported SWAT deaths. We measure how often the model's predictions match later events. We save progress about every five seconds and share interrupted attempts too.
 
-Surveys include your ratings and show which questions you skipped. Each survey includes random participant and mission IDs, a survey ID, your consent revision and software and study versions. Surveys alone contain no gameplay statistics. If you share both, we link them by mission.
+You can skip a survey or any question. Choose every eligible mission, every fifth eligible mission or Never. Surveys include your ratings and show which questions you skipped. Each survey includes random participant and mission IDs, a survey ID, your consent revision and software and study versions. Surveys alone contain no gameplay statistics. If you share both, we link them by mission.
 
-Controlled experiments are a separate choice. Selected missions use standard settings. We randomly choose whether learning starts on or off, then switch it each mission. We record the condition and order even with survey-only participation. Your saved settings stay intact. Leave the study to return to your own settings.
+Controlled experiments are a separate choice. Selected missions use standard settings. We randomly choose whether learning starts on or off, then switch it each mission. We record the condition and order even with survey-only participation. Your saved settings stay intact. Turn off experiments to return to your own settings.
 
-Tome.ml researchers may compare results and publish group findings. Ratings are optional. There is no reward or penalty for participating.]]
+Tome.ml researchers may compare results and publish group findings. There is no reward or penalty for participating.]]
 
 local privacy =
     [[Records are pseudonymous. A random ID links your contributions. We exclude names, account IDs, chat, audio, images, hardware details, save files and replays. We do not ask for your date of birth.

@@ -53,7 +53,9 @@ If `gameplay.json` is missing, Human Factor imports the SWAT mode from `autonomy
 A missing `autonomy.txt` selects Autonomous. An invalid or unreadable one selects
 Player-directed.
 
-**Research participants** from the earlier development study need to opt in again.
+**Research participants** upgrading from 0.2.0 with Semblance 0.9.1 keep their
+choices and pending submissions. If you declined, you won't be asked again.
+Participants in the earlier development study with Semblance 0.6.2 need to opt in again.
 The upgrade clears old pending submissions and requests withdrawal from that study.
 Once withdrawal is confirmed, you can [join the current study](#research).
 Human Factor keeps the old deletion key encrypted so you can still request deletion.
@@ -130,17 +132,19 @@ Tome.ml studies whether learning makes characters feel more realistic. You can
 play offline with every gameplay feature. Joining is optional and requires a
 research-enabled build. You must be at least 18.
 
-The first time you reach the main menu, **Help improve AI behavior** offers a choice.
-**Accept** confirms you're at least 18 and signs you up for mission statistics only.
-Sharing starts with the next eligible mission after enrollment succeeds. **Decline**
-or Escape/Back dismisses the notice without joining. **Learn More** opens the
-[Notice](mod/Scripts/menu/content.lua) without changing your decision.
+The first time the single-player menu is ready, **Help improve AI behavior** opens
+with every permission off. **View Research Notice** opens the
+[full notice](mod/Scripts/menu/content.lua) and keeps your selections when you go back.
+**Decline** or Escape/Back dismisses the invitation without joining.
 
-To join later or retry, open **Options → Human Factor → Research** and select **Join**
-beside **Share mission statistics**. Read the notice and choose **Accept**.
-For individual permissions, use **Check availability** if needed, then **Review**
-beside **Research permissions**. Surveys and controlled experiments require separate
-permission. When saving changes, select all permissions you want to keep.
+To join, confirm your age and agreement to the notice. Choose what to share and
+select **Save Preferences**. **Accept All** shares mission statistics and includes
+controlled experiments, with a survey every fifth eligible mission.
+
+You can join later or review your choices under **Options → Human Factor → Research**.
+Your preferences are saved locally while enrollment awaits verification. Human Factor
+retries if the service is unavailable. Participation starts with the next eligible
+mission after verification. **Cancel** discards unsaved edits.
 
 | Permission | What you share |
 | --- | --- |
@@ -163,8 +167,10 @@ records. Each expires after 30 days or 12 failed upload attempts. When you share
 statistics, Human Factor saves progress about every five seconds of play. If the
 game closes unexpectedly, the next launch queues the last saved measurements as
 an interrupted attempt. You may lose observations since the last save. In **Research**,
-choose **Review** beside **Pending submissions** to inspect them. Changing consent
-clears the queue. A new notice or incompatible protocol stops collection until you
+choose **Review** beside **Pending submissions** to inspect them. Changing permissions
+stops collection and clears unsent records, including any mission in progress.
+Saving unchanged choices or switching between enabled survey frequencies keeps
+pending records. A new notice or incompatible protocol stops collection until you
 consent again. **Don't ask again** silences future survey prompts. To withdraw
 survey permission and clear pending submissions, choose **Stop surveys**.
 

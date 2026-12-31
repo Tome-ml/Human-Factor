@@ -615,7 +615,8 @@ class RuntimeArtifacts(Fixture):
         files = {
             "Scripts/main.lua": b"\x1bLua\x54 HFSubmit HFFrame HFWork HFCombatLayout HFShotConeScale RegisterCustomProperty"
             b" HFSettings W_Options_UE5_C StaticConstructObject"
-            b" MainMenuActor_C W_MainMenu_V3_C W_StandardModal Help improve AI behavior accept 1 join 1"
+            b" MainMenuActor_C W_MainMenu_V3_C W_StandardModal Help improve AI behavior"
+            b" Accept All Save Preferences View Research Notice consent 1 %d %d %d"
             b" Common/W_Popup_Base RichTextStyles/TutorialTextStyle.TutorialTextStyle"
             b" FindPathToLocationSynchronously bRecalculatePathOnBlocked"
             b" MoveToLocation NavigationRaycast GetCurrentPath autonomous"
@@ -656,8 +657,10 @@ class RuntimeArtifacts(Fixture):
             b"Common/W_Popup_Base",
             b"RichTextStyles/TutorialTextStyle.TutorialTextStyle",
             b"Help improve AI behavior",
-            b"accept 1",
-            b"join 1",
+            b"Accept All",
+            b"Save Preferences",
+            b"View Research Notice",
+            b"consent 1 %d %d %d",
         ):
             with self.subTest(marker=marker), self.assertRaisesRegex(ValueError, "Missing native"):
                 artifacts.bundle.check(files["Scripts/main.lua"].replace(marker, b""))

@@ -51,6 +51,7 @@ function Widget:ClearChildren()
     end
 end
 function Widget:ScrollToStart() self.offset = 0 end
+function Widget:ScrollWidgetIntoView(widget) self.last = widget end
 function Widget:SetLabel(label) self.LabelText = label end
 function Widget:SetButtonText(text) self.ButtonLabelText = text end
 function Widget:SetStyle(style) self.style = style.kind end
@@ -302,39 +303,38 @@ os.time = function()
     return now
 end
 local settings = { enabled = 1, social = 1, learning = 1, preset = 0, mode = 0 }
-local enrollment
+local enrollment, failedRead, failedWrite
 local surveys = false
-local checkingJoin = false
+local function report(invite, stats, trials, frequency, message)
+    local member = enrollment ~= nil
+    local pending = enrollment == "pending"
+    local function bit(value) return value and 1 or 0 end
+    return ("approved=%d online=%d busy=%d key=%d archived=1 participating=%d pending=0 "
+        .. "invite=%d statistics=%d experiments=%d surveys=%d frequency=%d "
+        .. "adult=%d muted=0 verifying=%d epoch=%d restore=0 survey=0\n%s"):format(
+        bit(not offline), bit(online), bit(pending), bit(member), bit(member and not pending),
+        bit(invite), stats, trials, bit(frequency > 0), frequency, bit(member), bit(pending),
+        bit(member), message or ""
+    )
+end
+
 HFSettings = function(req)
     calls[req] = (calls[req] or 0) + 1
-    if req == "join 1" then checkingJoin = true end
-    if checkingJoin and (req == "research" or req == "join 1") then
-        return "approved=1 online=0 busy=1 key=0 archived=1 participating=0 pending=0\nChecking availability..."
-    end
+    if req == "research" and failedRead then return "approved=1 pending=0" end
+    local result = ""
     if req:match("^consent ") then
-        assert(online and not enrollment and req == "consent 1 1 0 0")
+        if failedWrite then return nil end
+        if enrollment then
+            assert(req == "consent 1 1 0 5")
+            return "unchanged=1 " .. report(false, 1, 0, 5, "No changes to save.")
+        end
+        assert(req == "consent 1 1 0 0")
         enrollment = "pending"
+        result = "saved=1 "
     end
     if req == "stopSurveys" then surveys = false end
-    if enrollment and (req == "research" or req:match("^consent ") or req == "stopSurveys") then
-        local busy = enrollment == "pending" and "1" or "0"
-        return "approved=1 online=1 key=1 participating="
-            .. (enrollment == "pending" and "0" or "1")
-            .. " statistics=1 experiments=0 "
-            .. (surveys and "surveys=1 frequency=1 " or "surveys=0 frequency=0 ")
-            .. "pending=0 busy="
-            .. busy
-            .. "\n"
-    end
-    if req == "research" then
-        if offline then
-            return "approved=0 online=0 busy=0 key=0 participating=0 frequency=0 pending=0\n"
-                .. "This build is offline. Use the research-enabled player build to join."
-        end
-        local state = online and "1" or "0"
-        return "approved=1 online="
-            .. state
-            .. " busy=0 key=0 archived=1 participating=0 frequency=0 pending=0\n"
+    if req == "check" or req == "research" or req == "stopSurveys" or result ~= "" then
+        return result .. report(false, enrollment and 1 or 0, 0, surveys and 5 or 0)
     end
     local key, n = req:match("^set (%w+) (%d+)$")
     if key then
@@ -473,66 +473,95 @@ for _, pair in ipairs({
     click(pair[1])
     assert(control(pair[2]) and control(pair[1]).selected)
 end
-assert(not calls.check and not find("Research permissions", switcher.active))
-assert(
-    control("Request deletion of submitted data")
-        and not find("Withdraw participation", switcher.active)
-)
-assert(control("Share mission statistics").ButtonLabelText == "Join")
-click("Share mission statistics")
-assert(control("Back").focused and not calls["join 1"])
-click("Learn More")
+local adult = "I am at least 18 and agree to the research notice"
+local trials = "Participate in controlled behavioral experiments"
+local stats = "Share mission statistics"
+local survey = "Post-mission surveys"
+local rate = "Survey frequency"
+local save = "Save Preferences"
+local permissions = "Research permissions"
+assert(not calls.check and control(permissions).ButtonLabelText == "Join")
+assert(control("Request deletion of submitted data") and not find("Withdraw participation", switcher.active))
+click(permissions)
+assert(not control(adult).IsActive and not control(stats).IsActive)
+assert(not control(trials).IsActive and not control(survey).IsActive)
+click(adult)
+click("View Research Notice")
 assert(control("Notice").kind == "W_Header_C" and control("Privacy").kind == "W_Header_C")
 click("Back")
-click("Back")
-assert(not calls.check and not calls["join 1"])
-click("Share mission statistics")
-click("Accept")
-assert(calls["join 1"] == 1 and not find("Share mission statistics", switcher.active))
-checkingJoin = false
-menu.tick()
-assert(control("Share mission statistics").enabled)
+assert(control(adult).IsActive and not calls.check)
+click("Cancel")
 click("Research enrollment")
-assert(not calls.check)
 click("Back")
 assert(not calls.check)
 click("Research enrollment")
 click("Confirm")
-assert(calls.check == 1 and not find("Research permissions", switcher.active))
+assert(calls.check == 1)
 online = true
 local reads = calls.research
 menu.tick()
 assert(calls.research == reads + 1)
 assert(not find("Research enrollment", switcher.active))
-click("Research permissions")
-assert(not control("I am at least 18 and agree to the Notice").IsActive)
-assert(not control("Share mission statistics").IsActive)
-assert(not control("Post-mission surveys").IsActive)
-assert(not control("Participate in controlled behavioral experiments").IsActive)
-click("Survey frequency", 2)
-assert(control("Post-mission surveys").IsActive)
-click("Post-mission surveys")
-assert(control("Survey frequency").ActiveWidgetIndexInternal == 0)
-click("Save consent")
+click(permissions)
+assert(not control(adult).IsActive)
+click(rate, 2)
+assert(control(survey).IsActive)
+click(survey)
+assert(control(rate).ActiveWidgetIndexInternal == 0)
+click(survey)
+assert(control(rate).ActiveWidgetIndexInternal == 1)
+click(rate, 0)
+assert(not control(survey).IsActive)
+click(save)
 assert(not enrollment)
-click("I am at least 18 and agree to the Notice")
-click("Participate in controlled behavioral experiments")
-click("Save consent")
+click(adult)
+click(save)
 assert(not enrollment)
-click("Participate in controlled behavioral experiments")
-control("Share mission statistics"):SetCheckedState(true)
-sendClick(control("Save consent"))
+click(trials)
+click(save)
+assert(not enrollment)
+click(trials)
+control(stats):SetCheckedState(true)
+failedRead = true
+click(save)
+assert(not calls["consent 1 1 0 0"] and control(stats).IsActive)
+failedRead, failedWrite = false, true
+click(save)
+assert(not enrollment and control(stats).IsActive)
+failedWrite = false
+sendClick(control(save))
+sendClick(control(save))
 timer()
-assert(enrollment == "pending" and not control("Research permissions").enabled)
-sendClick(control("Research permissions"))
+assert(enrollment == "pending" and not control(permissions).enabled)
+sendClick(control(permissions))
 timer()
-assert(not find("Save consent", switcher.active))
+assert(not find(save, switcher.active) and control("Retry verification"))
 enrollment = "saved"
+menu.tick()
+assert(control(permissions).enabled and control("Withdraw participation"))
+assert(control("Stop sharing mission statistics") and not find("Stop surveys", switcher.active))
+assert(calls["consent 1 1 0 0"] == 2 and calls.check == 1 and calls.apply == 1)
+click(permissions)
+assert(control(adult).IsActive and control(stats).IsActive and not control(trials).IsActive)
+assert(not control(survey).IsActive and control(rate).ActiveWidgetIndexInternal == 0)
+click(stats)
+click(rate, 1)
+click("Cancel")
 surveys = true
 menu.tick()
-assert(control("Research permissions").enabled)
-assert(control("Stop sharing mission statistics") and control("Withdraw participation"))
-assert(calls["consent 1 1 0 0"] == 1 and calls.check == 1 and calls.apply == 1)
+assert(control("Stop surveys"))
+click(permissions)
+assert(control(stats).IsActive and control(survey).IsActive)
+assert(control(rate).ActiveWidgetIndexInternal == 2)
+click(save)
+assert(calls["consent 1 1 0 5"] == 1 and control(stats).IsActive)
+click("Cancel")
+failedRead = true
+menu.tick()
+assert(not find(permissions, switcher.active) and not find("Withdraw participation", switcher.active))
+failedRead = false
+menu.tick()
+assert(control(permissions).enabled)
 click("Stop surveys")
 assert(not calls.stopSurveys)
 click("Confirm")
@@ -596,18 +625,24 @@ HFCombatLayout = function() return false end
 main.LoginComplete = false
 local solo, invited, accepted, dismissed = true, false, 0, 0
 package.loaded["core/helpers"].singlePlayer = function() return solo end
+local chosen
+enrollment = nil
 HFSettings = function(command)
-    if command == "accept 1" then
+    if command:match("^consent ") then
+        assert(not invited and not enrollment)
         accepted, invited = accepted + 1, true
-        return "busy=1 participating=0\nChecking availability..."
+        chosen, enrollment = command, "pending"
+        local a, b, f = command:match("^consent 1 (%d) (%d) (%d)$")
+        return "saved=1 " .. report(false, tonumber(a), tonumber(b), tonumber(f), "Awaiting verification.")
     elseif command == "decline" then
         dismissed, invited = dismissed + 1, true
-    elseif command == "research" and accepted > 0 then
-        return "busy=0 participating=1 invite=0\nResearch preferences saved."
+        return "saved=1 " .. report(false, 0, 0, 0)
+    elseif command == "research" and enrollment then
+        return report(false, 1, 1, 5, "Research preferences saved.")
     else
         assert(command == "research" or command == "cancel")
     end
-    return invited and "invite=0" or "invite=1"
+    return report(not invited, 0, 0, 0)
 end
 local function waitMenu()
     menu.tick()
@@ -639,8 +674,23 @@ for _, name in ipairs({ "W_ShaderCompilation_C", "W_DLC_Acknowledgement_C", "W_S
     waitMenu()
 end
 dialog.hidden = true
+local function card()
+    return modal.ScrollBox_TextBlock:GetChildAt(1)
+end
+local function choice(label)
+    for i, child in ipairs(card().children) do
+        if child.text and child.text:find("<EmphasisYellow>" .. label .. "</>", 1, true) then
+            return card():GetChildAt(i)
+        end
+    end
+    error(label)
+end
+local function press(label)
+    sendClick(find(label, modal) or choice(label))
+    timer()
+end
 local function show()
-    invited = false
+    invited, enrollment = false, nil
     menu.tick()
     assert(not modal)
     menu.tick()
@@ -654,11 +704,15 @@ local function show()
     assert(popup.ContentSlot:GetChildAt(0) == modal.SB_DescriptionBox)
     assert(modal.SB_DescriptionBox.maxHeight == 520)
     assert(popup.FooterSlot:GetChildAt(0) == modal.btn_Cancel:GetParent())
-    assert(modal.description == content.invitation)
-    assert(modal.description:find("<EmphasisYellow>HUMAN FACTOR</>", 1, true))
-    assert(find("ACCEPT", popup).style == "SimpleButtonStyle_C")
-    assert(find("LEARN MORE", popup).style == modal.btn_Cancel.style)
-    assert(modal.btn_Cancel.ButtonLabelText == "DECLINE" and modal.btn_Cancel.focused)
+    assert(modal.rtxt_Description.hidden and card():GetChildAt(0).text == content.invitation)
+    assert(content.invitation:find("<EmphasisYellow>HUMAN FACTOR</>", 1, true))
+    assert(find("Accept All", popup).style == "SimpleButtonStyle_C")
+    assert(find("View Research Notice", popup).style == modal.btn_Cancel.style)
+    assert(find(save, popup) and modal.btn_Cancel.ButtonLabelText == "Decline" and modal.btn_Cancel.focused)
+    for _, name in ipairs({ adult, stats, trials, survey }) do
+        assert(choice(name).ButtonLabelText == "Off")
+    end
+    assert(choice(rate).ButtonLabelText == "Never")
     main.SettingsButton.focused = false
 end
 local context = { get = function() return modal end }
@@ -693,14 +747,24 @@ blocker = nil
 show()
 menu.tick()
 held = "Gamepad_FaceButton_Bottom"
-sendClick(find("ACCEPT", modal))
+sendClick(find("Accept All", modal))
 timer()
 held = nil
 timer()
 assert(accepted == 0)
-sendClick(find("LEARN MORE", modal))
-timer()
-local details = modal.ScrollBox_TextBlock:GetChildAt(1)
+press("Accept All")
+assert(accepted == 0 and modal.ScrollBox_TextBlock.last.text:find("Confirm your age"))
+press(adult)
+press(save)
+assert(not invited and modal.ScrollBox_TextBlock.last.text:find("Decline"))
+press(trials)
+press(save)
+assert(not invited and modal.ScrollBox_TextBlock.last.text:find("Experiments require"))
+press(rate)
+press(rate)
+assert(choice(survey).ButtonLabelText == "On" and choice(rate).ButtonLabelText == "Every five missions")
+press("View Research Notice")
+local details = card()
 assert(modal.rtxt_Description.hidden and not details.hidden and not invited)
 assert(details:GetChildrenCount() == 4)
 for i, title in ipairs({ "NOTICE", "PRIVACY" }) do
@@ -714,9 +778,9 @@ for i, title in ipairs({ "NOTICE", "PRIVACY" }) do
 end
 onBack(context)
 timer()
-assert(details.hidden and not modal.rtxt_Description.hidden)
-assert(modal.description:find("at least 18 years old", 1, true))
-assert(find("LEARN MORE", modal).focused and not invited)
+assert(choice(adult).ButtonLabelText == "On" and choice(trials).ButtonLabelText == "On")
+assert(choice(rate).ButtonLabelText == "Every five missions")
+assert(find("View Research Notice", modal).focused and not invited)
 onCancel(context)
 timer()
 assert(not modal and dismissed == 1 and main.SettingsButton.focused)
@@ -727,16 +791,35 @@ timer()
 assert(not modal and dismissed == 2 and accepted == 0)
 show()
 timer()
-sendClick(find("ACCEPT", modal))
-sendClick(find("ACCEPT", modal))
+press(adult)
+sendClick(find("Accept All", modal))
+sendClick(find("Accept All", modal))
 timer()
-assert(accepted == 1 and modal.description:find("Checking availability"))
+assert(accepted == 1 and chosen == "consent 1 1 1 5")
+assert(card():GetChildAt(0).text:find("Awaiting verification"))
+enrollment = "saved"
 menu.tick()
-assert(modal.description:find("next eligible mission"))
+assert(card():GetChildAt(0).text:find("Research active"))
 onBack(context)
 timer()
 assert(not timer and not modal and dismissed == 2 and main.SettingsButton.focused)
 waitMenu()
+for _, case in ipairs({
+    { "consent 1 1 0 0", stats },
+    { "consent 1 0 0 1", survey },
+    { "consent 1 0 1 1", trials, rate },
+}) do
+    show()
+    timer()
+    press(adult)
+    for i = 2, #case do press(case[i]) end
+    press(save)
+    assert(chosen == case[1])
+    onBack(context)
+    timer()
+    assert(not modal and not timer)
+    waitMenu()
+end
 world.GetFullName = function() return "FrontEnd" end
 
 -- Selection still needs to work when the native click hook fails

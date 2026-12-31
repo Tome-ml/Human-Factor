@@ -663,7 +663,7 @@ static void exercise(const fs::path &root, const char *program) {
             auto status = study.command("research");
             require(status.contains("invite=1 participating=0") && status.contains("pending=0"));
             require(status.contains("key=0 busy=0 archived=1"));
-            study.command("accept 1");
+            study.command("consent 1 1 0 0");
             wait_for(study, "Research preferences saved.");
             require(study.command("research").contains("statistics=1 experiments=0 surveys=0"));
         }
@@ -700,8 +700,8 @@ static void exercise(const fs::path &root, const char *program) {
             Research study(synthetic);
             study.open(root / "retired");
             require(study.command("research").contains("invite=0 participating=0"));
-            require(study.command("join 0").contains("busy=0"));
-            require(study.command("join 1").contains("busy=1"));
+            require(study.command("consent 0 1 0 0").contains("busy=0"));
+            require(study.command("consent 1 1 0 0").contains("busy=1"));
             wait_for(study, "Research preferences saved.");
             require(study.command("research").contains("participating=1 statistics=1"));
         }
