@@ -27,6 +27,7 @@ jobs:
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: ${{ github.job == 'release' && '0' || '1' }}
           persist-credentials: false
       - &python
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
@@ -152,6 +153,7 @@ jobs:
       group: human-factor-main-releases
       queue: max
     steps:
+      - *checkout
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           artifact-ids: ${{ needs.windows.outputs.artifact }}
@@ -171,22 +173,26 @@ jobs:
 
           echo "$DIGEST  $file" | sha256sum -c -
 
-          releases=$(gh api --paginate "$repo/releases" --jq '.[].tag_name')
+          history="$RUNNER_TEMP/releases.json"
+          gh api --paginate --slurp "$repo/releases?per_page=100" > "$history"
           tags=$(gh api "$repo/git/matching-refs/tags/$tag" --jq '.[].ref')
           head=$(gh api "$repo/git/ref/heads/main" --jq .object.sha)
           if [[ "$head" != "$GITHUB_SHA" ]] ||
-             grep -Fxq "$tag" <<< "$releases" ||
+             jq -e --arg tag "$tag" 'any(.[][]; .tag_name == $tag)' "$history" > /dev/null ||
              grep -Fxq "refs/tags/$tag" <<< "$tags"; then
             echo "::notice::Skipping stale or duplicate release $tag."
             exit 0
           fi
 
+          notes=$(python3 -I "$GITHUB_WORKSPACE/.github/release_notes.py" "$tag" < "$history")
           id=$(gh api "$repo/releases" -f tag_name="$tag" -f target_commitish="$GITHUB_SHA" \
-            -f name="Human Factor $VERSION" -f body="SHA-256 ($file) $DIGEST" \
+            -f name="$tag" -f body="$notes" \
             -F draft=true --jq .id)
           gh api "https://uploads.github.com/$repo/releases/$id/assets?name=$file" \
             -H 'Content-Type: application/zip' --input "$file" --silent
           gh api "$repo/releases/$id" | jq -e --arg name "$file" --arg hash "sha256:$DIGEST" \
-            '.draft and (.assets | length == 1) and
+            --arg tag "$tag" --arg notes "$notes" --arg sha "$GITHUB_SHA" \
+            '.draft and .name == $tag and .tag_name == $tag and .target_commitish == $sha and
+             (.body | gsub("\r\n"; "\n")) == $notes and (.assets | length == 1) and
              .assets[0].name == $name and .assets[0].digest == $hash'
           gh api -X PATCH "$repo/releases/$id" -F draft=false --silent

@@ -65,7 +65,95 @@ class Fixture(unittest.TestCase):
         self.enterContext(patch.dict(os.environ, HF_REPOSITORY=REPO))
 
 
+class ReleaseNotes(Fixture):
+    def setUp(self):
+        super().setUp()
+        self.enterContext(patch.object(build, "ROOT", self.root))
+        self.git = build.git
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.name", "Fixture")
+        self.git("config", "user.email", "test@example.invalid")
+        self.commit("Add an earlier feature")
+        self.git("-c", "tag.gpgSign=false", "tag", "v0.1.10")
+        self.previous = dict(
+            tag_name="v0.1.10",
+            target_commitish=self.git("rev-parse", "HEAD"),
+            draft=False,
+            prerelease=False,
+        )
+
+    def commit(self, subject):
+        self.git("commit", "-q", "--no-gpg-sign", "--allow-empty", "-m", subject)
+
+    def generate(self, pages, *, check=True):
+        env = dict(os.environ, GITHUB_REPOSITORY=REPO, GITHUB_SHA=self.git("rev-parse", "HEAD"))
+        return subprocess.run(
+            [sys.executable, "-I", ROOT / ".github/release_notes.py", "v0.2.0"],
+            cwd=self.root,
+            input=json.dumps(pages),
+            capture_output=True,
+            encoding="utf-8",
+            env=env,
+            check=check,
+        )
+
+    def test_notes_since_latest_published_version(self):
+        self.commit("Add menu settings")
+        self.git("switch", "-qc", "topic")
+        self.commit("Add implementation detail")
+        side = self.git("rev-parse", "HEAD")
+        self.git("-c", "tag.gpgSign=false", "tag", "v0.1.11")
+        self.git("switch", "-q", "main")
+        title = "Merge pull request #2 from topic\n\nFix focus"
+        self.git("merge", "--no-gpg-sign", "--no-ff", "-qm", title, "topic")
+        self.commit("Fix focus (#2)")
+        self.commit("Update UE4SS\n\nResearch: Require opt-in\nBREAKING CHANGE: Remove old API")
+        self.commit("Remove old API")
+        self.commit("Prepare Human Factor 0.2.0")
+        pages = [
+            [
+                self.previous | dict(tag_name="v0.1.9"),
+                self.previous | dict(tag_name="v0.1.11", draft=True),
+                self.previous | dict(tag_name="v0.2.0-rc1", prerelease=True),
+            ],
+            [self.previous],
+        ]
+        self.assertEqual(
+            self.generate(pages).stdout.strip(),
+            "## Added\n- Add menu settings\n\n## Changed\n- Update UE4SS\n\n"
+            "## Fixed\n- Fix focus\n\n## Research\n- Require opt-in\n\n"
+            "## Breaking Changes\n- Remove old API",
+        )
+        unrelated = self.previous | dict(tag_name="v0.1.11", target_commitish=side)
+        self.assertIn("first-parent history", self.generate([[unrelated]], check=False).stderr)
+
+    def test_history_boundaries(self):
+        self.assertEqual(self.generate([[]]).stdout.strip(), "## Added\n- Add an earlier feature")
+        self.commit("Bump version to 0.2.0")
+        self.assertEqual(
+            self.generate([[self.previous]]).stdout.strip(),
+            f"[Full comparison](https://github.com/{REPO}/compare/v0.1.10...v0.2.0)",
+        )
+        self.assertIn(
+            "published revision",
+            self.generate([[self.previous | dict(target_commitish=SHA)]], check=False).stderr,
+        )
+        self.assertIn(
+            "must be newer",
+            self.generate([[self.previous | dict(tag_name="v0.2.1")]], check=False).stderr,
+        )
+
+
 class BuildWorkflow(Fixture):
+    def test_release_uses_notes_and_verifies_the_zip(self):
+        workflow = (ROOT / artifacts.WORKFLOW).read_text(encoding="utf-8")
+        publish = workflow.split("\n  release:\n", 1)[1]
+        self.assertIn("- *checkout", publish)
+        self.assertIn('.github/release_notes.py" "$tag"', publish)
+        self.assertIn('-f name="$tag" -f body="$notes"', publish)
+        self.assertIn("sha256sum -c -", publish)
+        self.assertIn(".assets[0].digest == $hash", publish)
+
     def test_generated_file_survives_failed_replacement(self):
         target = self.root / "receipt.json"
         acquire.write_changed(target, b"old")

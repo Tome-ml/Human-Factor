@@ -167,3 +167,9 @@ for exports.
 Describe what changes for players and link any relevant issues. List your checks,
 distinguishing offline results from in-game observations. Include inspector screenshots
 when helpful. Keep generated builds, recordings and research data out of Git.
+
+GitHub release notes use commit subjects on the first-parent history of `main`
+since the last published stable version. For merged pull requests, the title becomes
+the entry. Describe the player-facing change in the subject. Use `Research:` or
+`BREAKING CHANGE:` on separate lines in the commit body for study changes or
+required upgrade steps.
