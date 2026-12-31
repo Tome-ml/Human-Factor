@@ -682,7 +682,7 @@ for i, title in ipairs({ "NOTICE", "PRIVACY" }) do
     local heading = details:GetChildAt(2 * i - 2)
     local body = details:GetChildAt(2 * i - 1)
     assert(heading.kind == "W_Header_C" and heading.LabelText == title)
-    assert(not heading.bIsButton and not heading.UseDarkStyle)
+    assert(not heading.bIsButton and heading.UseDarkStyle == true)
     assert(body.kind == "RichTextBlock" and body.text == content.notice[i].text)
     assert(body.TextStyleSet == modal.rtxt_Description.TextStyleSet)
     assert(not body.text:find("Ages 18 and up", 1, true))

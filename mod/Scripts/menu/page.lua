@@ -246,7 +246,8 @@ function Page:heading(label)
     local item = self:create(self.headerClass)
     item.LabelText = FText(label)
     item.bIsButton = false
-    if self.kind == "invite" then item.UseDarkStyle = false end
+    -- W_Header uses the light display font on dark backgrounds
+    if self.kind == "invite" then item.UseDarkStyle = true end
     local gap = self.root:GetChildrenCount() > 0 and 20 or 0
     self.root:AddChild(item):SetPadding(spacing(gap, 10, 0))
     item:SetLabel(FText(label))
