@@ -221,11 +221,24 @@ static void exercise(const fs::path &root) {
         auto previous = saved;
         previous["profile"]["version"]["semblance"] = "0.6.2";
         previous["inProgress"]["semblance"] = "0.6.2";
+        previous["queue"].push_back(
+            {{"created", std::time(nullptr)}, {"record", previous["inProgress"]}});
         store_private(root / "previous" / file, previous);
         Research study(synthetic);
+        offline = false;
         study.open(root / "previous");
+        wait_for(study, "Withdrawal confirmed.");
         auto status = study.command("research");
         require(status.contains("participating=0") && status.contains("pending=0"));
+        study.command("check");
+        wait_for(study, "online=1");
+        require(study.command("consent 1 1 0 0").contains("participating=0"));
+        study.command("delete");
+        wait_for(study, "key=0");
+        study.command("consent 1 1 0 0");
+        wait_for(study, "Research preferences saved.");
+        require(study.command("research").contains("participating=1"));
+        offline = true;
     }
     for (auto permission : {"statistics", "experiments"}) {
         auto restricted = root / permission;

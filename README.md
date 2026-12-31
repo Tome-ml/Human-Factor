@@ -53,6 +53,13 @@ If `gameplay.json` is missing, Human Factor imports the SWAT mode from `autonomy
 A missing `autonomy.txt` selects Autonomous. An invalid or unreadable one selects
 Player-directed.
 
+**Research participants** need to opt in again when upgrading from Semblance 0.6.2
+to 0.9.1, even though Human Factor stays at 0.2.0. The upgrade clears pending
+submissions and queues withdrawal. Use a research-enabled build and wait for
+**Withdrawal confirmed**. Before you [join again](#research), either request deletion
+of earlier submissions and wait for confirmation or delete only your local research
+data. Removing the local key prevents later deletion requests for those submissions.
+
 ### Uninstall
 
 Close the game and remove the PAK and mod folder.
