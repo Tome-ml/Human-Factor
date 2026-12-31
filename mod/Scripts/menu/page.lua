@@ -246,6 +246,7 @@ function Page:heading(label)
     local item = self:create(self.headerClass)
     item.LabelText = FText(label)
     item.bIsButton = false
+    if self.kind == "invite" then item.UseDarkStyle = false end
     local gap = self.root:GetChildrenCount() > 0 and 20 or 0
     self.root:AddChild(item):SetPadding(spacing(gap, 10, 0))
     item:SetLabel(FText(label))
@@ -536,11 +537,28 @@ local function mountNotice(self, text, cancel)
     assert(popup.ContentSlot:SetContent(body):IsValid())
     assert(popup.FooterSlot:SetContent(footer):IsValid())
     modal.btn_Cancel:SetStyle(self.actionStyle)
+    wrapper:HideRedLine()
     wrapper.BackgroundContainer:SetVisibility(1)
     assert(wrapper.PageContent:SetContent(popup):IsValid())
     modal:SetVisibility(0)
     wrapper:SetVisibility(0)
     self.open = true
+end
+
+local function mountDetails(self, sections)
+    local description = self.host.rtxt_Description
+    self.headerClass = class("Common/W_Header")
+    self.root = self:make("VerticalBox")
+    for _, section in ipairs(sections) do
+        self:heading(section.title:upper())
+        local body = self:make("RichTextBlock")
+        body.TextStyleSet = description.TextStyleSet
+        body.WrapTextAt = description.WrapTextAt
+        body.AutoWrapText = true
+        body:SetText(FText(section.text))
+        assert(self.root:AddChild(body):IsValid())
+    end
+    assert(self.host.ScrollBox_TextBlock:AddChild(self.root):IsValid())
 end
 
 function Page:present(text, cancel, back, actions, focus)
@@ -551,7 +569,11 @@ function Page:present(text, cancel, back, actions, focus)
     end
     self.buttons, self.clicks, self.actions = {}, {}, {}
     self.armed, self.cancel, self.back = false, false, back
-    modal:SetDescriptionText(FText(text))
+    local details = type(text) == "table"
+    if details and not self.root then mountDetails(self, text) end
+    if self.root then self.root:SetVisibility(details and 4 or 1) end
+    modal.rtxt_Description:SetVisibility(details and 1 or 3)
+    if not details then modal:SetDescriptionText(FText(text)) end
     modal.ScrollBox_TextBlock:ScrollToStart()
     modal.btn_Cancel:SetButtonText(FText(cancel))
     self.group:SetVisibility(actions and 4 or 1)

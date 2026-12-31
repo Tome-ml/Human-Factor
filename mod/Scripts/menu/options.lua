@@ -123,8 +123,12 @@ local function details(view, page)
         )
         view:text("Choose Review beside Pending submissions to see what is waiting to upload.")
     else
-        if page ~= "privacy" then view:text(content.information) end
-        if page ~= "information" then view:text(content.privacy) end
+        for _, section in ipairs(content.notice) do
+            if page == section.page or page == "consent" or page == "notice" then
+                view:heading(section.title)
+                view:text(section.text)
+            end
+        end
         if page == "consent" then consent(view) end
     end
     local function back()
@@ -368,7 +372,7 @@ local function invitation(view, status, focus)
         invitation(view, read("accept 1"))
     end
     local function learn()
-        view:present(content.information .. "\n\n" .. content.privacy, "BACK", function()
+        view:present(content.notice, "BACK", function()
             invitation(view, nil, "LEARN MORE")
         end)
     end

@@ -133,6 +133,10 @@ function Widget:SetVisibility(value) self.hidden = value == 1 end
 function Widget:SetToolTipText(text) self.tip = text end
 function Widget:SetAutoWrapText() end
 function Widget:SetMaxDesiredHeight(height) self.maxHeight = height end
+function Widget:HideRedLine()
+    assert(self.kind == "W_PageWrapper_C")
+    self.redLineHidden = true
+end
 function Widget:SetPadding() end
 function Widget:SetSize(size) assert(size.SizeRule == 1 and size.Value == 1) end
 function Widget:SetUserFocus() self.focused = true end
@@ -236,6 +240,7 @@ function library:Create(owner, class, player)
         w.owner = player
         local wrapper, panel = new("W_PageWrapper_C"), new("Overlay")
         w.W_PageWrapper = wrapper
+        w.WidgetTree = { RootWidget = wrapper }
         w:AddChild(wrapper)
         wrapper.PageContent, wrapper.BackgroundContainer = new("NamedSlot"), new("Overlay")
         wrapper:AddChild(wrapper.PageContent)
@@ -456,6 +461,7 @@ assert(control("Participation") and control("Research information"))
 assert(not find("Apply", switcher.active) and not find("Cancel", switcher.active))
 assert(not find("Share mission statistics", switcher.active))
 click("Research information")
+assert(control("Notice").kind == "W_Header_C" and not find("Privacy", switcher.active))
 click("Back")
 offline = false
 for _, pair in ipairs({
@@ -476,6 +482,7 @@ assert(control("Share mission statistics").ButtonLabelText == "Join")
 click("Share mission statistics")
 assert(control("Back").focused and not calls["join 1"])
 click("Learn More")
+assert(control("Notice").kind == "W_Header_C" and control("Privacy").kind == "W_Header_C")
 click("Back")
 click("Back")
 assert(not calls.check and not calls["join 1"])
@@ -616,6 +623,7 @@ local function show()
     local popup = wrapper.PageContent:GetChildAt(0)
     assert(popup.kind == "W_Popup_Base_C")
     assert(not popup.bIsModal and not popup.bSupportsActivationFocus)
+    assert(wrapper.redLineHidden)
     assert(wrapper.BackgroundContainer.hidden and not wrapper.bUseFixedAspect)
     assert(popup.UpperSlot.hidden and popup.UpperSlot:GetChildrenCount() == 0)
     assert(popup.ContentSlot:GetChildAt(0) == modal.SB_DescriptionBox)
@@ -667,9 +675,22 @@ timer()
 assert(accepted == 0)
 sendClick(find("LEARN MORE", modal))
 timer()
-assert(modal.description:find(content.privacy, 1, true) and not invited)
+local details = modal.ScrollBox_TextBlock:GetChildAt(1)
+assert(modal.rtxt_Description.hidden and not details.hidden and not invited)
+assert(details:GetChildrenCount() == 4)
+for i, title in ipairs({ "NOTICE", "PRIVACY" }) do
+    local heading = details:GetChildAt(2 * i - 2)
+    local body = details:GetChildAt(2 * i - 1)
+    assert(heading.kind == "W_Header_C" and heading.LabelText == title)
+    assert(not heading.bIsButton and not heading.UseDarkStyle)
+    assert(body.kind == "RichTextBlock" and body.text == content.notice[i].text)
+    assert(body.TextStyleSet == modal.rtxt_Description.TextStyleSet)
+    assert(not body.text:find("Ages 18 and up", 1, true))
+end
 onBack(context)
 timer()
+assert(details.hidden and not modal.rtxt_Description.hidden)
+assert(modal.description:find("at least 18 years old", 1, true))
 assert(find("LEARN MORE", modal).focused and not invited)
 onCancel(context)
 timer()

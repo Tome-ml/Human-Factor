@@ -184,9 +184,8 @@ Participation is optional. You can withdraw at any time through the Human Factor
 
 By accepting, you confirm that you are <EmphasisYellow>at least 18 years old</>.]]
 
-local information = [[Tome.ml research | Notice | Ages 18 and up
-
-We study whether characters feel more realistic when they learn from earlier outcomes. All gameplay features work offline. You can say no or leave at any time.
+local information =
+    [[We study whether characters feel more realistic when they learn from earlier outcomes. All gameplay features work offline. You can say no or leave at any time.
 
 Mission statistics include the map, time played, outcome and settings. We count observed character responses, officer tasks and movement. We also record reported SWAT deaths at scoring. We measure how often the model's predictions match later events.
 
@@ -196,9 +195,8 @@ Controlled experiments are a separate choice. Selected missions use standard set
 
 Tome.ml researchers may compare results and publish group findings. Ratings are optional. There is no reward or penalty for participating.]]
 
-local privacy = [[Privacy | Notice
-
-Records are pseudonymous. A random ID links your contributions. We exclude names, account IDs, chat, audio, images, hardware details, save files and replays. We do not ask for your date of birth.
+local privacy =
+    [[Records are pseudonymous. A random ID links your contributions. We exclude names, account IDs, chat, audio, images, hardware details, save files and replays. We do not ask for your date of birth.
 
 Windows protects a private key and up to 24 pending records in your local HumanFactor Research folder. Pending records expire after 30 days or 12 failed uploads. We send them by HTTPS to research.tome.ml. Cloudflare processes your IP address to deliver requests. The study keeps no IP log.
 
@@ -250,7 +248,9 @@ return {
     pages = pages,
     reason = reason,
     invitation = invitation,
-    information = information,
-    privacy = privacy,
+    notice = {
+        { page = "information", title = "Notice", text = information },
+        { page = "privacy", title = "Privacy", text = privacy },
+    },
     questions = questions,
 }
