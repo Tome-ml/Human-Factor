@@ -616,6 +616,7 @@ class RuntimeArtifacts(Fixture):
             "Scripts/main.lua": b"\x1bLua\x54 HFSubmit HFFrame HFWork HFCombatLayout HFShotConeScale RegisterCustomProperty"
             b" HFSettings W_Options_UE5_C StaticConstructObject"
             b" MainMenuActor_C W_MainMenu_V3_C W_StandardModal Help improve AI behavior accept 1 join 1"
+            b" Common/W_Popup_Base RichTextStyles/TutorialTextStyle.TutorialTextStyle"
             b" FindPathToLocationSynchronously bRecalculatePathOnBlocked"
             b" MoveToLocation NavigationRaycast GetCurrentPath autonomous"
             b" SWAT command hooks GiveCollectEvidenceCommand GiveRestrainCommand"
@@ -652,6 +653,8 @@ class RuntimeArtifacts(Fixture):
             b"MainMenuActor_C",
             b"W_MainMenu_V3_C",
             b"W_StandardModal",
+            b"Common/W_Popup_Base",
+            b"RichTextStyles/TutorialTextStyle.TutorialTextStyle",
             b"Help improve AI behavior",
             b"accept 1",
             b"join 1",

@@ -126,6 +126,8 @@ def check(blob, development=False):
         b"MainMenuActor_C",
         b"W_MainMenu_V3_C",
         b"W_StandardModal",
+        b"Common/W_Popup_Base",
+        b"RichTextStyles/TutorialTextStyle.TutorialTextStyle",
         b"Help improve AI behavior",
         b"accept 1",
         b"join 1",

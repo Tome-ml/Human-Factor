@@ -121,11 +121,18 @@ function Widget:RemoveFromParent()
     end
     error("missing child")
 end
-function Widget:SetContent(child) return self:AddChild(child) end
-function Widget:SetText(text) self.text = text end
+function Widget:SetContent(child)
+    self:ClearChildren()
+    return self:AddChild(child)
+end
+function Widget:SetText(text)
+    if self.kind == "TextBlock" then assert(not text:find("<EmphasisYellow>", 1, true)) end
+    self.text = text
+end
 function Widget:SetVisibility(value) self.hidden = value == 1 end
 function Widget:SetToolTipText(text) self.tip = text end
 function Widget:SetAutoWrapText() end
+function Widget:SetMaxDesiredHeight(height) self.maxHeight = height end
 function Widget:SetPadding() end
 function Widget:SetSize(size) assert(size.SizeRule == 1 and size.Value == 1) end
 function Widget:SetUserFocus() self.focused = true end
@@ -134,6 +141,8 @@ function Widget:HasUserFocusedDescendants() return false end
 function Widget:IsInputKeyDown(key) return key.KeyName:ToString() == held end
 function Widget:AddToViewport(order)
     assert(not modal and order == 1 and self.ShowCancelButton and not self.ShowOkButton)
+    assert(self.rtxt_Description.TextStyleSet.kind == "TutorialTextStyle")
+    assert(self.rtxt_Description.Justification == 0 and self.rtxt_Description.WrapTextAt == 420)
     modal = self
 end
 function Widget:SetDescriptionText(text) self.description = text end
@@ -216,17 +225,38 @@ switcher:SetActiveWidget(game)
 header:SetHeaderNavSelection(FName("game"))
 local library = new("Library")
 function library:Create(owner, class, player)
-    assert(owner == host or owner == main or owner == modal)
+    if class.kind == "W_Popup_Base_C" then
+        assert(owner.kind == "W_StandardModal_C" and not modal)
+    else
+        assert(owner == host or owner == main or owner == modal)
+    end
     assert(player == (owner == main and main.controller or owner:GetOwningPlayer()))
     local w = new(class.kind)
     if w.kind == "W_StandardModal_C" then
         w.owner = player
-        w.WidgetTree = { RootWidget = new("Overlay") }
+        local wrapper, panel = new("W_PageWrapper_C"), new("Overlay")
+        w.W_PageWrapper = wrapper
+        w:AddChild(wrapper)
+        wrapper.PageContent, wrapper.BackgroundContainer = new("NamedSlot"), new("Overlay")
+        wrapper:AddChild(wrapper.PageContent)
+        wrapper.PageContent:SetContent(panel)
+        w.SB_DescriptionBox = new("SizeBox")
         w.rtxt_Description, w.ScrollBox_TextBlock = new("RichTextBlock"), new("ScrollBox")
+        w.ScrollBox_TextBlock:AddChild(w.rtxt_Description)
+        w.SB_DescriptionBox:SetContent(w.ScrollBox_TextBlock)
+        panel:AddChild(w.SB_DescriptionBox)
         w.btn_Cancel, w.btn_Ok = new("Cancel"), new("OK")
-        local group = new("HorizontalBox")
+        local group, footer = new("HorizontalBox"), new("VerticalBox")
         group:AddChild(w.btn_Ok)
-        w:AddChild(group)
+        footer:AddChild(group)
+        footer:AddChild(w.btn_Cancel)
+        panel:AddChild(footer)
+    elseif w.kind == "W_Popup_Base_C" then
+        w.bIsModal, w.bSupportsActivationFocus = true, true
+        for _, name in ipairs({ "UpperSlot", "ContentSlot", "FooterSlot" }) do
+            w[name] = new("NamedSlot")
+            w:AddChild(w[name])
+        end
     elseif w.kind == "W_OptionsContainer_UE5_C" then
         w.SettingsContent = new("NamedSlot")
     elseif w.kind == "W_OnOffButton_C" then
@@ -582,10 +612,20 @@ local function show()
     menu.tick()
     assert(not modal)
     menu.tick()
-    assert(modal.TitleBar == "HUMAN FACTOR" and modal.description == content.invitation)
-    assert(find("ACCEPT", modal).style == "DefaultButtonStyle_C")
+    local wrapper = modal.W_PageWrapper
+    local popup = wrapper.PageContent:GetChildAt(0)
+    assert(popup.kind == "W_Popup_Base_C")
+    assert(not popup.bIsModal and not popup.bSupportsActivationFocus)
+    assert(wrapper.BackgroundContainer.hidden and not wrapper.bUseFixedAspect)
+    assert(popup.UpperSlot.hidden and popup.UpperSlot:GetChildrenCount() == 0)
+    assert(popup.ContentSlot:GetChildAt(0) == modal.SB_DescriptionBox)
+    assert(modal.SB_DescriptionBox.maxHeight == 520)
+    assert(popup.FooterSlot:GetChildAt(0) == modal.btn_Cancel:GetParent())
+    assert(modal.description == content.invitation)
+    assert(modal.description:find("<EmphasisYellow>HUMAN FACTOR</>", 1, true))
+    assert(find("ACCEPT", popup).style == "SimpleButtonStyle_C")
+    assert(find("LEARN MORE", popup).style == modal.btn_Cancel.style)
     assert(modal.btn_Cancel.ButtonLabelText == "DECLINE" and modal.btn_Cancel.focused)
-    assert(modal.Size.X == 900 and modal.Size.Y == 700)
     main.SettingsButton.focused = false
 end
 local context = { get = function() return modal end }

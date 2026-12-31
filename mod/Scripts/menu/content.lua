@@ -173,15 +173,16 @@ local function reason(values, key)
     end
 end
 
-local invitation = [[Help improve AI behavior
+local invitation = [[<EmphasisYellow>HUMAN FACTOR</>
+Help improve AI behavior
 
 Tome.ml is studying how machine learning affects the realism of characters in Ready or Not.
 
-By participating, you agree to share pseudonymous gameplay statistics for research. A random ID links your missions. We do not collect personal account information, voice recordings or chat messages.
+By participating, you agree to share <EmphasisYellow>pseudonymous gameplay statistics</> for research. A random ID links your missions. We do not collect personal account information, voice recordings or chat messages.
 
 Participation is optional. You can withdraw at any time through the Human Factor settings.
 
-By accepting, you confirm that you are at least 18 years old.]]
+By accepting, you confirm that you are <EmphasisYellow>at least 18 years old</>.]]
 
 local information = [[Tome.ml research | Notice | Ages 18 and up
 

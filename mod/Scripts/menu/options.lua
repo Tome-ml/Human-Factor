@@ -84,7 +84,7 @@ local function details(view, page)
     view.status = nil
     view:clear()
     if page == "join" then
-        view:text(content.invitation)
+        view:text((content.invitation:gsub("<[^>]+>", "")))
         view:toolbar({
             { "Back", function() draw(view) end },
             { "Learn More", function() details(view, "notice") end },

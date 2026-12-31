@@ -488,7 +488,7 @@ function Page.notice(menu, owner)
         previous = previous,
         library = library,
         buttonClass = class("Common/W_Button"),
-        actionStyle = class("Styles/Buttons/DefaultButtonStyle"),
+        actionStyle = class("Styles/Buttons/SimpleButtonStyle"),
         inputs = {},
         classes = {},
         style = {},
@@ -501,28 +501,51 @@ function Page.notice(menu, owner)
     return self
 end
 
+local function mountNotice(self, text, cancel)
+    local modal = self.host
+    local layout = StaticFindObject("/Script/UMG.Default__WidgetLayoutLibrary")
+    local size = layout:GetViewportSize(self.menu)
+    local scale = layout:GetViewportScale(self.menu)
+    assert(scale > 0 and size.X > 0 and size.Y > 0)
+
+    -- Use the DLC notice's panel without running its purchase acknowledgement logic
+    local popup = self:create(class("Common/W_Popup_Base"))
+    local styles = StaticFindObject(base .. "RichTextStyles/TutorialTextStyle.TutorialTextStyle")
+    assert(styles and styles:IsValid(), "Missing notice text styles")
+    popup.bIsModal, popup.bSupportsActivationFocus = false, false
+    popup.UpperSlot:SetVisibility(1)
+    local wrapper = modal.W_PageWrapper
+    wrapper.bUseFixedAspect = false
+    modal.ModalDescription = FText(text)
+    modal.CancelButtonText = FText(cancel)
+    modal.ShowOkButton, modal.ShowApplyButton, modal.ShowCancelButton = false, false, true
+    local description = modal.rtxt_Description
+    description.TextStyleSet = styles
+    description.Justification = 0
+    -- W_Popup_Base has a 460-unit card with 20 units of padding on either side
+    description.WrapTextAt = 420
+    modal:AddToViewport(1)
+    modal:ActivateWidget()
+
+    -- Keep the modal's input bindings and move its controls after Blueprint construction
+    local body, footer = modal.SB_DescriptionBox, modal.btn_Cancel:GetParent()
+    self.group = modal.btn_Ok:GetParent()
+    body:RemoveFromParent()
+    footer:RemoveFromParent()
+    body:SetMaxDesiredHeight(math.min(520, size.Y / scale * 0.65))
+    assert(popup.ContentSlot:SetContent(body):IsValid())
+    assert(popup.FooterSlot:SetContent(footer):IsValid())
+    modal.btn_Cancel:SetStyle(self.actionStyle)
+    wrapper.BackgroundContainer:SetVisibility(1)
+    assert(wrapper.PageContent:SetContent(popup):IsValid())
+    modal:SetVisibility(0)
+    wrapper:SetVisibility(0)
+    self.open = true
+end
+
 function Page:present(text, cancel, back, actions, focus)
     local modal = self.host
-    if not self.open then
-        local layout = StaticFindObject("/Script/UMG.Default__WidgetLayoutLibrary")
-        local size = layout:GetViewportSize(self.menu)
-        local scale = layout:GetViewportScale(self.menu)
-        assert(scale > 0 and size.X > 0 and size.Y > 0)
-        local width = math.min(900, size.X / scale * 0.88)
-        modal.Size = { X = width, Y = math.min(700, size.Y / scale * 0.9) }
-        modal.TitleBar = FText("HUMAN FACTOR")
-        modal.ModalDescription = FText(text)
-        modal.CancelButtonText = FText(cancel)
-        modal.ShowOkButton, modal.ShowApplyButton, modal.ShowCancelButton = false, false, true
-        modal.rtxt_Description.WrapTextAt = width - 100
-        modal:AddToViewport(1)
-        modal:ActivateWidget()
-        -- Keep the full viewport hit-testable while CommonUI owns focus
-        modal:SetVisibility(0)
-        modal.WidgetTree.RootWidget:SetVisibility(0)
-        self.group = modal.btn_Ok:GetParent()
-        self.open = true
-    end
+    if not self.open then mountNotice(self, text, cancel) end
     for _, button in ipairs(self.actions) do
         button.widget:RemoveFromParent()
     end
