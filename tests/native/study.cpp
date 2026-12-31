@@ -221,12 +221,12 @@ static void crash_after_checkpoint(const fs::path &root) {
     study.begin(world, defaults(), true);
     require(study.measuring);
     study.metrics.observe({{"event", "snapshot"}, {"seq", 1}, {"gameSeconds", 2}});
-    study.metrics.observe({{"event", "character"}, {"seq", 2}, {"gameSeconds", 3},
-                           {"id", 1}, {"role", "civilian"}});
-    study.metrics.observe({{"event", "encounter"}, {"seq", 3}, {"gameSeconds", 4},
-                           {"id", 1}, {"role", "civilian"}});
-    study.metrics.observe({{"event", "settled"}, {"seq", 4}, {"gameSeconds", 5},
-                           {"id", 1}, {"role", "civilian"}});
+    study.metrics.observe(
+        {{"event", "character"}, {"seq", 2}, {"gameSeconds", 3}, {"id", 1}, {"role", "civilian"}});
+    study.metrics.observe(
+        {{"event", "encounter"}, {"seq", 3}, {"gameSeconds", 4}, {"id", 1}, {"role", "civilian"}});
+    study.metrics.observe(
+        {{"event", "settled"}, {"seq", 4}, {"gameSeconds", 5}, {"id", 1}, {"role", "civilian"}});
     study.metrics.counts["forecasts"] = 1;
     study.metrics.resolved(.7, true, false);
     study.command("move");
@@ -308,13 +308,19 @@ static void recovery(const fs::path &root, const char *program) {
         auto during = read_private(root / file);
         require(during.at("inProgress").at("durationMs") == 5000);
         require(during.at("queue").size() == 1);
+        study.command("sample 6 1");
+        study.end();
+        study.flush_pending();
+        auto closed = read_private(root / file);
+        require(!closed.contains("inProgress") && closed.at("queue").size() == 2);
+        const auto &last = closed.at("queue").back().at("record");
+        require(last.at("id") == during.at("inProgress").at("id"));
+        require(last.at("durationMs") == 6000 && last.at("swatKilled") == 1);
         hold_upload = false;
         wait_for(study, "pending=0");
-        require(submissions == 1);
+        require(submissions == 2);
         submissions = 0;
         offline = true;
-        study.end();
-        study.command("clear");
         for (int i = 0; i < 3; ++i) {
             study.begin(world, defaults(), true);
             study.metrics.observe({{"event", "snapshot"}, {"seq", 1}, {"gameSeconds", 0}});

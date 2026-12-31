@@ -198,7 +198,8 @@ static bool valid_checkpoint(const Json &row, const Json &profile) {
     for (const auto &key : schema["intervals"]) {
         const auto &pair = field(times, key.get<string>());
         if (!pair.is_array() || pair.size() != 2 || !bounded(pair[0]) ||
-            (pair[0] == 0 ? !pair[1].is_null() : !bounded(pair[1], pair[0].get<int64_t>() * 86'400'000)))
+            (pair[0] == 0 ? !pair[1].is_null()
+                          : !bounded(pair[1], pair[0].get<int64_t>() * 86'400'000)))
             return false;
     }
     int resolved = 0;
@@ -212,10 +213,14 @@ static bool valid_checkpoint(const Json &row, const Json &profile) {
         resolved += int(n);
     }
     return resolved == counts["direct"].get<int>() + counts["witnessed"].get<int>() &&
-           resolved <= counts["forecasts"] && counts["verifiedOrders"] <= counts["automaticOrders"] &&
-           counts["evidence"].get<int>() + counts["restraints"].get<int>() <= counts["verifiedOrders"] &&
-           counts["rejectedMoves"] <= counts["moves"] && counts["visitedSites"] <= counts["knownSites"] &&
-           counts["restoredProgress"] <= counts["recoveries"] && counts["recoveries"] <= counts["stalls"];
+           resolved <= counts["forecasts"] &&
+           counts["verifiedOrders"] <= counts["automaticOrders"] &&
+           counts["evidence"].get<int>() + counts["restraints"].get<int>() <=
+               counts["verifiedOrders"] &&
+           counts["rejectedMoves"] <= counts["moves"] &&
+           counts["visitedSites"] <= counts["knownSites"] &&
+           counts["restoredProgress"] <= counts["recoveries"] &&
+           counts["recoveries"] <= counts["stalls"];
 }
 
 void Research::recover() {

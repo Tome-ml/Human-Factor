@@ -61,6 +61,7 @@ class Mod final : public RC::CppUserModBase {
         if (current == this) {
             current = nullptr;
             reset_study();
+            study.flush_pending();
         }
     }
     std::chrono::steady_clock::time_point retry_after{};
