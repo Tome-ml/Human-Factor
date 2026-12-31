@@ -24,13 +24,17 @@ static Json empty_state() {
 }
 
 static bool participating(const Json &profile) {
-    return field(profile, "withdrawn") == false && field(profile, "version") == versions() &&
-           text(profile, "participant").size() == 32 && text(profile, "secret").size() == 64 &&
-           text(profile, "revision").size() == 32 && field(profile, "statistics").is_boolean() &&
-           field(profile, "surveys").is_boolean() && field(profile, "experiments").is_boolean();
+    return field(profile, "withdrawn") == false && field(profile, "adult") == true &&
+           field(profile, "version") == versions() && text(profile, "participant").size() == 32 &&
+           text(profile, "secret").size() == 64 && text(profile, "revision").size() == 32 &&
+           field(profile, "statistics").is_boolean() && field(profile, "surveys").is_boolean() &&
+           field(profile, "experiments").is_boolean();
 }
 
 static bool permitted(const Json &profile, const Json &record) {
+    for (const auto &[key, value] : versions().items())
+        if (field(record, key) != value)
+            return false;
     auto &kind = text(record, "kind");
     const auto &arm = text(record, "condition");
     return participating(profile) && field(record, "participant") == profile["participant"] &&
@@ -52,7 +56,7 @@ void Research::open(const std::filesystem::path &root) {
             return;
 #endif
         auto loaded = read_private(file);
-        if (!loaded.is_null()) {
+        if (!loaded.is_null() || std::filesystem::exists(file)) {
             if (!loaded.is_object() || !loaded.at("queue").is_array() ||
                 loaded.at("queue").size() > capacity || !loaded.at("profile").is_object())
                 throw std::invalid_argument("local data");
@@ -69,12 +73,17 @@ void Research::open(const std::filesystem::path &root) {
             } else if (removing) {
                 if (not_withdrawn)
                     revoke(action);
-            } else if (not_withdrawn && field(profile, "version") != versions()) {
+            } else if (not_withdrawn && (field(profile, "version") != versions() ||
+                                         field(state, "notice") != versions()["consent"])) {
                 revoke("withdraw");
                 message = "Terms changed. Participation has stopped.";
             } else if ((updating || not_withdrawn) && !participating(profile)) {
                 revoke("");
                 message = "Local consent is incomplete. Sharing has stopped.";
+            }
+            if (updating && !state["queue"].empty()) {
+                state["queue"].clear();
+                changed = true;
             }
             if (state.contains("inProgress")) {
                 if (state["action"] == "" && text(state["inProgress"], "kind") == "mission" &&
@@ -88,6 +97,7 @@ void Research::open(const std::filesystem::path &root) {
         state = empty_state();
         state["invited"] = true;
         message = "Local research data is unreadable. The deletion key may be lost.";
+        return;
     }
     thread = std::jthread([this] { process(); });
 }
@@ -128,8 +138,8 @@ Json Research::begin(const string &world, const Json &ordinary, bool compatible)
 #ifndef HF_RESEARCH_APPROVED
     compatible = false;
 #endif
-    if (!compatible || !thread.joinable() || ordinary["enabled"] != 1 || state["action"] != "" ||
-        !participating(profile))
+    if (!compatible || !thread.joinable() || ordinary["enabled"] != 1 || confirming ||
+        state["action"] != "" || !participating(profile))
         return ordinary;
     const auto &map = resolve(world);
     if (!map.is_array() || !has(tables()["research"]["missions"], map[0].get<string>()))
@@ -239,6 +249,7 @@ void Research::end() {
 }
 
 void Research::cancel_pending() {
+    probe = joining = confirming = false;
     restore = restore || controlled;
     controlled = measuring = false;
     mission = survey = nullptr;
@@ -260,7 +271,7 @@ void Research::revoke(const string &action) {
 
 string Research::status() const {
     const auto &profile = state.at("profile");
-    bool active = participating(profile);
+    bool active = !confirming && state["action"] == "" && participating(profile);
     auto flag = [&](const char *name) { return int(active && profile.value(name, false)); };
     bool online = available > std::time(nullptr);
     bool approved = false;
@@ -269,12 +280,13 @@ string Research::status() const {
 #endif
     std::ostringstream out;
     out << "approved=" << approved << " online=" << online
-        << " invite=" << (approved && online && state["invited"] == false && profile.empty())
+        << " invite=" << (approved && !probe && state["invited"] == false && profile.empty())
         << " participating=" << active << " statistics=" << flag("statistics")
         << " experiments=" << flag("experiments") << " surveys=" << flag("surveys")
         << " frequency=" << state["frequency"] << " pending=" << state["queue"].size()
         << " survey=" << !survey.is_null() << " restore=" << restore.load()
-        << " key=" << !profile.empty() << " busy=" << (state["action"] != "") << "\n";
+        << " key=" << !profile.empty() << " busy=" << (probe || confirming || state["action"] != "")
+        << "\n";
     if (!message.empty())
         out << message << " ";
     else if (online && profile.empty())
@@ -294,14 +306,12 @@ string Research::status() const {
     return std::move(out).str();
 }
 
-void Research::consent(std::istream &in) {
+void Research::consent(int adult, int stats, int trials, int frequency) {
     auto &profile = state["profile"];
-    int adult, stats, trials, frequency;
-    if (!(in >> adult >> stats >> trials >> frequency) || adult != 1 ||
-        (stats != 0 && stats != 1) || (trials != 0 && trials != 1) ||
-        (frequency != 0 && frequency != 1 && frequency != 5) || (trials && !stats && !frequency) ||
-        available <= std::time(nullptr) || state["action"] != "" ||
-        (!profile.empty() && !participating(profile)))
+    if (probe || confirming || adult != 1 || (stats != 0 && stats != 1) ||
+        (trials != 0 && trials != 1) || (frequency != 0 && frequency != 1 && frequency != 5) ||
+        (trials && !stats && !frequency) || available <= std::time(nullptr) ||
+        state["action"] != "" || (!profile.empty() && !participating(profile)))
         return;
     bool first = profile.empty();
     auto next = profile;
@@ -313,12 +323,14 @@ void Research::consent(std::istream &in) {
     next["previous"] = text(profile, "revision");
     next["revision"] = random_hex(16);
     next["version"] = versions();
+    next["adult"] = true;
     next["statistics"] = bool(stats);
     next["experiments"] = bool(trials);
     next["surveys"] = frequency != 0;
     next["withdrawn"] = false;
     cancel_pending();
     profile = std::move(next);
+    state["notice"] = versions()["consent"];
     state["eligible"] = 0;
     state["frequency"] = frequency;
     state["action"] = first ? "enroll" : "consent";
@@ -361,19 +373,26 @@ string Research::command(const string &request) {
             finish(result);
             measuring = false;
         }
-    } else if (op == "check") {
+    } else if (op == "check" || request == "accept 1") {
 #ifdef HF_RESEARCH_APPROVED
-        if (thread.joinable()) {
+        if (thread.joinable() && !probe && !confirming && state["action"] == "" &&
+            (op == "check" || (profile.empty() && state["invited"] == false))) {
+            joining = op == "accept";
+            if (joining) {
+                state["invited"] = true;
+                save();
+            }
             probe = true;
+            available = 0;
             message = "Checking availability...";
             wake.notify_one();
         }
 #endif
-    } else if (op == "decline") {
+    } else if (op == "decline" && profile.empty() && !joining) {
         state["invited"] = true;
         save();
     } else if (op == "stopTrials" || op == "stopStats" || op == "stopSurveys") {
-        if (state["action"] == "" && participating(profile)) {
+        if (!confirming && state["action"] == "" && participating(profile)) {
             auto next = profile;
             next["previous"] = profile.at("revision");
             next["revision"] = random_hex(16);
@@ -391,7 +410,9 @@ string Research::command(const string &request) {
             message.clear();
         }
     } else if (op == "consent") {
-        consent(in);
+        int adult, stats, trials, frequency;
+        if (in >> adult >> stats >> trials >> frequency)
+            consent(adult, stats, trials, frequency);
     } else if (op == "withdraw" || op == "delete") {
         if (state["action"] != "delete")
             revoke(op);
@@ -454,6 +475,8 @@ void Research::process() {
                 lock.lock();
                 if (changed)
                     continue;
+                if (std::exchange(confirming, false))
+                    message = "Research preferences saved.";
             }
             if (stopped)
                 return;
@@ -465,7 +488,6 @@ void Research::process() {
 #endif
             if (probe) {
                 action = "protocol";
-                probe = false;
             } else if (action.empty() || state["retry"] > now) {
                 if (action.empty() && queue.empty())
                     wake.wait(lock);
@@ -485,7 +507,7 @@ void Research::process() {
                     for (auto key :
                          {"revision", "previous", "statistics", "experiments", "surveys"})
                         body[key] = profile.at(key);
-                    body["adult"] = true;
+                    body["adult"] = profile.at("adult");
                 }
             }
             unsigned stamp = generation;
@@ -497,10 +519,14 @@ void Research::process() {
                 continue;
             bool ok = response.status == 200 && field(response.body, "ok") == true;
             if (action == "protocol") {
+                probe = false;
+                const bool accepted = std::exchange(joining, false);
                 ok = ok && field(response.body, "version") == versions() &&
                      field(response.body, "months") == tables()["research"]["months"];
                 available = ok ? now + 900 : 0;
-                message = ok ? "" : "Research service unavailable.";
+                message = ok ? "" : "Research unavailable. Try again in Human Factor settings.";
+                if (accepted && ok && state["profile"].empty())
+                    consent(1, 1, 0, 0);
                 continue;
             }
             if (ok && (!upload || field(response.body, "id") == body["id"])) {
@@ -508,7 +534,8 @@ void Research::process() {
                     queue.erase(queue.begin());
                 else
                     state["action"] = "";
-                message = upload ? "Submission received." : "Research preferences saved.";
+                confirming = action == "enroll" || action == "consent";
+                message = upload ? "Submission received." : "";
                 if (action == "delete") {
                     state = empty_state();
                     state["invited"] = true;
@@ -527,7 +554,11 @@ void Research::process() {
                 if (response.status == 401 || response.status == 403 || response.status == 410 ||
                     response.status == 426 || (rejected && !upload)) {
                     revoke("");
-                    if (action == "delete" || action == "withdraw")
+                    if (action == "enroll" && tries == 1) {
+                        state["profile"] = Json::object();
+                        available = 0;
+                        message = "Enrollment rejected. Try again in Human Factor settings.";
+                    } else if (action == "delete" || action == "withdraw")
                         message = "Request unconfirmed. Keep the local key and try again.";
                     else
                         message = "Sharing stopped. Check the consent version and your local key.";

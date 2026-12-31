@@ -25,7 +25,7 @@ class Research {
     mutable std::mutex mutex;
     std::condition_variable wake;
     Json state, mission, survey;
-    bool changed = false, probe = false, stopped = false;
+    bool changed = false, probe = false, joining = false, confirming = false, stopped = false;
     std::atomic_uint generation = 0;
     string message;
     std::time_t available = 0;
@@ -34,7 +34,7 @@ class Research {
     void process();
     void enqueue(Json record);
     void finish(const string &outcome);
-    void consent(std::istream &in);
+    void consent(int adult, int stats, int trials, int frequency);
     void submit(std::istream &in);
     string status() const;
     void cancel_pending();

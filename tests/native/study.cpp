@@ -10,7 +10,8 @@ using namespace hf;
 using namespace std::chrono_literals;
 namespace fs = std::filesystem;
 static std::atomic_int calls, submissions;
-static std::atomic_bool offline, reject_update;
+static std::atomic_bool offline, reject_update, reject_join, outdated, hold_join;
+static std::atomic_int enrollments;
 
 static void require(bool condition, std::source_location loc = std::source_location::current()) {
     if (!condition)
@@ -25,6 +26,19 @@ static Reply synthetic(const string &route, const Json &, const Json &body,
     if (reject_update && (route == "consent" || route == "delete"))
         return {409, {}};
     auto &schema = tables()["research"];
+    if (route == "protocol" && outdated)
+        return {200,
+                {{"ok", true},
+                 {"version", schema["archivedVersions"][0]},
+                 {"months", schema["months"]}}};
+    if (route == "enroll") {
+        ++enrollments;
+        require(body.at("adult") == true);
+        if (reject_join)
+            return {400, {}};
+        for (int i = 0; i < 3000 && hold_join; ++i)
+            std::this_thread::sleep_for(1ms);
+    }
     if (route == "mission" || route == "survey")
         ++submissions;
     return {200,
@@ -83,9 +97,89 @@ static Json check_settings(const fs::path &root) {
     return settings.values();
 }
 
+static void announcement(const fs::path &root, const Json &ordinary, const string &world) {
+    const auto file = fs::path("Research") / "state.bin";
+    {
+        Research study(synthetic);
+        study.open(root);
+        require(study.command("research").contains("invite=1") && !calls);
+        require(study.command("accept 0").contains("key=0") && !calls);
+        require(study.command("decline").contains("invite=0"));
+    }
+    {
+        Research study(synthetic);
+        study.open(root);
+        require(study.command("accept 1").contains("invite=0") && !calls);
+        require(study.begin(world, ordinary, true) == ordinary && !study.running());
+        require(read_private(root / file)["profile"].empty());
+    }
+    for (auto reason : {"offline", "outdated", "rejected"}) {
+        Research study(synthetic);
+        study.open(root / reason);
+        offline = string(reason) == "offline";
+        outdated = string(reason) == "outdated";
+        reject_join = string(reason) == "rejected";
+        require(study.command("accept 1").contains("busy=1"));
+        wait_for(study, reject_join ? "Enrollment rejected" : "Research unavailable");
+        require(study.command("research").contains("key=0 busy=0"));
+        study.begin(world, ordinary, true);
+        require(!study.running() && !study.measuring);
+        offline = outdated = reject_join = false;
+        study.command("check");
+        wait_for(study, "online=1");
+    }
+    require(enrollments == 1);
+    const auto accepted = root / "accepted";
+    {
+        Research study(synthetic);
+        study.open(accepted);
+        hold_join = true;
+        study.command("accept 1");
+        study.command("accept 1");
+        wait_for(study, "key=1 busy=1");
+        const auto pending = study.command("research");
+        study.begin(world, ordinary, true);
+        hold_join = false;
+        require(pending.contains("participating=0") && !study.running());
+        wait_for(study, "Research preferences saved.");
+        require(enrollments == 2);
+        require(study.command("research").contains("statistics=1 experiments=0 surveys=0"));
+        require(study.command("scored failed").contains("pending=0") && !submissions);
+    }
+    {
+        Research study(synthetic);
+        study.open(accepted);
+        require(study.command("research").contains("invite=0 participating=1"));
+        require(study.begin(world, ordinary, true) == ordinary);
+        require(study.measuring && !study.controlled);
+        study.metrics.observe({{"event", "character"},
+                               {"seq", 1},
+                               {"gameSeconds", 0},
+                               {"role", "suspect"},
+                               {"id", 1}});
+        require(study.command("scored completed").contains("survey=0"));
+        wait_for(study, "Submission received.");
+        require(submissions == 1);
+        study.command("withdraw");
+        wait_for(study, "Withdrawal confirmed.");
+    }
+    {
+        Research study(synthetic);
+        study.open(accepted);
+        require(study.command("research").contains("invite=0 participating=0"));
+    }
+    atomic_write(accepted / file, "damaged");
+    Research broken(synthetic);
+    broken.open(accepted);
+    require(broken.command("research").contains("invite=0 participating=0"));
+    require(broken.command("accept 1").contains("unreadable"));
+    calls = submissions = 0;
+}
+
 static void exercise(const fs::path &root) {
     auto ordinary = check_settings(root);
     string world = "ron_gas_barricadedsuspects_core";
+    announcement(root / "announcement", ordinary, world);
     {
         Research study(synthetic);
         study.open({});
@@ -100,7 +194,8 @@ static void exercise(const fs::path &root) {
         require(study.command("research").contains("participating=0") && !calls);
         require(study.command("consent 1 1 0 1").contains("key=0") && !calls);
         study.command("check");
-        wait_for(study, "invite=1");
+        wait_for(study, "online=1");
+        require(study.command("research").contains("invite=1"));
         require(study.command("research").contains("Enrollment is open.") && calls == 1);
         study.command("decline");
         study.command("consent 0 1 1 1");
@@ -150,12 +245,16 @@ static void exercise(const fs::path &root) {
         wait_for(study, "busy=0");
         study.begin(world, ordinary, true);
         auto reduced = study.command("stopStats");
-        require(reduced.contains("statistics=0 experiments=1 surveys=1 frequency=5"));
+        require(reduced.contains("participating=0 statistics=0"));
         require(study.restore && !study.running() && !study.measuring);
         wait_for(study, "busy=0");
+        require(
+            study.command("research").contains("statistics=0 experiments=1 surveys=1 frequency=5"));
         reduced = study.command("stopTrials");
-        require(reduced.contains("statistics=0 experiments=0 surveys=1 frequency=5"));
+        require(reduced.contains("participating=0 statistics=0 experiments=0"));
         wait_for(study, "busy=0");
+        require(
+            study.command("research").contains("statistics=0 experiments=0 surveys=1 frequency=5"));
         study.command("consent 1 1 1 5");
         wait_for(study, "busy=0");
         require(!study.running());
@@ -219,8 +318,8 @@ static void exercise(const fs::path &root) {
     auto saved = read_private(root / file);
     {
         auto previous = saved;
-        previous["profile"]["version"]["semblance"] = "0.6.2";
-        previous["inProgress"]["semblance"] = "0.6.2";
+        previous["profile"]["version"] = tables()["research"]["archivedVersions"][0];
+        previous["inProgress"].update(previous["profile"]["version"]);
         previous["queue"].push_back(
             {{"created", std::time(nullptr)}, {"record", previous["inProgress"]}});
         store_private(root / "previous" / file, previous);
