@@ -11,7 +11,7 @@ using namespace std::chrono_literals;
 namespace fs = std::filesystem;
 static std::atomic_int calls, submissions;
 static std::atomic_bool offline, reject_update, reject_join, outdated, hold_join;
-static std::atomic_int enrollments;
+static std::atomic_int enrollments, deletions;
 
 static void require(bool condition, std::source_location loc = std::source_location::current()) {
     if (!condition)
@@ -41,6 +41,8 @@ static Reply synthetic(const string &route, const Json &, const Json &body,
     }
     if (route == "mission" || route == "survey")
         ++submissions;
+    if (route == "delete")
+        ++deletions;
     return {200,
             {{"ok", true},
              {"id", text(body, "id")},
@@ -167,6 +169,7 @@ static void announcement(const fs::path &root, const Json &ordinary, const strin
         Research study(synthetic);
         study.open(accepted);
         require(study.command("research").contains("invite=0 participating=0"));
+        require(study.command("join 1").contains("busy=0"));
     }
     atomic_write(accepted / file, "damaged");
     Research broken(synthetic);
@@ -319,25 +322,68 @@ static void exercise(const fs::path &root) {
     {
         auto previous = saved;
         previous["profile"]["version"] = tables()["research"]["archivedVersions"][0];
+        previous["profile"].erase("adult");
         previous["inProgress"].update(previous["profile"]["version"]);
         previous["queue"].push_back(
             {{"created", std::time(nullptr)}, {"record", previous["inProgress"]}});
         store_private(root / "previous" / file, previous);
-        Research study(synthetic);
         offline = false;
-        study.open(root / "previous");
-        wait_for(study, "Withdrawal confirmed.");
-        auto status = study.command("research");
-        require(status.contains("participating=0") && status.contains("pending=0"));
-        study.command("check");
-        wait_for(study, "online=1");
-        require(study.command("consent 1 1 0 0").contains("participating=0"));
-        study.command("delete");
-        wait_for(study, "key=0");
-        study.command("consent 1 1 0 0");
-        wait_for(study, "Research preferences saved.");
-        require(study.command("research").contains("participating=1"));
+        {
+            Research study(synthetic);
+            study.open(root / "previous");
+            wait_for(study, "Withdrawal confirmed.");
+            auto status = study.command("research");
+            require(status.contains("invite=1 participating=0") && status.contains("pending=0"));
+            require(status.contains("key=0 busy=0 archived=1"));
+            study.command("accept 1");
+            wait_for(study, "Research preferences saved.");
+            require(study.command("research").contains("statistics=1 experiments=0 surveys=0"));
+        }
+        auto fresh = read_private(root / "previous" / file);
+        require(fresh.at("profile").at("participant") != previous["profile"]["participant"]);
+        require(fresh.at("profile").at("adult") == true);
+        require(fresh.at("profile").at("previous") == "");
+        require(fresh.at("archivedKey").at("secret") == previous["profile"]["secret"]);
+        {
+            Research study(synthetic);
+            study.open(root / "previous");
+            auto before = deletions.load();
+            study.command("delete");
+            wait_for(study, "Submitted records deleted.");
+            require(deletions == before + 2 && study.command("research").contains("archived=0"));
+        }
+
+        // A prior build persisted a completed withdrawal with the invitation already dismissed
+        previous["profile"]["withdrawn"] = true;
+        previous["invited"] = true;
+        previous["action"] = "";
+        previous["queue"].clear();
+        previous.erase("inProgress");
+        store_private(root / "retired" / file, previous);
+        {
+            auto before = calls.load();
+            Research study(synthetic);
+            study.open(root / "retired");
+            require(study.command("research").contains("invite=1 participating=0"));
+            require(!study.running() && study.command("decline").contains("invite=0"));
+            require(calls == before);
+        }
+        {
+            Research study(synthetic);
+            study.open(root / "retired");
+            require(study.command("research").contains("invite=0 participating=0"));
+            require(study.command("join 0").contains("busy=0"));
+            require(study.command("join 1").contains("busy=1"));
+            wait_for(study, "Research preferences saved.");
+            require(study.command("research").contains("participating=1 statistics=1"));
+        }
+        previous["action"] = "delete";
+        store_private(root / "deleting" / file, previous);
         offline = true;
+        Research deleting(synthetic);
+        deleting.open(root / "deleting");
+        require(deleting.command("join 1").contains("invite=0 participating=0"));
+        require(deleting.command("research").contains("key=1 busy=1 archived=0"));
     }
     for (auto permission : {"statistics", "experiments"}) {
         auto restricted = root / permission;

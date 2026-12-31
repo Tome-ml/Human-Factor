@@ -23,10 +23,14 @@ static Json empty_state() {
             {"retry", 0}};
 }
 
+static bool has_credentials(const Json &profile) {
+    return text(profile, "participant").size() == 32 && text(profile, "secret").size() == 64 &&
+           text(profile, "revision").size() == 32;
+}
+
 static bool participating(const Json &profile) {
     return field(profile, "withdrawn") == false && field(profile, "adult") == true &&
-           field(profile, "version") == versions() && text(profile, "participant").size() == 32 &&
-           text(profile, "secret").size() == 64 && text(profile, "revision").size() == 32 &&
+           field(profile, "version") == versions() && has_credentials(profile) &&
            field(profile, "statistics").is_boolean() && field(profile, "surveys").is_boolean() &&
            field(profile, "experiments").is_boolean();
 }
@@ -92,6 +96,7 @@ void Research::open(const std::filesystem::path &root) {
                 state.erase("inProgress");
                 changed = true;
             }
+            retire_archived_profile();
         }
     } catch (...) {
         state = empty_state();
@@ -263,10 +268,29 @@ void Research::revoke(const string &action) {
     cancel_pending();
     state["frequency"] = 0;
     auto &profile = state["profile"];
+    if (action == "delete" && profile.empty() && state.contains("archivedKey")) {
+        profile = std::move(state["archivedKey"]);
+        state.erase("archivedKey");
+    }
     if (!profile.empty()) {
         profile["withdrawn"] = true;
         state["action"] = action;
     }
+}
+
+void Research::retire_archived_profile() {
+    const auto &profile = state.at("profile");
+    if (state.at("action") != "" || state.contains("archivedKey") ||
+        field(profile, "withdrawn") != true || !has_credentials(profile) ||
+        !std::ranges::contains(tables()["research"]["archivedVersions"], field(profile, "version")))
+        return;
+
+    // The retired study's deletion key must not occupy the current enrollment slot
+    auto next = empty_state();
+    next["archivedKey"] = {{"participant", profile.at("participant")},
+                           {"secret", profile.at("secret")}};
+    state = std::move(next);
+    changed = true;
 }
 
 string Research::status() const {
@@ -286,7 +310,7 @@ string Research::status() const {
         << " frequency=" << state["frequency"] << " pending=" << state["queue"].size()
         << " survey=" << !survey.is_null() << " restore=" << restore.load()
         << " key=" << !profile.empty() << " busy=" << (probe || confirming || state["action"] != "")
-        << "\n";
+        << " archived=" << state.contains("archivedKey") << "\n";
     if (!message.empty())
         out << message << " ";
     else if (online && profile.empty())
@@ -373,11 +397,11 @@ string Research::command(const string &request) {
             finish(result);
             measuring = false;
         }
-    } else if (op == "check" || request == "accept 1") {
+    } else if (op == "check" || request == "accept 1" || request == "join 1") {
 #ifdef HF_RESEARCH_APPROVED
         if (thread.joinable() && !probe && !confirming && state["action"] == "" &&
-            (op == "check" || (profile.empty() && state["invited"] == false))) {
-            joining = op == "accept";
+            (op == "check" || (profile.empty() && (op == "join" || state["invited"] == false)))) {
+            joining = op != "check";
             if (joining) {
                 state["invited"] = true;
                 save();
@@ -537,12 +561,19 @@ void Research::process() {
                 confirming = action == "enroll" || action == "consent";
                 message = upload ? "Submission received." : "";
                 if (action == "delete") {
-                    state = empty_state();
-                    state["invited"] = true;
-                    message = "Submitted records deleted.";
+                    if (state.contains("archivedKey")) {
+                        state["profile"].clear();
+                        revoke("delete");
+                    } else {
+                        state = empty_state();
+                        state["invited"] = true;
+                        message = "Submitted records deleted.";
+                    }
                 }
-                if (action == "withdraw")
+                if (action == "withdraw") {
+                    retire_archived_profile();
                     message = "Withdrawal confirmed.";
+                }
                 state["tries"] = state["retry"] = 0;
             } else {
                 int tries = std::min(12, state["tries"].get<int>() + 1);

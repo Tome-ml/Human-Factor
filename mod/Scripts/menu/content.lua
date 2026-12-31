@@ -203,7 +203,7 @@ Windows protects a private key and up to 24 pending records in your local HumanF
 
 Only authorized researchers can access the private Cloudflare R2 bucket and downloaded copies. We keep submissions for up to 12 months. Consent verification and withdrawal records may remain for up to 12 months after you leave.
 
-In Options > Human Factor > Research, withdraw to stop collection and cancel pending uploads. Earlier submissions stay until they expire. Request deletion there for earlier removal. Wait for confirmation before removing local data. Losing your Windows key can prevent deletion. There is no account recovery.
+In Options > Human Factor > Research, withdraw to stop collection and cancel pending uploads. Earlier submissions stay until they expire. Request deletion there for earlier removal. This includes the development study if its encrypted key is still present. Wait for confirmation before removing local data. Lost keys cannot be recovered.
 
 Offline copies and backups may take longer to update. Published group findings cannot be withdrawn. A request already in transit may arrive before withdrawal.]]
 

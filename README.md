@@ -53,12 +53,10 @@ If `gameplay.json` is missing, Human Factor imports the SWAT mode from `autonomy
 A missing `autonomy.txt` selects Autonomous. An invalid or unreadable one selects
 Player-directed.
 
-**Research participants** using an earlier development build need to opt in again
-for the new collection period. The upgrade clears pending
-submissions and queues withdrawal. Use a research-enabled build and wait for
-**Withdrawal confirmed**. Before you [join again](#research), either request deletion
-of earlier submissions and wait for confirmation or delete only your local research
-data. Removing the local key prevents later deletion requests for those submissions.
+**Research participants** from the earlier development study need to opt in again.
+The upgrade clears old pending submissions and requests withdrawal from that study.
+Once withdrawal is confirmed, you can [join the current study](#research).
+Human Factor keeps the old deletion key encrypted so you can still request deletion.
 
 ### Uninstall
 
@@ -134,10 +132,11 @@ Sharing starts with the next eligible mission after enrollment succeeds. **Decli
 or Escape/Back dismisses the notice without joining. **Learn More** opens the
 [Notice](mod/Scripts/menu/content.lua) without changing your decision.
 
-Open **Options → Human Factor → Research** to join later, retry if enrollment failed
-or change what you share. Use **Check availability** if needed. Surveys and controlled
-experiments require separate permission. When saving changes, select all permissions
-you want to keep.
+To join later or retry, open **Options → Human Factor → Research** and select **Join**
+beside **Share mission statistics**. Read the notice and choose **Accept**.
+For individual permissions, use **Check availability** if needed, then **Review**
+beside **Research permissions**. Surveys and controlled experiments require separate
+permission. When saving changes, select all permissions you want to keep.
 
 | Permission | What you share |
 | --- | --- |
@@ -167,7 +166,8 @@ in transit may still arrive. Researchers exclude withdrawn records on their next
 Earlier submissions stay in storage for up to 12 months from receipt. Consent
 verification and withdrawal records may remain for up to 12 months after you leave.
 
-For earlier removal, choose **Request deletion of submitted data**. **Wait for
+For earlier removal, choose **Request deletion of submitted data**. This also
+requests deletion for the earlier development study if its key is present. **Wait for
 “Submitted records deleted” before deleting local research data or your Windows
 profile.** Lost keys cannot be recovered. Backups may take longer to update.
 Published group findings remain public.

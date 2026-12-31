@@ -126,6 +126,7 @@ def check(blob, development=False):
         b"W_StandardModal",
         b"Help improve AI behavior",
         b"accept 1",
+        b"join 1",
         b"HFShotConeScale",
         b"RegisterCustomProperty",
         b"FindPathToLocationSynchronously",

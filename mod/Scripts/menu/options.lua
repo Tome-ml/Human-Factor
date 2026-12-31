@@ -83,6 +83,15 @@ end
 local function details(view, page)
     view.status = nil
     view:clear()
+    if page == "join" then
+        view:text(content.invitation)
+        view:toolbar({
+            { "Back", function() draw(view) end },
+            { "Learn More", function() details(view, "notice") end },
+            { "Accept", function() draw(view, nil, read("join 1")) end },
+        })
+        return view:focus("Back")
+    end
     local status = read("research")
     if page == "pending" then
         local i = math.min(view.record or 1, status.pending)
@@ -118,7 +127,10 @@ local function details(view, page)
         if page ~= "information" then view:text(content.privacy) end
         if page == "consent" then consent(view) end
     end
-    local function back() draw(view) end
+    local function back()
+        if page == "notice" then return details(view, "join") end
+        draw(view)
+    end
     view:toolbar({ { "Back", back } })
 end
 
@@ -127,6 +139,9 @@ local function research(view)
     view.status = status
     view:heading("Participation")
     if status.message ~= "" then view:text(status.message) end
+    if status.approved == 1 and status.key == 0 and status.busy == 0 then
+        view:command("Share mission statistics", "Join", function() details(view, "join") end)
+    end
     if status.approved == 1 and status.online == 0 and status.busy == 0 then
         view:command("Research enrollment", "Check availability", function()
             confirm(
@@ -148,8 +163,8 @@ local function research(view)
         )
     if status.approved == 1 and status.online == 1 then
         view:command(
-            status.key == 1 and "Research permissions" or "Participate in Tome.ml research",
-            status.key == 1 and "Review" or "Join",
+            "Research permissions",
+            "Review",
             function() details(view, "consent") end,
             disabled
         )
@@ -186,8 +201,11 @@ local function research(view)
     }) do
         view:command(item[1], "View", function() details(view, item[2]) end)
     end
-    if status.key == 1 or status.pending > 0 then
+    local hasKey = status.key == 1 or status.archived == 1
+    if hasKey or status.pending > 0 then
         view:heading("Manage data")
+    end
+    if status.pending > 0 then
         view:command(
             "Pending submissions (" .. status.pending .. ")",
             "Review",
@@ -205,20 +223,21 @@ local function research(view)
         {
             "Request deletion of submitted data",
             "delete",
-            "Stop sharing and permanently delete submitted records?"
-                .. " Keep this computer's key until deletion is confirmed.",
+            "Stop sharing and permanently delete submitted records, including earlier studies?"
+                .. " Keep local research data until deletion is confirmed.",
         },
         {
             "Delete local research data",
             "erase",
-            "This removes the only key that can authorize remote deletion."
+            "This removes the keys needed to authorize remote deletion."
                 .. " Request remote deletion first and wait for confirmation."
                 .. " Remove local data now?",
         },
     }) do
         if
             (item[2] == "clear" and status.pending > 0)
-            or (item[2] ~= "clear" and status.key == 1)
+            or (item[2] == "withdraw" and status.key == 1)
+            or ((item[2] == "delete" or item[2] == "erase") and hasKey)
         then
             action(table.unpack(item))
         end

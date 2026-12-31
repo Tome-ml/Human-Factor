@@ -262,8 +262,13 @@ end
 local settings = { enabled = 1, social = 1, learning = 1, preset = 0, mode = 0 }
 local enrollment
 local surveys = false
+local checkingJoin = false
 HFSettings = function(req)
     calls[req] = (calls[req] or 0) + 1
+    if req == "join 1" then checkingJoin = true end
+    if checkingJoin and (req == "research" or req == "join 1") then
+        return "approved=1 online=0 busy=1 key=0 archived=1 participating=0 pending=0\nChecking availability..."
+    end
     if req:match("^consent ") then
         assert(online and not enrollment and req == "consent 1 1 0 0")
         enrollment = "pending"
@@ -287,7 +292,7 @@ HFSettings = function(req)
         local state = online and "1" or "0"
         return "approved=1 online="
             .. state
-            .. " busy=0 key=0 participating=0 frequency=0 pending=0\n"
+            .. " busy=0 key=0 archived=1 participating=0 frequency=0 pending=0\n"
     end
     local key, n = req:match("^set (%w+) (%d+)$")
     if key then
@@ -412,7 +417,7 @@ assert(calls.apply == 1 and calls.cancel == 1)
 click("Research")
 assert(control("Participation") and control("Research information"))
 assert(not find("Apply", switcher.active) and not find("Cancel", switcher.active))
-assert(not find("Participate in Tome.ml research", switcher.active))
+assert(not find("Share mission statistics", switcher.active))
 click("Research information")
 click("Back")
 offline = false
@@ -425,20 +430,37 @@ for _, pair in ipairs({
     click(pair[1])
     assert(control(pair[2]) and control(pair[1]).selected)
 end
-assert(not calls.check and not find("Participate in Tome.ml research", switcher.active))
+assert(not calls.check and not find("Research permissions", switcher.active))
+assert(
+    control("Request deletion of submitted data")
+        and not find("Withdraw participation", switcher.active)
+)
+assert(control("Share mission statistics").ButtonLabelText == "Join")
+click("Share mission statistics")
+assert(control("Back").focused and not calls["join 1"])
+click("Learn More")
+click("Back")
+click("Back")
+assert(not calls.check and not calls["join 1"])
+click("Share mission statistics")
+click("Accept")
+assert(calls["join 1"] == 1 and not find("Share mission statistics", switcher.active))
+checkingJoin = false
+menu.tick()
+assert(control("Share mission statistics").enabled)
 click("Research enrollment")
 assert(not calls.check)
 click("Back")
 assert(not calls.check)
 click("Research enrollment")
 click("Confirm")
-assert(calls.check == 1 and not find("Participate in Tome.ml research", switcher.active))
+assert(calls.check == 1 and not find("Research permissions", switcher.active))
 online = true
 local reads = calls.research
 menu.tick()
 assert(calls.research == reads + 1)
 assert(not find("Research enrollment", switcher.active))
-click("Participate in Tome.ml research")
+click("Research permissions")
 assert(not control("I am at least 18 and agree to the Notice").IsActive)
 assert(not control("Share mission statistics").IsActive)
 assert(not control("Post-mission surveys").IsActive)

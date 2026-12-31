@@ -39,6 +39,7 @@ class Research {
     string status() const;
     void cancel_pending();
     void revoke(const string &action);
+    void retire_archived_profile();
 
 public:
     Metrics metrics;
