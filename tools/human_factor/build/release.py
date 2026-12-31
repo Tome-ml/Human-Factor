@@ -225,6 +225,11 @@ def check(build):
     inputs = download(cache, RUNTIME), b"synthetic test pak", b"test notice"
     dev = cmake_value(settings, "HF_DEVELOPMENT:BOOL") == "ON"
     files = assemble(build, *inputs, fixture=True, development=dev)
+    if sys.platform == "win32":
+        approved = cmake_value(settings, "HF_RESEARCH_APPROVED:BOOL") == "ON"
+        endpoint = "research.tome.ml".encode("utf-16-le")
+        if (endpoint in files[MOD + "dlls/main.dll"]) != (approved and not dev):
+            raise ValueError("Research transport does not match the build configuration")
     with tempfile.TemporaryDirectory(prefix="HF fixture ") as tmp:
         notice = (build / "mod/NOTICE").read_bytes()
         if files[MOD + "NOTICE"] != notice + b"\n\ntest notice":

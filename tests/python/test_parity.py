@@ -503,8 +503,10 @@ def build_runtimes(args):
     work = args.work.resolve()
     work.mkdir(parents=True)
     sdk = release.compile_sdk(source, release.sdk_work(source, work))
-    for development in (False, True):
-        release.compile_runtime(sdk, work, args.cache.resolve(), development)
+    cache = args.cache.resolve()
+    release.compile_runtime(sdk, work, cache)
+    release.compile_runtime(sdk, work, cache, development=True)
+    release.compile_runtime(sdk, work, cache, research=True)
 
 
 if __name__ == "__main__":
@@ -515,7 +517,7 @@ if __name__ == "__main__":
         "--build",
         type=Path,
         metavar="SEMBLANCE",
-        help="Test both configurations against the installed wheels",
+        help="Test production with and without research, plus development",
     )
     parser.add_argument("--work", type=Path, default=Path("native"), help="New build directory")
     parser.add_argument(

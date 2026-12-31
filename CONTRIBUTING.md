@@ -24,8 +24,9 @@ Add `-Development` for inspectors. Use `Shift+F9` for the cinematic view,
 
 ### Research-enabled player build
 
-For an approved study, `-Research` enables `HF_RESEARCH_APPROVED` in a separate
-production build. Installation leaves consent unchanged. Run `-Verify` separately
+The player ZIP from CI uses the research-enabled production build. For local builds,
+`-Research` enables `HF_RESEARCH_APPROVED` in a separate build directory. Omit it for
+offline play without enrollment. Installation leaves consent unchanged. Run `-Verify` separately
 to compare the installed files with the archive and build receipt.
 
 ```powershell
@@ -66,7 +67,7 @@ python -I -m unittest discover -s tests/python
 python -I tests/python/test_parity.py --build $sdk --work build/parity
 ```
 
-The parity command builds the production and development runtimes. CTest runs
+The parity command builds production with and without research, plus development. CTest runs
 the Lua scenarios and compares native decisions with the Python model. After edits,
 reinstall with `python -m pip install .` and use a fresh parity directory such as
 `--work build/parity2`.

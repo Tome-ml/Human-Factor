@@ -125,7 +125,7 @@ jobs:
         env:
           VERSION: ${{ steps.version.outputs.version }}
         run: |
-          python -I -m human_factor.build.release --build native/production
+          python -I -m human_factor.build.release --build native/production-research
           read -r digest _ < "dist/HumanFactor-$VERSION.zip.sha256"
           [[ "$digest" =~ ^[a-f0-9]{64}$ ]]
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
