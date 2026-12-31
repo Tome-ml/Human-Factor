@@ -175,24 +175,64 @@ jobs:
 
           history="$RUNNER_TEMP/releases.json"
           gh api --paginate --slurp "$repo/releases?per_page=100" > "$history"
-          tags=$(gh api "$repo/git/matching-refs/tags/$tag" --jq '.[].ref')
+          release_tag_sha() {
+            gh api "$repo/git/matching-refs/tags/$tag" |
+              jq -r --arg ref "refs/tags/$tag" '.[] | select(.ref == $ref) | .object.sha'
+          }
+          tag_sha=$(release_tag_sha)
+          id=$(jq -r --arg tag "$tag" '.[][] | select(.tag_name == $tag and .draft) | .id' "$history")
           head=$(gh api "$repo/git/ref/heads/main" --jq .object.sha)
           if [[ "$head" != "$GITHUB_SHA" ]] ||
-             jq -e --arg tag "$tag" 'any(.[][]; .tag_name == $tag)' "$history" > /dev/null ||
-             grep -Fxq "refs/tags/$tag" <<< "$tags"; then
+             jq -e --arg tag "$tag" 'any(.[][]; .tag_name == $tag and .draft == false)' \
+               "$history" > /dev/null ||
+             [[ -n "$tag_sha" && -z "$id" ]]; then
             echo "::notice::Skipping stale or duplicate release $tag."
             exit 0
           fi
 
           notes=$(python3 -I "$GITHUB_WORKSPACE/.github/release_notes.py" "$tag" < "$history")
-          id=$(gh api "$repo/releases" -f tag_name="$tag" -f target_commitish="$GITHUB_SHA" \
-            -f name="$tag" -f body="$notes" \
-            -F draft=true --jq .id)
-          gh api "https://uploads.github.com/$repo/releases/$id/assets?name=$file" \
-            -H 'Content-Type: application/zip' --input "$file" --silent
-          gh api "$repo/releases/$id" | jq -e --arg name "$file" --arg hash "sha256:$DIGEST" \
-            --arg tag "$tag" --arg notes "$notes" --arg sha "$GITHUB_SHA" \
-            '.draft and .name == $tag and .tag_name == $tag and .target_commitish == $sha and
-             (.body | gsub("\r\n"; "\n")) == $notes and (.assets | length == 1) and
-             .assets[0].name == $name and .assets[0].digest == $hash'
-          gh api -X PATCH "$repo/releases/$id" -F draft=false --silent
+          if [[ -z "$id" ]]; then
+            id=$(gh api "$repo/releases" -f tag_name="$tag" -f target_commitish="$GITHUB_SHA" \
+              -f name="$tag" -f body="$notes" -F draft=true --jq .id)
+            gh api "https://uploads.github.com/$repo/releases/$id/assets?name=$file" \
+              -H 'Content-Type: application/zip' --input "$file" --silent
+          elif [[ ! "$id" =~ ^[0-9]+$ || ( -n "$tag_sha" && "$tag_sha" != "$GITHUB_SHA" ) ]]; then
+            echo "::error::Conflicting draft or tag for $tag. Check the existing release."
+            exit 1
+          fi
+
+          size=$(stat -c %s "$file")
+          for attempt in 1 2 3 4; do
+            # Publication can succeed even if the PATCH response is lost
+            state=$(gh api "$repo/releases/$id" | jq -er --arg tag "$tag" --arg sha "$GITHUB_SHA" \
+              --arg notes "$notes" --arg name "$file" --arg hash "sha256:$DIGEST" \
+              --argjson size "$size" \
+              'select(.author.login == "github-actions[bot]" and .prerelease == false and
+                 .name == $tag and .tag_name == $tag and .target_commitish == $sha and
+                 (.body | gsub("\r\n"; "\n")) == $notes and (.assets | length == 1) and
+                 .assets[0].uploader.login == "github-actions[bot]" and
+                 .assets[0].state == "uploaded" and .assets[0].size == $size and
+                 .assets[0].name == $name and .assets[0].digest == $hash) |
+               if .draft == true then "draft" elif .draft == false then "published" else empty end') || {
+              echo "::error::Cannot verify release $id against the tested ZIP and commit."
+              exit 1
+            }
+            tag_sha=$(release_tag_sha)
+            if [[ -n "$tag_sha" && "$tag_sha" != "$GITHUB_SHA" ]]; then
+              echo "::error::The tag $tag points to another commit."
+              exit 1
+            fi
+            if [[ "$state" == published && "$tag_sha" == "$GITHUB_SHA" ]]; then
+              echo "Published and verified $tag."
+              exit 0
+            fi
+            if [[ "$state" != draft || "$attempt" == 4 ]]; then break; fi
+            head=$(gh api "$repo/git/ref/heads/main" --jq .object.sha)
+            [[ "$head" == "$GITHUB_SHA" ]] || break
+            if ! gh api -X PATCH "$repo/releases/$id" -F draft=false > /dev/null; then
+              echo "::warning::Publish request failed. Rechecking release $id."
+            fi
+            sleep "$attempt"
+          done
+          echo "::error::Could not confirm publication of release $id. Check $tag before retrying."
+          exit 1

@@ -153,6 +153,13 @@ class BuildWorkflow(Fixture):
         self.assertIn('-f name="$tag" -f body="$notes"', publish)
         self.assertIn("sha256sum -c -", publish)
         self.assertIn(".assets[0].digest == $hash", publish)
+        self.assertIn(".assets[0].size == $size", publish)
+        self.assertIn("select(.tag_name == $tag and .draft) | .id", publish)
+        self.assertIn('.author.login == "github-actions[bot]"', publish)
+        self.assertIn('.assets[0].uploader.login == "github-actions[bot]"', publish)
+        self.assertIn('"$state" == published && "$tag_sha" == "$GITHUB_SHA"', publish)
+        self.assertIn('if ! gh api -X PATCH "$repo/releases/$id" -F draft=false', publish)
+        self.assertTrue(publish.rstrip().endswith("exit 1"))
 
     def test_generated_file_survives_failed_replacement(self):
         target = self.root / "receipt.json"
