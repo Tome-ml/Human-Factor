@@ -164,20 +164,49 @@ class Research(unittest.TestCase):
 
     def test_archived_semblance_records_keep_their_version(self):
         bucket = Bucket()
-        mission = synthetic("a", 1) | {"semblance": "0.6.2"}
+        mission = synthetic("a", 1) | RESEARCH["archivedVersions"][-1]
         bucket.add(mission)
         key, data = next(iter(bucket.data.items()))
-        stored = checked(key, data)
+        stored = checked(key, data, archived=True)
         self.assertEqual(stored["record"], mission)
         with self.assertRaises(ValueError):
             validate(mission)
         for change in ({"semblance": "0.0.0"}, {"consent": True}, {"protocol": 0}):
             bucket.add(mission | change)
             with self.subTest(change=change), self.assertRaises(ValueError):
-                checked(key, bucket.data[key])
+                checked(key, bucket.data[key], archived=True)
         survey = synthetic("a", 1, 4) | {"linked": True}
         with self.assertRaises(ValueError):
             list(joined([stored, {"record": survey}]))
+
+    def test_old_study_cannot_enter_current_download_or_cached_exports(self):
+        bucket = Bucket()
+        bucket.add(synthetic("a", 1))
+        bucket.add(synthetic("b", 2) | RESEARCH["archivedVersions"][0])
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            with self.assertRaises(ValueError):
+                download(root, bucket)
+            key, data = bucket.data.popitem()
+            download(root, bucket)
+            name = sha(data) + ".json"
+            (root / "research-cache" / name).write_bytes(data)
+            (root / "catalog.json").write_bytes(canonical({key: name}))
+            with self.assertRaises(ValueError):
+                run("export", root, "csv")
+
+            download(root, Bucket())
+            run("export", root, "jsonl")
+            run("export", root, "csv")
+            run("analyze", root)
+            out = root / "exports"
+            self.assertEqual((out / "joined.jsonl").read_bytes(), b"")
+            self.assertEqual(len((out / "missions.csv").read_text().splitlines()), 1)
+            manifest = out / "manifest.json"
+            self.assertEqual(json.loads(manifest.read_bytes())["records"], 0)
+            manifest.write_bytes(canonical({"version": RESEARCH["archivedVersions"][0]}))
+            with self.assertRaises(ValueError):
+                run("validate", root)
 
     def test_download_resumes_and_removes_withdrawn_records(self):
         s3 = Bucket()

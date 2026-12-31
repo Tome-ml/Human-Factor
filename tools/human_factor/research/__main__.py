@@ -80,6 +80,11 @@ def run(command, root, fmt=None):
     docs = dataset(root)
     pairs = list(joined(docs))
     out = root / "exports"
+    manifest_path = out / "manifest.json"
+    if manifest_path.exists():
+        previous = json.loads(manifest_path.read_bytes())
+        if previous.get("version") != RESEARCH["version"]:
+            raise ValueError("Study changed. Run download before reusing these exports.")
     if command == "export":
         export(out, pairs, fmt)
     if command == "analyze":
@@ -96,7 +101,7 @@ def run(command, root, fmt=None):
             if name != "manifest.json" and (out / name).is_file()
         },
     )
-    write(out / "manifest.json", canonical(manifest))
+    write(manifest_path, canonical(manifest))
     print(f"{len(docs)} records, {len(pairs)} mission IDs. Output in {out}")
 
 

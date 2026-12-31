@@ -117,11 +117,20 @@ npx wrangler r2 bucket lifecycle add $bucket research-expiry records/ --expire-d
 
 </details>
 
-Production sets `COLLECT` to `"true"`. Local development defaults to `"false"`.
-To pause collection, set production to `"false"` and redeploy. Keep withdrawal
-and deletion available. Before reopening, confirm privacy and research approvals,
-review [Notice 1](mod/Scripts/menu/content.lua), provider logs and backup access,
-then test deletion and verify the client schema.
+Local collection is off by default. For a reset, pause production with
+`npx wrangler deploy --env production --var COLLECT:false`. Confirm that
+uploads have stopped across all active versions. Keep
+withdrawal and deletion available. After in-flight writes finish, inventory the
+private bucket and remove only previous mission and survey objects under `records/`.
+Remove their `index/` entries last. Reconcile every page against a fresh inventory.
+Preserve access records, withdrawal markers and the maintenance cursor.
+
+Before enabling collection, confirm privacy and research approvals, review
+the [Notice](mod/Scripts/menu/content.lua) and check provider logs and backup access.
+The Worker requires the complete version in [research.json](data/research.json),
+including Semblance 0.9.1. Verify the client matches the Worker and test deletion and
+rejection of earlier queues in isolation. Production sets `COLLECT` to `"true"` on
+a normal deployment. Keep collection paused if rolling back to an earlier revision.
 
 Deploy with `npx wrangler deploy --env production`. This binds `BUCKET` and assigns
 `research.tome.ml`. Verify with `Invoke-RestMethod https://research.tome.ml/v1/protocol`.

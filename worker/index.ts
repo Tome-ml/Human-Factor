@@ -142,7 +142,8 @@ async function handle(request: Request, env: Env) {
         if (!consent(body, enroll)) return respond(400)
         if (old && canonical(scope) === canonical(body)) return respond(200)
         if (enroll && old) return respond(409)
-        if (!enroll && (!old || body.previous !== scope?.revision)) return respond(409)
+        if (!enroll && (!scope || !compatible(scope) || body.previous !== scope.revision))
+            return respond(409)
         const value = { verifier, status: "active", consent: body, at }
         return respond((await bucket.put(key, JSON.stringify(value), conditional)) ? 200 : 409)
     }

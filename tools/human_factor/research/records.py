@@ -128,14 +128,14 @@ def pair_code(participant: str, mission: str) -> str:
     return sha(f"{participant}/{mission}".encode())[:20]
 
 
-def checked(key: str, data: bytes) -> dict:
+def checked(key: str, data: bytes, *, archived=False) -> dict:
     require(len(data) < MAX_BYTES)
     doc = json.loads(data)
     exact(doc, ("record", "ingested", "sha256"))
     row = doc["record"]
     require(isinstance(row, dict) and sha(canonical(row)) == doc["sha256"])
     require(integer(doc["ingested"], 10**13))
-    validate(row, archived=True)
+    validate(row, archived=archived)
     legacy = LEGACY.fullmatch(key)
     if legacy:
         require(legacy.groups() == (row["participant"], row["mission"], row["kind"]))

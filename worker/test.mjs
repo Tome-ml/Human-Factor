@@ -175,6 +175,37 @@ test("missing observations stay distinct from zero counts and crash recovery", a
     await post("survey", survey, 200)
 })
 
+test("the study version excludes old queues while preserving removal rights", async () => {
+    assert.equal(schema.version.protocol, 1)
+    assert.equal(schema.version.consent, 1)
+    assert.notEqual(schema.version.semblance, schema.archivedVersions[0].semblance)
+    const { post, env } = fixture()
+    const key = "access/" + participant + ".json"
+    for (const version of schema.archivedVersions) {
+        await post("enroll", { ...enrollment, ...version }, 400)
+    }
+    await post("enroll", { ...enrollment, adult: false }, 400)
+    await post("enroll", enrollment, 200)
+    const account = await (await env.BUCKET.get(key)).json()
+    for (const version of schema.archivedVersions) {
+        await post("mission", { ...gameRecord, ...version }, 400)
+        await post("survey", { ...survey, ...version }, 400)
+    }
+    await post("mission", { ...gameRecord, revision: mission }, 403)
+    account.consent = { ...enrollment, ...schema.archivedVersions[0] }
+    await env.BUCKET.put(key, JSON.stringify(account))
+    await post("mission", gameRecord, 403)
+    await post("consent", { ...enrollment, previous: revision, revision: mission }, 409)
+    assert.deepEqual([...env.BUCKET.entries.keys()], [key])
+    env.COLLECT = "false"
+    await post("mission", gameRecord, 503)
+    await post("enroll", enrollment, 503)
+    await post("withdraw", { participant }, 200)
+    await post("delete", { participant }, 200)
+    assert.ok(await env.BUCKET.head("withdrawals/" + participant + ".json"))
+    assert.equal((await (await env.BUCKET.get(key)).json()).status, "deleted")
+})
+
 test("stored consent must still authorize collection", async () => {
     const { post, env } = fixture()
     await post("enroll", enrollment, 200)
@@ -321,7 +352,7 @@ test("verified move retains the receipt, retry behavior and survey association",
 test("archived Semblance records can migrate but cannot receive new surveys", async () => {
     const { post, env: { BUCKET: bucket } } = fixture()
     await post("enroll", enrollment, 200)
-    const archived = { ...gameRecord, semblance: "0.6.2" }
+    const archived = { ...gameRecord, ...schema.archivedVersions.at(-1) }
     await post("mission", archived, 400)
     const original = await legacyMission(bucket, archived)
     assert.deepEqual(await migrate(bucket), { verified: 1, retired: 0 })
