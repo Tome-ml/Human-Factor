@@ -167,6 +167,8 @@ local function gameTime(system, world)
     return system:GetGameTimeInSeconds(world)
 end
 
+local function killedOfficers(world) return #world.GameState.KilledSWATCharacters end
+
 local function poll(snapshot)
     local world = helpers.attempt(UEHelpers.GetWorld)
     local key, address, name = helpers.worldKey(world)
@@ -607,6 +609,10 @@ local function poll(snapshot)
             started = life.gameSeconds,
         }
         nextTick = channel.tick.time + 2
+    end
+    if life.measuring then
+        local killed = helpers.attempt(killedOfficers, world)
+        helpers.attempt(HFSettings, string.format("sample %.4f %d", now, killed or -1))
     end
     --@debug
     if HFHealth then

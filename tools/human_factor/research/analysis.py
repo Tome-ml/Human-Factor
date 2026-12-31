@@ -112,7 +112,11 @@ def analyze(pairs):
                 for i, bucket in enumerate(mission["calibration"]):
                     for j, n in enumerate(bucket):
                         calibration[i][j] += n
-                if eligible_for_pairing and mission["deviation"] == "none":
+                if (
+                    eligible_for_pairing
+                    and mission["outcome"] != "interrupted"
+                    and mission["deviation"] == "none"
+                ):
                     for name, value in mission_rates(mission):
                         measures[name][key][arm].append(value)
         if not survey:

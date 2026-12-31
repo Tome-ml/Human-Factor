@@ -58,8 +58,10 @@ class Mod final : public RC::CppUserModBase {
     static inline Mod *current = nullptr;
     void detach() {
         std::lock_guard lock(callbacks);
-        if (current == this)
+        if (current == this) {
             current = nullptr;
+            reset_study();
+        }
     }
     std::chrono::steady_clock::time_point retry_after{};
     Runtime ordinary;
@@ -96,6 +98,7 @@ class Mod final : public RC::CppUserModBase {
     }
     string menu(const string &request) {
         if (request.starts_with("begin ")) {
+            measure_sites();
             stamp = 0;
             packet.clear();
             effective = settings.values();
@@ -125,7 +128,7 @@ class Mod final : public RC::CppUserModBase {
         if (request == "get" || request == "cancel" || request == "apply" ||
             request.starts_with("set ") || request.starts_with("reset "))
             return settings.edit(request);
-        if (request.starts_with("scored "))
+        if (request.starts_with("scored ") || request.starts_with("sample "))
             measure_sites();
         auto answer = study.command(request);
         if (!study.measuring)
@@ -489,6 +492,7 @@ public:
         });
         register_on_ue4ss_update(+[](CppUserModBase *mod) {
             auto self = static_cast<Mod *>(mod);
+            self->study.flush_pending();
             self->persist();
             self->flush();
 #ifdef HF_DEVELOPMENT

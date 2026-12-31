@@ -289,6 +289,26 @@ test("withdrawal wins a race with a record and repeated enrollment", async () =>
 })
 
 const recordKeys = bucket => [...bucket.entries.keys()].filter(k => k.startsWith("records/"))
+
+test("interrupted observations survive retries and cannot receive a survey", async () => {
+    const { post, env } = fixture()
+    await post("enroll", enrollment, 200)
+    const partial = {
+        ...gameRecord,
+        outcome: "interrupted",
+        surveyDue: false,
+        deviation: "gap",
+        counts: { ...gameRecord.counts, moves: 2, rejectedMoves: 1 },
+    }
+    await post("mission", { ...partial, surveyDue: true }, 400)
+    await post("mission", partial, 200)
+    await post("mission", partial, 200)
+    await post("survey", survey, 409)
+    const keys = recordKeys(env.BUCKET)
+    assert.equal(keys.length, 1)
+    const stored = await env.BUCKET.get(keys[0])
+    assert.deepEqual((await stored.json()).record, partial)
+})
 async function legacyMission(bucket, record = gameRecord) {
     const old = legacyKey(participant, mission, "mission")
     const doc = {

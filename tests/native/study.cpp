@@ -3,8 +3,10 @@
 #include <ctime>
 #include <fstream>
 #include <iostream>
+#include <process.h>
 #include <source_location>
 #include <stdexcept>
+#include <windows.h>
 
 using namespace hf;
 using namespace std::chrono_literals;
@@ -179,10 +181,139 @@ static void announcement(const fs::path &root, const Json &ordinary, const strin
     calls = submissions = 0;
 }
 
-static void exercise(const fs::path &root) {
+static const auto file = fs::path("Research") / "state.bin";
+static const string world = "ron_gas_barricadedsuspects_core";
+
+static void crash_after_checkpoint(const fs::path &root) {
+    Research study(synthetic);
+    study.open(root);
+    study.begin(world, defaults(), true);
+    require(study.measuring);
+    study.metrics.observe({{"event", "snapshot"}, {"seq", 1}, {"gameSeconds", 2}});
+    study.metrics.observe({{"event", "character"}, {"seq", 2}, {"gameSeconds", 3},
+                           {"id", 1}, {"role", "civilian"}});
+    study.metrics.observe({{"event", "encounter"}, {"seq", 3}, {"gameSeconds", 4},
+                           {"id", 1}, {"role", "civilian"}});
+    study.metrics.observe({{"event", "settled"}, {"seq", 4}, {"gameSeconds", 5},
+                           {"id", 1}, {"role", "civilian"}});
+    study.metrics.counts["forecasts"] = 1;
+    study.metrics.resolved(.7, true, false);
+    study.command("move");
+    study.command("stall restored 1");
+    study.command("sample 7 1");
+    for (int i = 0; i < 250; ++i) {
+        auto doc = read_private(root / file);
+        if (field(field(doc, "inProgress"), "durationMs") == 5000) {
+            study.command("move");
+            study.command("sample 8 2");
+            TerminateProcess(GetCurrentProcess(), 73);
+        }
+        std::this_thread::sleep_for(10ms);
+    }
+    throw std::runtime_error("Checkpoint not persisted");
+}
+
+static void recovery(const fs::path &root, const char *program) {
+    offline = false;
+    {
+        Research study(synthetic);
+        study.open(root);
+        study.command("check");
+        wait_for(study, "online=1");
+        study.command("consent 1 1 0 1");
+        wait_for(study, "busy=0");
+    }
+    auto folder = root.parent_path().filename().string();
+    require(_spawnl(_P_WAIT, program, "hf_study", folder.c_str(), nullptr) == 73);
+    offline = true;
+    auto saved = read_private(root / file);
+    const auto &partial = saved.at("inProgress");
+    require(partial["gameplay"] == defaults() && partial["counts"]["moves"] == 1);
+    require(partial["counts"]["restoredProgress"] == 1 && partial["swatKilled"] == 1);
+    require(partial["intervals"]["civilianSettled"] == Json::array({1, 1000}));
+    require(partial["calibration"][3] == Json::array({1, 1, 700000, 90000}));
+    for (auto change : {"participant", "revision", "counts", "durationMs", "id", "extra", "age"}) {
+        auto damaged = saved;
+        if (string(change) == "age")
+            damaged["checkpointAt"] = std::time(nullptr) - 31 * 86400;
+        else
+            damaged["inProgress"][change] = "invalid";
+        store_private(root / file, damaged);
+        Research study(synthetic);
+        study.open(root);
+        require(study.command("research").contains("pending=0"));
+        require(study.command("research").contains("participating=1"));
+    }
+    store_private(root / file, saved);
+    for (int i = 0; i < 3; ++i) {
+        Research study(synthetic);
+        study.open(root);
+        require(study.command("research").contains("pending=1 survey=0"));
+        auto doc = Json::parse(study.command("preview 0"));
+        auto expected = partial;
+        expected["deviation"] = "gap";
+        require(doc == expected && !doc["surveyDue"] && doc["outcome"] == "interrupted");
+        if (!i)
+            wait_for(study, "will try again");
+    }
+    auto pending = read_private(root / file);
+    require(!pending.contains("inProgress") && pending.at("tries") == 1);
+    pending["retry"] = 0;
+    pending["inProgress"] = partial;
+    pending["checkpointAt"] = saved["checkpointAt"];
+    store_private(root / file, pending);
+    offline = false;
+    {
+        Research study(synthetic);
+        study.open(root);
+        wait_for(study, "pending=0");
+        require(submissions == 1);
+        submissions = 0;
+        offline = true;
+        for (int i = 0; i < 3; ++i) {
+            study.begin(world, defaults(), true);
+            study.metrics.observe({{"event", "snapshot"}, {"seq", 1}, {"gameSeconds", 0}});
+            study.command("sample 3 0");
+        }
+        study.begin("ron_streamer_barricadedsuspects_core", defaults(), true);
+        require(study.measuring);
+        require(study.command("research").contains("pending=3 survey=0"));
+        std::set<string> ids;
+        for (int i = 0; i < 3; ++i) {
+            auto row = Json::parse(study.command("preview " + std::to_string(i)));
+            require(row["durationMs"] == 3000 && row["outcome"] == "interrupted");
+            require(ids.insert(text(row, "id")).second);
+        }
+        study.begin(world, defaults(), true);
+        study.metrics.observe({{"event", "snapshot"}, {"seq", 1}, {"gameSeconds", 0}});
+        study.command("sample 5 0");
+        study.command("sample 6 1");
+    }
+    auto graceful = read_private(root / file);
+    require(!graceful.contains("inProgress"));
+    require(graceful.at("queue").at(3).at("record").at("map") == "streamer");
+    require(graceful.at("queue").back().at("record").at("durationMs") == 6000);
+    for (auto command : {"withdraw", "erase", "stopStats"}) {
+        store_private(root / file, saved);
+        {
+            Research study(synthetic);
+            study.open(root);
+            study.begin(world, defaults(), true);
+            require(study.measuring);
+            study.command(command);
+            require(!study.running() && !study.measuring);
+        }
+        auto revoked = read_private(root / file);
+        require(!revoked.contains("inProgress") && revoked.at("queue").empty());
+    }
+    offline = false;
+}
+
+static void exercise(const fs::path &root, const char *program) {
     auto ordinary = check_settings(root);
-    string world = "ron_gas_barricadedsuspects_core";
     announcement(root / "announcement", ordinary, world);
+    recovery(root / "recovery", program);
+    calls = 0;
     {
         Research study(synthetic);
         study.open({});
@@ -314,11 +445,18 @@ static void exercise(const fs::path &root) {
             study.end();
         }
         require(study.command("research").contains("pending=24"));
+        study.begin(world, ordinary, true);
+        require(!study.running() && !study.measuring);
         study.command("clear");
         study.begin(world, ordinary, true);
     }
-    auto file = fs::path("Research") / "state.bin";
     auto saved = read_private(root / file);
+    // Reconstruct the header-only format used before periodic saves
+    saved["inProgress"] = saved["queue"][0]["record"];
+    saved["inProgress"]["deviation"] = "shutdown";
+    saved["queue"].clear();
+    saved["retry"] = saved["tries"] = 0;
+    store_private(root / file, saved);
     {
         auto previous = saved;
         previous["profile"]["version"] = tables()["research"]["archivedVersions"][0];
@@ -440,10 +578,16 @@ static void exercise(const fs::path &root) {
     require(submissions == 0);
 }
 
-int main() {
+int main(int argc, char **argv) {
+    if (argc == 2) {
+        string name = argv[1];
+        require(name.starts_with("hf-fixtures-") && fs::path(name).filename() == name);
+        crash_after_checkpoint(fs::temp_directory_path() / name / "recovery");
+        return 1;
+    }
     auto root = fs::temp_directory_path() / ("hf-fixtures-" + random_hex(12));
     try {
-        exercise(root);
+        exercise(root, argv[0]);
         fs::remove_all(root);
     } catch (const std::exception &e) {
         std::cerr << e.what() << '\n';

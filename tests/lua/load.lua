@@ -654,9 +654,23 @@ helpers.GetKismetSystemLibrary = function()
     return { IsStandalone = standalone, GetGameTimeInSeconds = function() return seconds end }
 end
 env.FindAllOf = returns({})
+local transitions, settingsRequest = {}, env.HFSettings
+env.HFSettings = function(request)
+    if request:match("^begin ") then
+        transitions[#transitions + 1] = "begin"
+        return "enabled=1 mode=0 metrics=1 studying=1"
+    end
+    if request == "end" or request == "travel" then
+        transitions[#transitions + 1] = request
+    elseif request:match("^sample ") then
+        transitions.sample = request
+    end
+    return settingsRequest(request)
+end
 loops[1]()
 loops[1]()
 assert(session.channel.adaptive and session.mission == 1)
+assert(transitions.sample == "sample 10.0000 -1")
 local nativeSubmit = env.HFSubmit
 local submitted
 env.HFSubmit = function(line)
@@ -682,6 +696,7 @@ helpers.GetWorld = returns(world)
 loops[1]()
 loops[1]()
 assert(session.channel.adaptive and session.mission == 1)
+assert(table.concat(transitions, " ") == "begin")
 local function checkPerception()
     local function actor(id, name)
         local value = object(id)
@@ -938,6 +953,8 @@ assert(not session.session)
 loops[2]()
 loops[2]()
 assert(#loops == 2 and session.mission == 5 and session.channel.adaptive)
+assert(table.concat(transitions, " ") == "begin end begin end begin travel begin travel begin")
+env.HFSettings = settingsRequest
 do
     local settings, attempts = env.HFSettings, 0
     env.HFSettings = function(request)

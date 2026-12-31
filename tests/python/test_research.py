@@ -94,6 +94,32 @@ class Bucket:
 
 
 class Research(unittest.TestCase):
+    def test_interrupted_missions_export_without_entering_paired_rates(self):
+        bucket = Bucket()
+        for i, arm in enumerate(("A", "B", "A"), start=1):
+            row = synthetic("a", i, arm=arm)
+            row["counts"].update(moves=4, rejectedMoves=1)
+            if i != 2:
+                row.update(outcome="interrupted", deviation="none" if i == 1 else "gap")
+                with self.assertRaises(ValueError):
+                    validate(row)
+                row["surveyDue"] = False
+            else:
+                row["outcome"] = "completed"
+            bucket.add(row)
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            download(root, bucket)
+            run("export", root, "csv")
+            with (root / "exports" / "missions.csv").open(newline="") as file:
+                partial = [r for r in csv.DictReader(file) if r["mission.outcome"] == "interrupted"]
+            self.assertEqual([r["mission.counts.moves"] for r in partial], ["4", "4"])
+            report = analyze(joined(dataset(root)))
+            self.assertEqual(report["knownResults"], 1)
+            self.assertEqual(report["completionRate"], 1)
+            self.assertEqual(report["outcomes"]["A/interrupted"], 2)
+            self.assertEqual(report["behavior"]["rejectedPerMove"]["paired"], 0)
+
     def test_flat_keys_deduplicate_moves_and_honor_withdrawals(self):
         s3 = Bucket()
         row = synthetic("a", 1)

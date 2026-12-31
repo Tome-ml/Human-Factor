@@ -89,13 +89,7 @@ void Research::open(const std::filesystem::path &root) {
                 state["queue"].clear();
                 changed = true;
             }
-            if (state.contains("inProgress")) {
-                if (state["action"] == "" && text(state["inProgress"], "kind") == "mission" &&
-                    permitted(profile, state["inProgress"]))
-                    enqueue(state["inProgress"]);
-                state.erase("inProgress");
-                changed = true;
-            }
+            recover();
             retire_archived_profile();
         }
     } catch (...) {
@@ -110,12 +104,35 @@ void Research::open(const std::filesystem::path &root) {
 Research::~Research() {
     {
         std::lock_guard lock(mutex);
+        finish("interrupted");
         stopped = true;
         ++generation;
     }
     wake.notify_one();
+    flush_pending();
     if (thread.joinable())
         thread.join();
+}
+
+// The UE4SS update callback can persist changes while WinHTTP occupies the sender
+void Research::flush_pending() {
+    if (!sending)
+        return;
+    std::lock_guard writer(disk);
+    std::unique_lock lock(mutex);
+    if (!sending || !changed)
+        return;
+    try {
+        auto copy = state;
+        changed = false;
+        lock.unlock();
+        store_private(file, copy);
+    } catch (...) {
+        if (!lock.owns_lock())
+            lock.lock();
+        changed = true;
+        message = "Could not save research data. Will retry.";
+    }
 }
 
 void Research::save(bool cancel) {
@@ -135,8 +152,100 @@ static string condition(const string &first, int position) {
     return first == "A" ? "B" : "A";
 }
 
+static bool valid_checkpoint(const Json &row, const Json &profile) {
+    const auto &schema = tables()["research"];
+    const auto &id = text(row, "id");
+    if (!permitted(profile, row) || text(row, "kind") != "mission" ||
+        row.size() != versions().size() + schema["common"].size() + schema["mission"].size() ||
+        id.size() != 32 || id.find_first_not_of("0123456789abcdef") != string::npos ||
+        text(row, "mission") != id || field(row, "surveyDue") != false ||
+        text(row, "outcome") != "interrupted" || field(row, "build") != schema["build"] ||
+        !has(schema["missions"], text(row, "map")) || !valid_controls(field(row, "gameplay")) ||
+        row["gameplay"]["enabled"] != 1)
+        return false;
+    for (const auto *group : {"common", "mission"})
+        for (const auto &key : schema[group])
+            if (!row.contains(key.get<string>()))
+                return false;
+    auto bounded = [](const Json &n, int64_t limit = 1'000'000) {
+        return n.is_number_integer() && n >= 0 && n <= limit;
+    };
+    if (!bounded(row["position"]) || !row["first"].is_string() ||
+        (!row["swatKilled"].is_null() && !bounded(row["swatKilled"], 512)))
+        return false;
+    int position = row["position"];
+    const auto &first = text(row, "first");
+    if (position) {
+        auto expected = defaults();
+        expected["learning"] = int(row["condition"] == "B");
+        if ((first != "A" && first != "B") || first != text(profile, "first") ||
+            row["condition"] != condition(first, position) || row["gameplay"] != expected)
+            return false;
+    } else if (!first.empty() || row["condition"] != "observational")
+        return false;
+
+    const auto &counts = row["counts"], &times = row["intervals"], &bins = row["calibration"];
+    if (row["deviation"] == "shutdown")
+        return row["durationMs"].is_null() && row["swatKilled"].is_null() && counts.is_null() &&
+               times.is_null() && bins.is_null();
+    if ((row["deviation"] != "none" && row["deviation"] != "gap") ||
+        !bounded(row["durationMs"], 86'400'000) || counts.size() != schema["counts"].size() ||
+        times.size() != schema["intervals"].size() || !bins.is_array() || bins.size() != 5)
+        return false;
+    for (const auto &key : schema["counts"])
+        if (!bounded(field(counts, key.get<string>())))
+            return false;
+    for (const auto &key : schema["intervals"]) {
+        const auto &pair = field(times, key.get<string>());
+        if (!pair.is_array() || pair.size() != 2 || !bounded(pair[0]) ||
+            (pair[0] == 0 ? !pair[1].is_null() : !bounded(pair[1], pair[0].get<int64_t>() * 86'400'000)))
+            return false;
+    }
+    int resolved = 0;
+    for (const auto &bin : bins) {
+        if (!bin.is_array() || bin.size() != 4 || !bounded(bin[0]))
+            return false;
+        int64_t n = bin[0];
+        if (!bounded(bin[1], n) || !bounded(bin[2], n * 1'000'000) ||
+            !bounded(bin[3], n * 1'000'000))
+            return false;
+        resolved += int(n);
+    }
+    return resolved == counts["direct"].get<int>() + counts["witnessed"].get<int>() &&
+           resolved <= counts["forecasts"] && counts["verifiedOrders"] <= counts["automaticOrders"] &&
+           counts["evidence"].get<int>() + counts["restraints"].get<int>() <= counts["verifiedOrders"] &&
+           counts["rejectedMoves"] <= counts["moves"] && counts["visitedSites"] <= counts["knownSites"] &&
+           counts["restoredProgress"] <= counts["recoveries"] && counts["recoveries"] <= counts["stalls"];
+}
+
+void Research::recover() {
+    if (!state.contains("inProgress"))
+        return;
+    auto &row = state["inProgress"];
+    const auto &queue = state["queue"];
+    const auto now = std::time(nullptr);
+    // Older builds saved only a header with no timestamp
+    const auto &saved = field(state, "checkpointAt");
+    bool legacy = !state.contains("checkpointAt") && text(row, "deviation") == "shutdown";
+    if (state["action"] == "" && valid_checkpoint(row, state["profile"]) &&
+        (legacy || (saved.is_number_integer() && saved >= now - expiry && saved <= now)) &&
+        !std::ranges::any_of(queue, [&](const Json &entry) {
+            return text(field(entry, "record"), "id") == text(row, "id");
+        })) {
+        if (queue.size() >= capacity)
+            return;
+        if (row["deviation"] == "none")
+            row["deviation"] = "gap";
+        enqueue(std::move(row), legacy ? now : saved.get<std::time_t>());
+    }
+    state.erase("inProgress");
+    state.erase("checkpointAt");
+    changed = true;
+}
+
 Json Research::begin(const string &world, const Json &ordinary, bool compatible) {
     std::lock_guard lock(mutex);
+    finish("interrupted");
     restore = controlled = measuring = false;
     mission = survey = nullptr;
     auto &profile = state["profile"];
@@ -153,6 +262,10 @@ Json Research::begin(const string &world, const Json &ordinary, bool compatible)
     bool feedback = profile.at("surveys") && state["frequency"] != 0;
     if (!statistics && !feedback)
         return ordinary;
+    if (state["queue"].size() >= capacity) {
+        message = "Queue full. Research paused for this mission.";
+        return ordinary;
+    }
     auto id = random_hex(16);
     bool experiment = profile.at("experiments");
     int position = experiment ? state.at("position").get<int>() + 1 : 0;
@@ -183,6 +296,8 @@ Json Research::begin(const string &world, const Json &ordinary, bool compatible)
                        {"calibration", nullptr},
                        {"deviation", "shutdown"}});
         state["inProgress"] = header;
+        state["checkpointAt"] = std::time(nullptr);
+        next_checkpoint = 0;
     }
     if (experiment)
         state["position"] = position;
@@ -195,13 +310,13 @@ Json Research::begin(const string &world, const Json &ordinary, bool compatible)
     return selected;
 }
 
-void Research::enqueue(Json record) {
+void Research::enqueue(Json record, std::time_t created) {
     auto &queue = state["queue"];
     if (queue.size() >= capacity) {
         message = "Queue full. This submission was not saved.";
         return;
     }
-    queue.push_back({{"created", std::time(nullptr)}, {"record", std::move(record)}});
+    queue.push_back({{"created", created}, {"record", std::move(record)}});
     save();
 }
 
@@ -241,6 +356,7 @@ void Research::finish(const string &outcome) {
         record["outcome"] = outcome;
         enqueue(std::move(record));
         state.erase("inProgress");
+        state.erase("checkpointAt");
     }
     save();
 }
@@ -259,6 +375,7 @@ void Research::cancel_pending() {
     controlled = measuring = false;
     mission = survey = nullptr;
     state.erase("inProgress");
+    state.erase("checkpointAt");
     state["queue"].clear();
     state["invited"] = true;
     save(true);
@@ -448,6 +565,10 @@ string Research::command(const string &request) {
         message = "Local research data removed. The private key is gone.";
     } else if (op == "clear") {
         state["queue"].clear();
+        if (mission.is_null()) {
+            state.erase("inProgress");
+            state.erase("checkpointAt");
+        }
         if (!survey.is_null())
             survey["linked"] = false;
         message = "Pending submissions cleared.";
@@ -466,6 +587,24 @@ string Research::command(const string &request) {
         }
     } else if (op == "submit" && !survey.is_null()) {
         submit(in);
+    } else if (op == "sample") {
+        double now;
+        int killed;
+        if (measuring && in >> now >> killed && std::isfinite(now) && now >= metrics.last &&
+            metrics.start >= 0) {
+            if (killed >= 0 && killed <= 512)
+                metrics.swat_killed = killed;
+            metrics.last = now;
+            if (!next_checkpoint)
+                next_checkpoint = metrics.start + 5;
+            if (now >= next_checkpoint) {
+                state["inProgress"].update(metrics.summary());
+                state["checkpointAt"] = std::time(nullptr);
+                next_checkpoint = now + 5;
+                save();
+            }
+        }
+        return {};
     } else if (measuring &&
                (op == "move" || op == "rejected" || op == "exploration" || op == "stall")) {
         metrics.movement(op, in);
@@ -491,6 +630,8 @@ void Research::process() {
                 state["tries"] = state["retry"] = 0;
                 changed = true;
             }
+            if (mission.is_null() && state.contains("inProgress"))
+                recover();
             if (changed) {
                 auto copy = state;
                 changed = false;
@@ -535,9 +676,15 @@ void Research::process() {
                 }
             }
             unsigned stamp = generation;
+            sending = true;
             lock.unlock();
             auto response = send(action, profile, body, generation, stamp);
-            lock.lock();
+            sending = false;
+            {
+                // Finish any concurrent checkpoint before persisting the reply
+                std::lock_guard writer(disk);
+                lock.lock();
+            }
             // Withdrawal or a change of consent invalidates replies in flight
             if (stamp != generation || stopped)
                 continue;
@@ -601,8 +748,11 @@ void Research::process() {
             }
             changed = true;
         } catch (...) {
-            if (!lock.owns_lock())
+            sending = false;
+            if (!lock.owns_lock()) {
+                std::lock_guard writer(disk);
                 lock.lock();
+            }
             if (stopped)
                 return;
             changed = true;

@@ -3,6 +3,7 @@
 #include "settings.hpp"
 #include <atomic>
 #include <condition_variable>
+#include <ctime>
 #include <iosfwd>
 #include <mutex>
 #include <thread>
@@ -23,16 +24,20 @@ class Research {
     decltype(&transmit) send;
     std::filesystem::path file;
     mutable std::mutex mutex;
+    std::mutex disk;
     std::condition_variable wake;
     Json state, mission, survey;
     bool changed = false, probe = false, joining = false, confirming = false, stopped = false;
+    std::atomic_bool sending = false;
+    double next_checkpoint = 0;
     std::atomic_uint generation = 0;
     string message;
     std::time_t available = 0;
     std::jthread thread;
     void save(bool cancel = false);
     void process();
-    void enqueue(Json record);
+    void enqueue(Json record, std::time_t created = std::time(nullptr));
+    void recover();
     void finish(const string &outcome);
     void consent(int adult, int stats, int trials, int frequency);
     void submit(std::istream &in);
@@ -53,6 +58,7 @@ public:
         return !mission.is_null();
     }
     void end();
+    void flush_pending();
     string command(const string &request);
 };
 } // namespace hf

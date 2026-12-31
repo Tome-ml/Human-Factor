@@ -790,7 +790,7 @@ local function debrief(failed)
     assert(not due and not screen)
     world.key = nil
     menu.tick()
-    assert(not screen)
+    assert(due and not screen)
     delayed = true
     menu.tick()
     assert(due and not screen)

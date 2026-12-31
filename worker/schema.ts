@@ -158,6 +158,7 @@ export function valid(
         typeof record.outcome !== "string" ||
         !schema.outcomes.includes(record.outcome) ||
         typeof record.surveyDue !== "boolean" ||
+        (record.outcome === "interrupted" && record.surveyDue) ||
         !exact(record.gameplay, Object.keys(controls)) ||
         record.gameplay.enabled !== 1
     )

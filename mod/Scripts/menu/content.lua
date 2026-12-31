@@ -187,7 +187,7 @@ By accepting, you confirm that you are <EmphasisYellow>at least 18 years old</>.
 local information =
     [[We study whether characters feel more realistic when they learn from earlier outcomes. All gameplay features work offline. You can say no or leave at any time.
 
-Mission statistics include the map, time played, outcome and settings. We count observed character responses, officer tasks and movement. We also record reported SWAT deaths at scoring. We measure how often the model's predictions match later events.
+Mission statistics include the map, time played, outcome and settings. We count observed character responses, officer tasks and movement. We also record reported SWAT deaths. We measure how often the model's predictions match later events. We save progress about every five seconds and share interrupted attempts too.
 
 Surveys include your ratings and show which questions you skipped. Each survey includes random participant and mission IDs, a survey ID, your consent revision and software and study versions. Surveys alone contain no gameplay statistics. If you share both, we link them by mission.
 

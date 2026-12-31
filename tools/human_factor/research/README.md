@@ -27,7 +27,8 @@ interval. Each player contributes once per version, regardless of mission count.
 Break down overall ratings by starting condition and, for linked surveys, by map.
 Exclude duplicate positions from paired comparisons. Exclude a player's pairs if
 their records disagree on the starting condition. Paired task rates and durations
-require complete observation windows. Count players seen in only one condition
+exclude interruptions and require complete observation windows. Resolved forecasts
+from partial missions still contribute to calibration. Count players seen in only one condition
 separately. They may still be playing.
 
 Self-selection, skipped surveys, repeated play, map choice and updates can bias results.
@@ -48,8 +49,8 @@ Values follow menu order from zero.
 | `participant`, `revision`, `mission`, `id`, `kind` | Random participant, consent and mission IDs, then submission ID and type. Survey IDs start with `s-`. |
 | `condition`, `first`, `position` | Current and starting conditions, then mission number from one. Observational records use an empty `first` and position zero. |
 | `build`, `map`, `gameplay` | Supported game build, approved map and active settings |
-| `outcome`, `swatKilled` | Completed, failed, scored if flags conflict, or interrupted. Fallen SWAT count at scoring, null if unavailable. |
-| `durationMs`, `deviation` | Game time between first and last observations. Gaps flag missing samples. Missing windows and shutdown recovery leave duration and measurements null. |
+| `outcome`, `swatKilled` | Completed, failed, scored if flags conflict, or interrupted. Latest reported fallen SWAT count, null if unavailable. |
+| `durationMs`, `deviation` | Game time between first and last observations. A gap marks missing samples or an unsaved tail after recovery. A shutdown header without observations has null duration and measurements. |
 | `surveyDue`, `linked` | Scheduled survey and expected mission link. A scheduled survey may never appear. |
 | `answers` | Ratings 1–5 in display order. Null means unanswered. `na` applies to suspects, civilians or SWAT. Skipped surveys create no record. |
 | `counts` | Zero means no observed events. Null means no measurement window. |

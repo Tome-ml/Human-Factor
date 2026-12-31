@@ -390,6 +390,27 @@ draw = function(view, response, status)
     options(view, response)
 end
 
+local function recordScore()
+    if not life.studying or not life.session then return end
+    local world = UEHelpers.GetWorld()
+    if helpers.worldKey(world) ~= life.current then return end
+    local allowed, _, system = helpers.singlePlayer(world)
+    if not allowed then return end
+    if life.gameSeconds and system:GetGameTimeInSeconds(world) < life.gameSeconds - 0.01 then
+        return
+    end
+    local scoring = world.GameState.ScoringManager
+    if not scoring or not scoring:IsValid() then return end
+    local failed, cleared = scoring.bCachedMissionFailed, scoring.bCachedHasClearedMission
+    if not failed and not cleared then return end
+    local result = failed == cleared and "scored" or failed and "failed" or "completed"
+    local killed = helpers.attempt(function() return #world.GameState.KilledSWATCharacters end)
+    local status = read("scored " .. result .. " " .. (killed or -1))
+    life.measuring = nil
+    if status.survey ~= 1 then life.studying = nil end
+    return status.survey == 1
+end
+
 close = function(travel, superseded)
     if timer then helpers.attempt(CancelDelayedAction, timer) end
     timer = nil
@@ -403,6 +424,7 @@ close = function(travel, superseded)
         end
     end
     if travel and not superseded then
+        helpers.attempt(recordScore)
         unsaved = nil
         helpers.attempt(HFSettings, "cancel")
     end
@@ -562,6 +584,7 @@ local function search()
     if life.studying or status then
         local result = read("research")
         surveyDue = result.survey == 1
+        if not surveyDue then surveyDue = helpers.attempt(recordScore) end
         if life.studying and result.restore == 1 then life.restoreGameplay = true end
         if
             status
@@ -580,7 +603,7 @@ local function search()
     local world = UEHelpers.GetWorld()
     if not world or not world:IsValid() then return end
     local host = View.find("W_Options_UE5_C")
-    local kind, result, owner
+    local kind, owner
     if host then
         kind = "options"
     elseif
@@ -591,18 +614,11 @@ local function search()
         host, owner = mainMenu(world)
         kind = "invite"
     end
-    if not host and life.studying and life.session and helpers.worldKey(world) == life.current then
-        local scoring = world.GameState.ScoringManager
-        if scoring and scoring:IsValid() then
-            local failed, cleared = scoring.bCachedMissionFailed, scoring.bCachedHasClearedMission
-            if failed or cleared then
-                result = failed == cleared and "scored" or failed and "failed" or "completed"
-                local options = View.find("W_MissionOptions_C")
-                if options or View.find("W_MissionScore_ScorePanel_C") then
-                    host = options or View.find("W_MissionScore_C") or View.find("W_MissionEnd_C")
-                    kind = "survey"
-                end
-            end
+    if not host and surveyDue and life.studying and life.session and helpers.worldKey(world) == life.current then
+        local options = View.find("W_MissionOptions_C")
+        if options or View.find("W_MissionScore_ScorePanel_C") then
+            host = options or View.find("W_MissionScore_C") or View.find("W_MissionEnd_C")
+            kind = "survey"
         end
     end
     if not host then
@@ -615,15 +631,6 @@ local function search()
         candidate = key
         if kind ~= "options" then return end
         print("[Human Factor] Options / settings page found\n")
-    end
-    if kind == "survey" and not surveyDue then
-        local killed = helpers.attempt(function() return #world.GameState.KilledSWATCharacters end)
-        local status = read("scored " .. result .. " " .. (killed or -1))
-        life.measuring = nil
-        if status.survey ~= 1 then
-            life.studying = nil
-            return
-        end
     end
     local view
     if kind == "invite" then

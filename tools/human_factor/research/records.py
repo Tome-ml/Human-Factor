@@ -66,6 +66,7 @@ def validate(row: dict, *, archived=False) -> None:
     require(row["id"] == row["mission"] and row["map"] in RESEARCH["missions"])
     require(row["build"] == RESEARCH["build"] and type(row["build"]) is int)
     require(row["outcome"] in RESEARCH["outcomes"] and type(row["surveyDue"]) is bool)
+    require(row["outcome"] != "interrupted" or not row["surveyDue"])
     exact(row["gameplay"], DEFAULTS)
     values = effective(row["gameplay"])
     require(values["enabled"] == 1)

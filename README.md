@@ -155,7 +155,10 @@ HTTPS requests, including availability checks. The study keeps no IP log.
 Windows [DPAPI](https://learn.microsoft.com/en-us/windows/win32/api/dpapi/nf-dpapi-cryptprotectdata)
 protects your key and pending records in
 `%LOCALAPPDATA%\Tome.ml\HumanFactor\Research\state.bin`. The queue holds up to 24
-records. Each expires after 30 days or 12 failed upload attempts. In **Research**,
+records. Each expires after 30 days or 12 failed upload attempts. When you share
+statistics, Human Factor saves progress about every five seconds of play. If the
+game closes unexpectedly, the next launch queues the last saved measurements as
+an interrupted attempt. You may lose observations since the last save. In **Research**,
 choose **Review** beside **Pending submissions** to inspect them. Changing consent
 clears the queue. A new notice or incompatible protocol stops collection until you
 consent again. **Don't ask again** silences future survey prompts. To withdraw
