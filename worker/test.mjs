@@ -185,6 +185,8 @@ test("the study version excludes old queues while preserving removal rights", as
         await post("enroll", { ...enrollment, ...version }, 400)
     }
     await post("enroll", { ...enrollment, adult: false }, 400)
+    await post("enroll", { ...enrollment, statistics: false, surveys: false }, 400)
+    await post("enroll", { ...enrollment, statistics: false, surveys: false, experiments: true }, 400)
     await post("enroll", enrollment, 200)
     const account = await (await env.BUCKET.get(key)).json()
     for (const version of schema.archivedVersions) {

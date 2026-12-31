@@ -27,7 +27,7 @@ class Research {
     std::mutex disk;
     std::condition_variable wake;
     Json state, mission, survey;
-    bool changed = false, probe = false, joining = false, confirming = false, stopped = false;
+    bool changed = false, probe = false, confirming = false, stopped = false;
     std::atomic_bool sending = false;
     double next_checkpoint = 0;
     std::atomic_uint generation = 0;
@@ -35,13 +35,15 @@ class Research {
     std::time_t available = 0;
     std::jthread thread;
     void save(bool cancel = false);
+    void persist(std::unique_lock<std::mutex> &lock);
+    bool save_preferences(Json next);
     void process();
     void enqueue(Json record, std::time_t created = std::time(nullptr));
     void recover();
     void finish(const string &outcome);
-    void consent(int adult, int stats, int trials, int frequency);
+    string consent(int adult, int stats, int trials, int frequency, bool stopping = false);
     void submit(std::istream &in);
-    string status() const;
+    string status(std::string_view result = {}, std::string_view feedback = {}) const;
     void cancel_pending();
     void revoke(const string &action);
     void retire_archived_profile();

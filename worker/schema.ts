@@ -49,7 +49,7 @@ export function consent(request: ObjectData, enroll: boolean) {
     }
     if (request.adult !== true || !permissions.every(key => typeof request[key] === "boolean"))
         return false
-    return !request.experiments || request.statistics || request.surveys
+    return request.statistics || request.surveys || (!enroll && !request.experiments)
 }
 
 function validMeasurements(mission: ObjectData) {
