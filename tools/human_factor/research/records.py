@@ -51,7 +51,8 @@ def validate(row: dict, *, archived=False) -> None:
     require(all(type(version[k]) is type(v) for k, v in RESEARCH["version"].items()))
     require(
         version == RESEARCH["version"]
-        or archived and version in RESEARCH["archivedVersions"] + RESEARCH["compatibleVersions"]
+        or archived
+        and version in RESEARCH["archivedVersions"] + RESEARCH["compatibleVersions"]
     )
     for k in ("participant", "revision", "mission"):
         require(isinstance(row[k], str) and re.fullmatch(ID, row[k]))

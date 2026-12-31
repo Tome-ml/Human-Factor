@@ -42,7 +42,8 @@ static bool participating(const Json &profile) {
     return field(profile, "withdrawn") == false && field(profile, "adult") == true &&
            compatible_version(field(profile, "version")) && has_credentials(profile) &&
            identifier(text(profile, "revision")) && (first == "A" || first == "B") &&
-           (previous == "" || (identifier(text(profile, "previous")) && previous != profile["revision"])) &&
+           (previous == "" ||
+            (identifier(text(profile, "previous")) && previous != profile["revision"])) &&
            field(profile, "statistics").is_boolean() && field(profile, "surveys").is_boolean() &&
            field(profile, "experiments").is_boolean() &&
            ((profile["experiments"] == false && previous != "") || profile["statistics"] == true ||
@@ -97,7 +98,8 @@ void Research::open(const std::filesystem::path &root) {
             bool removing = action == "delete" || action == "withdraw";
             bool updating = action == "enroll" || action == "consent";
             bool not_withdrawn = !profile.empty() && field(profile, "withdrawn") != true;
-            if (!field(state, "invited").is_boolean() || !field(state, "tries").is_number_integer() ||
+            if (!field(state, "invited").is_boolean() ||
+                !field(state, "tries").is_number_integer() ||
                 !field(state, "retry").is_number_integer() || state["tries"] < 0 ||
                 state["tries"] > 12 || state["retry"] < 0)
                 throw std::invalid_argument("local data");
@@ -214,8 +216,7 @@ static bool valid_checkpoint(const Json &row, const Json &profile) {
     const auto &id = text(row, "id");
     if (!permitted(profile, row) || text(row, "kind") != "mission" ||
         row.size() != versions().size() + schema["common"].size() + schema["mission"].size() ||
-        !identifier(id) ||
-        text(row, "mission") != id || field(row, "surveyDue") != false ||
+        !identifier(id) || text(row, "mission") != id || field(row, "surveyDue") != false ||
         text(row, "outcome") != "interrupted" || field(row, "build") != schema["build"] ||
         !has(schema["missions"], text(row, "map")) || !valid_controls(field(row, "gameplay")) ||
         row["gameplay"]["enabled"] != 1)
@@ -499,13 +500,13 @@ string Research::status(std::string_view result, std::string_view feedback) cons
         << " invite=" << (approved && !probe && state["invited"] == false && profile.empty())
         << " participating=" << active << " statistics=" << stats
         << " experiments=" << (saved && profile["experiments"] == true)
-        << " surveys=" << (surveys && !muted) << " frequency=" << (saved ? state["frequency"] : Json(0))
-        << " pending=" << state["queue"].size()
-        << " survey=" << !survey.is_null() << " restore=" << restore.load()
-        << " key=" << !profile.empty() << " busy=" << (probe || confirming || action != "")
-        << " archived=" << state.contains("archivedKey") << " adult=" << saved
-        << " muted=" << muted << " verifying=" << verifying << " epoch=" << generation.load()
-        << " " << result << "\n";
+        << " surveys=" << (surveys && !muted)
+        << " frequency=" << (saved ? state["frequency"] : Json(0))
+        << " pending=" << state["queue"].size() << " survey=" << !survey.is_null()
+        << " restore=" << restore.load() << " key=" << !profile.empty()
+        << " busy=" << (probe || confirming || action != "")
+        << " archived=" << state.contains("archivedKey") << " adult=" << saved << " muted=" << muted
+        << " verifying=" << verifying << " epoch=" << generation.load() << " " << result << "\n";
     if (!feedback.empty()) {
         out << feedback;
         return std::move(out).str();
@@ -519,7 +520,8 @@ string Research::status(std::string_view result, std::string_view feedback) cons
     else if (action != "")
         out << (action == "delete" ? "Deletion requested." : "Withdrawal requested.");
     else if (approved && !profile.empty() && !saved) {
-        if (!compatible_version(field(profile, "version")) || field(state, "notice") != versions()["consent"])
+        if (!compatible_version(field(profile, "version")) ||
+            field(state, "notice") != versions()["consent"])
             out << "The study changed. Renew consent before sharing again.";
         else
             out << "Participation withdrawn. You can still request deletion.";
@@ -543,8 +545,8 @@ string Research::consent(int adult, int stats, int trials, int frequency, bool s
         return status("rejected=1", "Confirm your age and choose statistics or surveys.");
     if (!first && !participating(profile))
         return status("rejected=1", "Participation has stopped. Review Research in settings.");
-    bool same = !first && profile["statistics"] == bool(stats) &&
-                profile["experiments"] == bool(trials);
+    bool same =
+        !first && profile["statistics"] == bool(stats) && profile["experiments"] == bool(trials);
     // Older players could silence prompts without revoking survey consent
     if (same && !stopping && state["frequency"] == frequency)
         return status("unchanged=1", "No changes to save.");
@@ -650,7 +652,8 @@ string Research::command(const string &request) {
         if (participating(profile)) {
             bool stats = op != "stopStats" && profile["statistics"] == true;
             int frequency = op == "stopSurveys" ? 0 : state.at("frequency").get<int>();
-            bool trials = op != "stopTrials" && profile["experiments"] == true && (stats || frequency);
+            bool trials =
+                op != "stopTrials" && profile["experiments"] == true && (stats || frequency);
             return consent(1, stats, trials, frequency, true);
         }
     } else if (op == "consent") {

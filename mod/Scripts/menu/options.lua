@@ -43,8 +43,21 @@ local function researchState(command)
     local status = helpers.attempt(read, command or "research")
     if not status or not status.epoch or not status.pending then return end
     for _, key in ipairs({
-        "approved", "invite", "adult", "statistics", "experiments", "surveys", "participating",
-        "busy", "key", "verifying", "muted", "archived", "online", "restore", "survey",
+        "approved",
+        "invite",
+        "adult",
+        "statistics",
+        "experiments",
+        "surveys",
+        "participating",
+        "busy",
+        "key",
+        "verifying",
+        "muted",
+        "archived",
+        "online",
+        "restore",
+        "survey",
     }) do
         if status[key] ~= 0 and status[key] ~= 1 then return end
     end
@@ -124,16 +137,23 @@ local function consent(view, saved)
         end
         local currentState = researchState()
         if not currentState or currentState.approved ~= 1 then return feedback(unavailable) end
-        if currentState.epoch ~= saved.epoch or currentState.busy == 1
-            or currentState.key ~= saved.key or currentState.frequency ~= saved.frequency
+        if
+            currentState.epoch ~= saved.epoch
+            or currentState.busy == 1
+            or currentState.key ~= saved.key
+            or currentState.frequency ~= saved.frequency
         then
             return feedback("Your research status changed. Reopen Research to review it.")
         end
         local command = ("consent 1 %d %d %d"):format(
-            all and 1 or stats, all and 1 or trials, all and 5 or frequency
+            all and 1 or stats,
+            all and 1 or trials,
+            all and 5 or frequency
         )
         local result = researchState(command)
-        if not result then return feedback("Could not confirm the save. Check Research in settings.") end
+        if not result then
+            return feedback("Could not confirm the save. Check Research in settings.")
+        end
         if result.saved ~= 1 then
             return feedback(result.message ~= "" and result.message or unavailable)
         end
@@ -156,13 +176,24 @@ local function consent(view, saved)
         view:row("I am at least 18 and agree to the research notice", nil, adult, function(n)
             adult = n
         end)
-        view:row("Share mission statistics", nil, stats, function(n) stats = n end, nil,
+        view:row(
+            "Share mission statistics",
+            nil,
+            stats,
+            function(n) stats = n end,
+            nil,
             "Share mission outcomes and timing, including interrupted attempts."
-                .. " We record AI responses and officer activity under a random ID.")
-        view:row("Participate in controlled behavioral experiments", nil, trials,
-            function(n) trials = n end, nil,
+                .. " We record AI responses and officer activity under a random ID."
+        )
+        view:row(
+            "Participate in controlled behavioral experiments",
+            nil,
+            trials,
+            function(n) trials = n end,
+            nil,
             "Selected missions use standard settings and alternate learning on and off."
-                .. " Your saved settings stay intact. Requires statistics or surveys.")
+                .. " Your saved settings stay intact. Requires statistics or surveys."
+        )
         local survey, rate
         survey = view:row("Post-mission surveys", nil, frequency == 0 and 0 or 1, function(n)
             frequency = n
@@ -173,11 +204,15 @@ local function consent(view, saved)
             view:setValue(survey, n == 0 and 0 or 1)
         end, nil, "Choose how often to see a survey. Never turns surveys off.")
         if saved.adult == 1 then
-            view:text("Changing permissions stops collection now and clears pending submissions."
-                .. " New permissions apply after verification on the next eligible mission.")
+            view:text(
+                "Changing permissions stops collection now and clears pending submissions."
+                    .. " New permissions apply after verification on the next eligible mission."
+            )
         else
-            view:text("Accept All shares mission statistics and joins controlled experiments."
-                .. " Surveys appear every fifth eligible mission. Sharing starts after verification.")
+            view:text(
+                "Accept All shares mission statistics and joins controlled experiments."
+                    .. " Surveys appear every fifth eligible mission. Sharing starts after verification."
+            )
         end
         note = view:text("")
         if saved.adult == 0 then
@@ -255,8 +290,12 @@ local function research(view)
     if status.approved == 1 and (status.key == 0 or status.adult == 1) then
         view:command("Research permissions", status.key == 0 and "Join" or "Review", function()
             local saved = researchState()
-            if not saved or saved.approved ~= 1 or saved.busy == 1
-                or (saved.key == 1 and saved.adult ~= 1) then
+            if
+                not saved
+                or saved.approved ~= 1
+                or saved.busy == 1
+                or (saved.key == 1 and saved.adult ~= 1)
+            then
                 return draw(view, nil, saved)
             end
             consent(view, saved)

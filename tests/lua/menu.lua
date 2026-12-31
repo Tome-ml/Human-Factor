@@ -309,12 +309,25 @@ local function report(invite, stats, trials, frequency, message)
     local member = enrollment ~= nil
     local pending = enrollment == "pending"
     local function bit(value) return value and 1 or 0 end
-    return ("approved=%d online=%d busy=%d key=%d archived=1 participating=%d pending=0 "
+    return (
+        "approved=%d online=%d busy=%d key=%d archived=1 participating=%d pending=0 "
         .. "invite=%d statistics=%d experiments=%d surveys=%d frequency=%d "
-        .. "adult=%d muted=0 verifying=%d epoch=%d restore=0 survey=0\n%s"):format(
-        bit(not offline), bit(online), bit(pending), bit(member), bit(member and not pending),
-        bit(invite), stats, trials, bit(frequency > 0), frequency, bit(member), bit(pending),
-        bit(member), message or ""
+        .. "adult=%d muted=0 verifying=%d epoch=%d restore=0 survey=0\n%s"
+    ):format(
+        bit(not offline),
+        bit(online),
+        bit(pending),
+        bit(member),
+        bit(member and not pending),
+        bit(invite),
+        stats,
+        trials,
+        bit(frequency > 0),
+        frequency,
+        bit(member),
+        bit(pending),
+        bit(member),
+        message or ""
     )
 end
 
@@ -481,7 +494,10 @@ local rate = "Survey frequency"
 local save = "Save Preferences"
 local permissions = "Research permissions"
 assert(not calls.check and control(permissions).ButtonLabelText == "Join")
-assert(control("Request deletion of submitted data") and not find("Withdraw participation", switcher.active))
+assert(
+    control("Request deletion of submitted data")
+        and not find("Withdraw participation", switcher.active)
+)
 click(permissions)
 assert(not control(adult).IsActive and not control(stats).IsActive)
 assert(not control(trials).IsActive and not control(survey).IsActive)
@@ -558,7 +574,9 @@ assert(calls["consent 1 1 0 5"] == 1 and control(stats).IsActive)
 click("Cancel")
 failedRead = true
 menu.tick()
-assert(not find(permissions, switcher.active) and not find("Withdraw participation", switcher.active))
+assert(
+    not find(permissions, switcher.active) and not find("Withdraw participation", switcher.active)
+)
 failedRead = false
 menu.tick()
 assert(control(permissions).enabled)
@@ -633,7 +651,8 @@ HFSettings = function(command)
         accepted, invited = accepted + 1, true
         chosen, enrollment = command, "pending"
         local a, b, f = command:match("^consent 1 (%d) (%d) (%d)$")
-        return "saved=1 " .. report(false, tonumber(a), tonumber(b), tonumber(f), "Awaiting verification.")
+        return "saved=1 "
+            .. report(false, tonumber(a), tonumber(b), tonumber(f), "Awaiting verification.")
     elseif command == "decline" then
         dismissed, invited = dismissed + 1, true
         return "saved=1 " .. report(false, 0, 0, 0)
@@ -708,7 +727,11 @@ local function show()
     assert(content.invitation:find("<EmphasisYellow>HUMAN FACTOR</>", 1, true))
     assert(find("Accept All", popup).style == "SimpleButtonStyle_C")
     assert(find("View Research Notice", popup).style == modal.btn_Cancel.style)
-    assert(find(save, popup) and modal.btn_Cancel.ButtonLabelText == "Decline" and modal.btn_Cancel.focused)
+    assert(
+        find(save, popup)
+            and modal.btn_Cancel.ButtonLabelText == "Decline"
+            and modal.btn_Cancel.focused
+    )
     for _, name in ipairs({ adult, stats, trials, survey }) do
         assert(choice(name).ButtonLabelText == "Off")
     end
@@ -762,7 +785,9 @@ press(save)
 assert(not invited and modal.ScrollBox_TextBlock.last.text:find("Experiments require"))
 press(rate)
 press(rate)
-assert(choice(survey).ButtonLabelText == "On" and choice(rate).ButtonLabelText == "Every five missions")
+assert(
+    choice(survey).ButtonLabelText == "On" and choice(rate).ButtonLabelText == "Every five missions"
+)
 press("View Research Notice")
 local details = card()
 assert(modal.rtxt_Description.hidden and not details.hidden and not invited)
@@ -812,7 +837,9 @@ for _, case in ipairs({
     show()
     timer()
     press(adult)
-    for i = 2, #case do press(case[i]) end
+    for i = 2, #case do
+        press(case[i])
+    end
     press(save)
     assert(chosen == case[1])
     onBack(context)
