@@ -40,7 +40,7 @@ local styleFields = {
     ComboBoxString = { "WidgetStyle", "ItemStyle", "Font", "ForegroundColor" },
 }
 
--- Only the invitation and debrief share a panel with their host
+-- The debrief shares a panel with the score screen
 local function dialogLayout(host)
     local samples, best, rank, visited = {}, nil, 0, 0
     local function walk(widget, depth)
@@ -99,7 +99,7 @@ function View:make(kind)
 end
 
 function View.attach(host, kind)
-    assert(kind == "invite" or kind == "survey")
+    assert(kind == "survey")
     local parent, style = dialogLayout(host)
     if not parent then return end
     local self = setmetatable(

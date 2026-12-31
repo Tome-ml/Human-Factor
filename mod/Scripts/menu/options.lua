@@ -15,7 +15,7 @@ local headings = {
 }
 local frequencies = { "Never", "Every mission", "Every five missions" }
 local current, candidate, nextSearch, timer, unsaved
-local draw, close
+local draw, close, blocked
 local lastError
 
 local function read(command)
@@ -38,7 +38,7 @@ end
 
 local function consent(view)
     local adult, stats, experiments, frequency = false, 0, 0, 0
-    view:row("I am at least 18 and agree to Notice 1", nil, 0, function(n) adult = n == 1 end)
+    view:row("I am at least 18 and agree to the Notice", nil, 0, function(n) adult = n == 1 end)
     view:row("Share mission statistics", nil, 0, function(n) stats = n end)
     view:row(
         "Participate in controlled behavioral experiments",
@@ -71,12 +71,11 @@ local function consent(view)
             return
         end
         local result = read(("consent 1 %d %d %d"):format(stats, experiments, frequency))
-        if result.participating ~= 1 or result.online ~= 1 then
+        if result.busy ~= 1 or result.online ~= 1 then
             note:SetText(FText("Check service availability before joining."))
             return
         end
         if result.restore == 1 then life.restoreGameplay = true end
-        if view.kind == "invite" then return close(false) end
         draw(view)
     end)
 end
@@ -120,11 +119,7 @@ local function details(view, page)
         if page == "consent" then consent(view) end
     end
     local function back() draw(view) end
-    if view.kind == "options" then
-        view:toolbar({ { "Back", back } })
-    else
-        view:button("Back", back)
-    end
+    view:toolbar({ { "Back", back } })
 end
 
 local function research(view)
@@ -132,7 +127,7 @@ local function research(view)
     view.status = status
     view:heading("Participation")
     if status.message ~= "" then view:text(status.message) end
-    if status.approved == 1 and status.online == 0 then
+    if status.approved == 1 and status.online == 0 and status.busy == 0 then
         view:command("Research enrollment", "Check availability", function()
             confirm(
                 view,
@@ -153,9 +148,8 @@ local function research(view)
         )
     if status.approved == 1 and status.online == 1 then
         view:command(
-            status.participating == 1 and "Research permissions"
-                or "Participate in Tome.ml research",
-            status.participating == 1 and "Review" or "Join",
+            status.key == 1 and "Research permissions" or "Participate in Tome.ml research",
+            status.key == 1 and "Review" or "Join",
             function() details(view, "consent") end,
             disabled
         )
@@ -334,18 +328,40 @@ local function options(view, initialMessage)
     })
 end
 
+local function invitation(view, status, focus)
+    local function dismiss() close(false) end
+    if status then
+        view.status = status
+        local message = status.message
+        if status.participating == 1 then
+            message = "Mission statistics will start with your next eligible mission."
+        elseif status.busy == 1 then
+            message = message .. "\nYou can close this notice and check Research in settings."
+        end
+        view:present(message, "CLOSE", dismiss)
+        return
+    end
+    local function accept()
+        if blocked(view.menu, view.host) then return close(false, true) end
+        view.accepted = true
+        invitation(view, read("accept 1"))
+    end
+    local function learn()
+        view:present(content.information .. "\n\n" .. content.privacy, "BACK", function()
+            invitation(view, nil, "LEARN MORE")
+        end)
+    end
+    view:present(content.invitation, "DECLINE", dismiss, {
+        { "ACCEPT", accept },
+        { "LEARN MORE", learn },
+    }, focus)
+end
+
 draw = function(view, response, status)
+    if view.kind == "invite" then return invitation(view, status) end
     view:clear()
     view.status = status
     if view.kind == "survey" then return survey(view) end
-    if view.kind == "invite" then
-        view:text("Join the Human Factor study?")
-        view:text(content.invitation)
-        view:button("Learn More", function() details(view, "information") end)
-        view:button("Participate", function() details(view, "consent") end)
-        view:button("No Thanks", function() close(false) end)
-        return
-    end
     options(view, response)
 end
 
@@ -357,7 +373,9 @@ close = function(travel, superseded)
     if view then
         helpers.attempt(view.remove, view, superseded)
         if superseded then return end
-        if view.kind == "invite" then helpers.attempt(HFSettings, "decline") end
+        if view.kind == "invite" and view.shown and not view.accepted then
+            helpers.attempt(HFSettings, "decline")
+        end
         if view.kind == "survey" and view.session == life.session and not life.studying then
             helpers.attempt(HFSettings, "skip")
         end
@@ -395,8 +413,76 @@ local function check(ok, reason)
     close(false)
 end
 
+blocked = function(menu, own)
+    local overlay = menu.MainMenuOverlay
+    if not overlay or not overlay:IsValid() then return true end
+    local active = overlay.WidgetStack:GetActiveWidget()
+    if active and active:IsValid() then return true end
+    for _, widget in ipairs(FindAllOf("CommonActivatableWidget") or {}) do
+        if
+            widget:IsValid()
+            and not helpers.same(widget, own)
+            and widget.bIsModal
+            and widget:IsActivated()
+            and widget:IsVisible()
+        then
+            return true
+        end
+    end
+    for _, name in ipairs({
+        "W_DLC_Acknowledgement_C",
+        "W_CommanderMode_Acknowledgement_C",
+        "W_QuickPlay_Acknowledgement_C",
+        "W_InitialOptions_C",
+        "W_ShaderCompilation_C",
+        "W_CrossplayLobbyModal_C",
+        "W_DifficultyModal_C",
+        "W_StandardModal_C",
+    }) do
+        for _, widget in ipairs(FindAllOf(name) or {}) do
+            if widget:IsValid() and not helpers.same(widget, own) and widget:IsInViewport() then
+                return true
+            end
+        end
+    end
+    return false
+end
+
+local function mainMenu(world)
+    if not HFCombatLayout or not HFCombatLayout() or not helpers.singlePlayer(world) then return end
+    local wrapper = View.find("W_MainMenu_Wrapper_C")
+    local menu = wrapper and wrapper.WidgetStack:GetActiveWidget() or View.find("W_MainMenu_V3_C")
+    if
+        not menu
+        or not menu:IsValid()
+        or not menu:IsA("/Script/ReadyOrNot.MainMenu_V3")
+        or not menu:IsActivated()
+        or not menu:IsVisible()
+        or not menu:GetIsEnabled()
+        or not menu.LoginComplete
+        or menu.Searching
+        or menu.MultiplayerActive
+        or not menu.SinglePlayerButton:GetIsEnabled()
+        or blocked(menu)
+    then
+        return
+    end
+    local owner = menu:GetOwningPlayer()
+    if not helpers.same(owner, UEHelpers.GetPlayerController(world)) then return end
+    if
+        menu:HasUserFocusedDescendants(owner)
+        or menu:HasUserFocus(owner)
+        or owner.bShowMouseCursor
+    then
+        return menu
+    end
+end
+
 local function search()
     if life.loading or not life.generation then return end
+    if current and current.kind == "invite" and blocked(current.menu, current.host) then
+        return close(false, true)
+    end
     local status = current and current.status
     local surveyDue
     if life.studying or status then
@@ -423,8 +509,12 @@ local function search()
     local kind, result
     if host then
         kind = "options"
-    elseif world:GetFullName():lower():find("menu", 1, true) and read("research").invite == 1 then
-        host, kind = View.find("W_MainMenu_V3_C"), "invite"
+    elseif
+        not life.studying
+        and world:GetFullName():lower():find("mainmenu", 1, true)
+        and read("research").invite == 1
+    then
+        host, kind = mainMenu(world), "invite"
     end
     if not host and life.studying and life.session and helpers.worldKey(world) == life.current then
         local scoring = world.GameState.ScoringManager
@@ -460,7 +550,12 @@ local function search()
             return
         end
     end
-    local view = (kind == "options" and Page or View).attach(host, kind)
+    local view
+    if kind == "invite" then
+        view = Page.notice(host)
+    else
+        view = (kind == "options" and Page or View).attach(host, kind)
+    end
     if not view then return end
     current = view
     view.world, view.session = world, life.session
@@ -477,6 +572,7 @@ local function search()
         end),
         "Menu timer unavailable"
     )
+    view.shown = true
     if kind == "survey" then life.studying = nil end
 end
 

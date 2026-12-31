@@ -173,13 +173,17 @@ local function reason(values, key)
     end
 end
 
-local invitation = [[Tome.ml studies how learning affects the way characters react to you.
+local invitation = [[Help improve AI behavior
 
-If you're 18 or older, you can share mission statistics or rate missions.
+Tome.ml is studying how machine learning affects the realism of characters in Ready or Not.
 
-Joining is optional. You can use every gameplay feature offline.]]
+By participating, you agree to share pseudonymous gameplay statistics for research. A random ID links your missions. We do not collect personal account information, voice recordings or chat messages.
 
-local information = [[Tome.ml research | Notice 1 | Adults only
+Participation is optional. You can withdraw at any time through the Human Factor settings.
+
+By accepting, you confirm that you are at least 18 years old.]]
+
+local information = [[Tome.ml research | Notice | Ages 18 and up
 
 We study whether characters feel more realistic when they learn from earlier outcomes. All gameplay features work offline. You can say no or leave at any time.
 
@@ -191,15 +195,15 @@ Controlled experiments are a separate choice. Selected missions use standard set
 
 Tome.ml researchers may compare results and publish group findings. Ratings are optional. There is no reward or penalty for participating.]]
 
-local privacy = [[Privacy | Notice 1
+local privacy = [[Privacy | Notice
 
 Records are pseudonymous. A random ID links your contributions. We exclude names, account IDs, chat, audio, images, hardware details, save files and replays. We do not ask for your date of birth.
 
-Windows protects a private key and up to 24 pending records in your local HumanFactor Research folder. Pending records expire after 30 days. We send them by HTTPS to research.tome.ml. Cloudflare processes network addresses to deliver requests. The study does not store IP addresses in research records or application logs.
+Windows protects a private key and up to 24 pending records in your local HumanFactor Research folder. Pending records expire after 30 days or 12 failed uploads. We send them by HTTPS to research.tome.ml. Cloudflare processes your IP address to deliver requests. The study keeps no IP log.
 
-Only authorized researchers can access the private Cloudflare R2 bucket and downloaded copies. We keep submissions for up to 12 months. Consent and the deletion key verifier support your current participation. Reconciliation markers help remove deleted records from working copies.
+Only authorized researchers can access the private Cloudflare R2 bucket and downloaded copies. We keep submissions for up to 12 months. Consent verification and withdrawal records may remain for up to 12 months after you leave.
 
-Withdraw here to stop collection and cancel pending uploads. We keep earlier submissions until they expire. Request deletion here to remove submitted records. Wait for online confirmation before removing local data. Losing this Windows key can prevent deletion. There is no account recovery.
+In Options > Human Factor > Research, withdraw to stop collection and cancel pending uploads. Earlier submissions stay until they expire. Request deletion there for earlier removal. Wait for confirmation before removing local data. Losing your Windows key can prevent deletion. There is no account recovery.
 
 Offline copies and backups may take longer to update. Published group findings cannot be withdrawn. A request already in transit may arrive before withdrawal.]]
 

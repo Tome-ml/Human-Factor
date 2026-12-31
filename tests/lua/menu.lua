@@ -34,6 +34,7 @@ package.loaded["core/helpers"] = {
 local Widget = {}
 Widget.__index = Widget
 local nextAddress, onClick = 0, nil
+local modal, onBack, onCancel, held, blocker, main
 local offline, online = true, false
 local function new(kind)
     nextAddress = nextAddress + 1
@@ -67,6 +68,15 @@ function Widget:CreateCarouselDefaultItems()
     end
 end
 RegisterHook = function(path, callback)
+    if path:find("W_StandardModal", 1, true) then
+        if path:find("BP_OnHandleBackAction", 1, true) then
+            onBack = callback
+        else
+            assert(path:find("btn_Cancel", 1, true))
+            onCancel = callback
+        end
+        return 2, 2
+    end
     assert(path == "/Game/Blueprints/Widgets/Common/W_Button.W_Button_C:BP_OnClicked")
     assert(not onClick)
     onClick = callback
@@ -79,7 +89,10 @@ function Widget:HasAnyFlags() return false end
 function Widget:IsVisible() return not self.hidden end
 function Widget:GetIsEnabled() return self.enabled end
 function Widget:SetIsEnabled(enabled) self.enabled = enabled end
-function Widget:IsA(name) return name == "/Script/UMG." .. self.kind end
+function Widget:IsA(name)
+    if self == main then return name == "/Script/ReadyOrNot.MainMenu_V3" end
+    return name == "/Script/UMG." .. self.kind
+end
 function Widget:IsInViewport() return true end
 function Widget:GetOwningPlayer() return self end
 function Widget:GetParent() return self.parent end
@@ -92,6 +105,10 @@ function Widget:AddChild(child)
     return new("Slot")
 end
 function Widget:RemoveFromParent()
+    if self == modal then
+        modal = nil
+        return
+    end
     for i, child in ipairs(self.parent.children) do
         if child == self then
             table.remove(self.parent.children, i)
@@ -109,6 +126,19 @@ function Widget:SetAutoWrapText() end
 function Widget:SetPadding() end
 function Widget:SetSize(size) assert(size.SizeRule == 1 and size.Value == 1) end
 function Widget:SetUserFocus() self.focused = true end
+function Widget:HasUserFocus() return self.focused end
+function Widget:HasUserFocusedDescendants() return false end
+function Widget:IsInputKeyDown(key) return key.KeyName:ToString() == held end
+function Widget:AddToViewport(order)
+    assert(not modal and order == 1 and self.ShowCancelButton and not self.ShowOkButton)
+    modal = self
+end
+function Widget:SetDescriptionText(text) self.description = text end
+function Widget:ActivateWidget() self.activated = true end
+function Widget:DeactivateWidget() self.activated = false end
+function Widget:IsActivated() return self.activated end
+function Widget:GetViewportSize() return { X = 3440, Y = 1440 } end
+function Widget:GetViewportScale() return 1.25 end
 function Widget:GetActiveWidget() return self.active end
 function Widget:SetActiveWidget(w)
     assert(w.parent == self)
@@ -183,9 +213,16 @@ switcher:SetActiveWidget(game)
 header:SetHeaderNavSelection(FName("game"))
 local library = new("Library")
 function library:Create(owner, class, player)
-    assert(owner == host and player == host)
+    assert((owner == host or owner == main or owner == modal) and owner == player)
     local w = new(class.kind)
-    if w.kind == "W_OptionsContainer_UE5_C" then
+    if w.kind == "W_StandardModal_C" then
+        w.WidgetTree = { RootWidget = new("Overlay") }
+        w.rtxt_Description, w.ScrollBox_TextBlock = new("RichTextBlock"), new("ScrollBox")
+        w.btn_Cancel, w.btn_Ok = new("Cancel"), new("OK")
+        local group = new("HorizontalBox")
+        group:AddChild(w.btn_Ok)
+        w:AddChild(group)
+    elseif w.kind == "W_OptionsContainer_UE5_C" then
         w.SettingsContent = new("NamedSlot")
     elseif w.kind == "W_OnOffButton_C" then
         w.btn_Toggle = new("Button")
@@ -213,6 +250,9 @@ end
 FindAllOf = function(name)
     assert(name ~= "W_Options_Gameplay_UE5_C")
     if name == "W_Options_UE5_C" then return { host } end
+    if name == "W_MainMenu_Wrapper_C" and main then return { main.wrapper } end
+    if name == blocker then return { new("UserWidget") } end
+    if name == "W_StandardModal_C" and modal then return { modal } end
 end
 local now, dirty = 0, 0
 os.time = function()
@@ -231,7 +271,9 @@ HFSettings = function(req)
     if req == "stopSurveys" then surveys = false end
     if enrollment and (req == "research" or req:match("^consent ") or req == "stopSurveys") then
         local busy = enrollment == "pending" and "1" or "0"
-        return "approved=1 online=1 key=1 participating=1 statistics=1 experiments=0 "
+        return "approved=1 online=1 key=1 participating="
+            .. (enrollment == "pending" and "0" or "1")
+            .. " statistics=1 experiments=0 "
             .. (surveys and "surveys=1 frequency=1 " or "surveys=0 frequency=0 ")
             .. "pending=0 busy="
             .. busy
@@ -397,7 +439,7 @@ menu.tick()
 assert(calls.research == reads + 1)
 assert(not find("Research enrollment", switcher.active))
 click("Participate in Tome.ml research")
-assert(not control("I am at least 18 and agree to Notice 1").IsActive)
+assert(not control("I am at least 18 and agree to the Notice").IsActive)
 assert(not control("Share mission statistics").IsActive)
 assert(not control("Post-mission surveys").IsActive)
 assert(not control("Participate in controlled behavioral experiments").IsActive)
@@ -407,7 +449,7 @@ click("Post-mission surveys")
 assert(control("Survey frequency").ActiveWidgetIndexInternal == 0)
 click("Save consent")
 assert(not enrollment)
-click("I am at least 18 and agree to Notice 1")
+click("I am at least 18 and agree to the Notice")
 click("Participate in controlled behavioral experiments")
 click("Save consent")
 assert(not enrollment)
@@ -448,6 +490,104 @@ assert(
         and not nav.buttons.HumanFactor
         and switcher:GetChildrenCount() == 2
 )
+
+world.GetFullName = function() return "MainMenuV3" end
+main = new("Menu")
+main.wrapper = new("UserWidget")
+main.wrapper.WidgetStack = { GetActiveWidget = function() return main end }
+main.MainMenuOverlay = { IsValid = function() return true end, WidgetStack = new("Stack") }
+main.SinglePlayerButton, main.SettingsButton = new("Single"), new("Settings")
+main.SettingsButton.focused = true
+main:ActivateWidget()
+HFCombatLayout = function() return true end
+local solo, invited, accepted, dismissed = true, false, 0, 0
+package.loaded["core/helpers"].singlePlayer = function() return solo end
+package.loaded.UEHelpers.GetPlayerController = function() return main end
+HFSettings = function(command)
+    if command == "accept 1" then
+        accepted, invited = accepted + 1, true
+        return "busy=1 participating=0\nChecking availability..."
+    elseif command == "decline" then
+        dismissed, invited = dismissed + 1, true
+    elseif command == "research" and accepted > 0 then
+        return "busy=0 participating=1 invite=0\nResearch preferences saved."
+    else
+        assert(command == "research" or command == "cancel")
+    end
+    return invited and "invite=0" or "invite=1"
+end
+local function waitMenu()
+    menu.tick()
+    menu.tick()
+    assert(not modal)
+end
+waitMenu()
+main.LoginComplete = true
+waitMenu()
+main.bShowMouseCursor = true
+solo = false
+waitMenu()
+solo = true
+main.MainMenuOverlay.WidgetStack.active = new("Popup")
+waitMenu()
+main.MainMenuOverlay.WidgetStack.active = nil
+for _, name in ipairs({ "W_ShaderCompilation_C", "W_DLC_Acknowledgement_C", "W_StandardModal_C" }) do
+    blocker = name
+    waitMenu()
+end
+blocker = nil
+local function show()
+    invited = false
+    menu.tick()
+    assert(not modal)
+    menu.tick()
+    assert(modal.TitleBar == "HUMAN FACTOR" and modal.description == content.invitation)
+    assert(modal.btn_Cancel.ButtonLabelText == "DECLINE" and modal.btn_Cancel.focused)
+    assert(modal.Size.X == 900 and modal.Size.Y == 700)
+    main.SettingsButton.focused = false
+end
+local context = { get = function() return modal end }
+show()
+blocker = "W_DLC_Acknowledgement_C"
+menu.tick()
+assert(not modal and not invited and not timer)
+main.SettingsButton.focused = true
+blocker = nil
+show()
+menu.tick()
+held = "Gamepad_FaceButton_Bottom"
+sendClick(find("ACCEPT", modal))
+timer()
+held = nil
+timer()
+assert(accepted == 0)
+sendClick(find("LEARN MORE", modal))
+timer()
+assert(modal.description:find(content.privacy, 1, true) and not invited)
+onBack(context)
+timer()
+assert(find("LEARN MORE", modal).focused and not invited)
+onCancel(context)
+timer()
+assert(not modal and dismissed == 1 and main.SettingsButton.focused)
+waitMenu()
+show()
+onBack(context)
+timer()
+assert(not modal and dismissed == 2 and accepted == 0)
+show()
+timer()
+sendClick(find("ACCEPT", modal))
+sendClick(find("ACCEPT", modal))
+timer()
+assert(accepted == 1 and modal.description:find("Checking availability"))
+menu.tick()
+assert(modal.description:find("next eligible mission"))
+onBack(context)
+timer()
+assert(not timer and not modal and dismissed == 2 and main.SettingsButton.focused)
+waitMenu()
+world.GetFullName = function() return "FrontEnd" end
 
 -- Selection still needs to work when the native click hook fails
 host.hidden = false

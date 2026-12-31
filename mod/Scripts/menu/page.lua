@@ -7,7 +7,7 @@ local id = "HumanFactor"
 local title = "Human Factor"
 local base = "/Game/Blueprints/Widgets/"
 local buttonPath = base .. "Common/W_Button.W_Button_C:BP_OnClicked"
-local listening, hooked
+local listening, hooked, backHook, cancelHook
 
 -- Dispatch only after Slate has finished routing the click
 local function clicked(context)
@@ -131,6 +131,13 @@ function Page:register()
 end
 
 function Page:alive()
+    if self.kind == "invite" then
+        return self.host:IsValid()
+            and self.host:IsInViewport()
+            and self.host:IsActivated()
+            and self.menu:IsValid()
+            and self.menu:IsActivated()
+    end
     return View.alive(self)
         and helpers.same(self.header, self.host.OptionsPageWrapper)
         and helpers.same(self.nav, self.header.PageHeaderNav)
@@ -201,6 +208,17 @@ end
 
 function Page:remove(superseded)
     if listening == self then listening = nil end
+    if self.kind == "invite" then
+        self.open = false
+        if self.host:IsValid() then
+            helpers.attempt(function() self.host:DeactivateWidget() end)
+            self.host:RemoveFromParent()
+        end
+        if not superseded and self.previous:IsValid() and self.menu:IsActivated() then
+            self.previous:SetUserFocus(self.menu:GetOwningPlayer())
+        end
+        return
+    end
     helpers.attempt(unregister, self, superseded)
     helpers.attempt(restorePage, self)
     View.remove(self)
@@ -355,7 +373,31 @@ function Page:focus(label)
 end
 
 function Page:poll()
-    if not self.open or not helpers.same(self.parent:GetActiveWidget(), self.mount) then return end
+    if self.kind == "invite" then
+        if self.cancel then
+            self.cancel = false
+            return self.back()
+        end
+        if not self.armed then
+            self.clicks = {}
+            for _, button in ipairs(self.actions) do
+                button.queued = nil
+            end
+            local owner = self.host:GetOwningPlayer()
+            for _, key in ipairs({
+                "Enter",
+                "SpaceBar",
+                "LeftMouseButton",
+                "Gamepad_FaceButton_Bottom",
+            }) do
+                if owner:IsInputKeyDown({ KeyName = FName(key) }) then return end
+            end
+            self.armed = true
+            return
+        end
+    elseif not self.open or not helpers.same(self.parent:GetActiveWidget(), self.mount) then
+        return
+    end
     -- Apply and tab changes need the last input even if it arrived in this poll
     for _, input in ipairs(self.inputs) do
         local widget = input.widget
@@ -384,6 +426,119 @@ function Page:poll()
     if button and button.widget:IsValid() and button.widget:GetIsEnabled() then
         button.queued = nil
         button.action()
+    end
+end
+
+local function cancelModal(context)
+    local page = listening
+    if
+        page
+        and page.kind == "invite"
+        and helpers.active()
+        and helpers.same(context:get(), page.host)
+    then
+        page.cancel = true
+    end
+end
+
+local function bindCancel(event)
+    local path = base .. "Common/W_StandardModal.W_StandardModal_C:" .. event
+    local pre, post = RegisterHook(path, cancelModal)
+    return type(pre) == "number" and pre >= 0 or type(post) == "number" and post >= 0
+end
+
+function Page.notice(menu)
+    local library = StaticFindObject("/Script/UMG.Default__WidgetBlueprintLibrary")
+    local owner = menu:GetOwningPlayer()
+    local modal = library:Create(menu, class("Common/W_StandardModal"), owner)
+    assert(modal and modal:IsValid())
+    backHook = backHook or bindCancel("BP_OnHandleBackAction")
+    cancelHook = cancelHook
+        or bindCancel(
+            "BndEvt__W_StandardModal_btn_Cancel_K2Node_ComponentBoundEvent_7_CommonButtonBaseClicked__DelegateSignature"
+        )
+    assert(backHook and cancelHook, "Native modal dismissal unavailable")
+    local previous = menu.SinglePlayerButton
+    for _, name in ipairs({
+        "SinglePlayerButton",
+        "MultiPlayerButton",
+        "SettingsButton",
+        "ModsButton",
+        "CreditsButton",
+        "ExitGameButton",
+        "ReplayButton",
+        "StatsButton",
+        "MissionBuilderButton",
+        "ContinueButton",
+    }) do
+        local button = menu[name]
+        if
+            button
+            and button:IsValid()
+            and (button:HasUserFocus(owner) or button:HasUserFocusedDescendants(owner))
+        then
+            previous = button
+            break
+        end
+    end
+    local self = setmetatable({
+        kind = "invite",
+        host = modal,
+        menu = menu,
+        previous = previous,
+        library = library,
+        buttonClass = class("Common/W_Button"),
+        actionStyle = class("Styles/Buttons/SimpleButtonStyle"),
+        inputs = {},
+        classes = {},
+        style = {},
+        buttons = {},
+        clicks = {},
+        actions = {},
+    }, Page)
+    listen(self)
+    assert(hooked, "Native click event unavailable")
+    return self
+end
+
+function Page:present(text, cancel, back, actions, focus)
+    local modal = self.host
+    if not self.open then
+        local layout = StaticFindObject("/Script/UMG.Default__WidgetLayoutLibrary")
+        local size = layout:GetViewportSize(self.menu)
+        local scale = layout:GetViewportScale(self.menu)
+        assert(scale > 0 and size.X > 0 and size.Y > 0)
+        local width = math.min(900, size.X / scale * 0.88)
+        modal.Size = { X = width, Y = math.min(700, size.Y / scale * 0.9) }
+        modal.TitleBar = FText("HUMAN FACTOR")
+        modal.ModalDescription = FText(text)
+        modal.CancelButtonText = FText(cancel)
+        modal.ShowOkButton, modal.ShowApplyButton, modal.ShowCancelButton = false, false, true
+        modal.rtxt_Description.WrapTextAt = width - 100
+        modal:AddToViewport(1)
+        modal:ActivateWidget()
+        -- Keep the full viewport hit-testable while CommonUI owns focus
+        modal:SetVisibility(0)
+        modal.WidgetTree.RootWidget:SetVisibility(0)
+        self.group = modal.btn_Ok:GetParent()
+        self.open = true
+    end
+    for _, button in ipairs(self.actions) do
+        button.widget:RemoveFromParent()
+    end
+    self.buttons, self.clicks, self.actions = {}, {}, {}
+    self.armed, self.cancel, self.back = false, false, back
+    modal:SetDescriptionText(FText(text))
+    modal.ScrollBox_TextBlock:ScrollToStart()
+    modal.btn_Cancel:SetButtonText(FText(cancel))
+    self.group:SetVisibility(actions and 4 or 1)
+    for _, item in ipairs(actions or {}) do
+        self:button(item[1], item[2], nil, self.group)
+    end
+    if focus then
+        self:focus(focus)
+    else
+        modal.btn_Cancel:SetUserFocus(modal:GetOwningPlayer())
     end
 end
 

@@ -53,8 +53,8 @@ If `gameplay.json` is missing, Human Factor imports the SWAT mode from `autonomy
 A missing `autonomy.txt` selects Autonomous. An invalid or unreadable one selects
 Player-directed.
 
-**Research participants** need to opt in again when upgrading from Semblance 0.6.2
-to 0.9.1, even though Human Factor stays at 0.2.0. The upgrade clears pending
+**Research participants** using an earlier development build need to opt in again
+for the new collection period. The upgrade clears pending
 submissions and queues withdrawal. Use a research-enabled build and wait for
 **Withdrawal confirmed**. Before you [join again](#research), either request deletion
 of earlier submissions and wait for confirmation or delete only your local research
@@ -128,12 +128,16 @@ Tome.ml studies whether learning makes characters feel more realistic. You can
 play offline with every gameplay feature. Joining is optional and requires a
 research-enabled build. You must be at least 18.
 
-1. Open **Options → Human Factor → Research**. Under **Research enrollment**, choose
-   **Check availability** and **Confirm**. This sends no study ID or research record.
-2. When enrollment is open, choose **Join**. Read [Notice 1](mod/Scripts/menu/content.lua)
-   and confirm your age and agreement. All permissions start off.
-3. Select what to share. Choose **Save consent** and wait for **Research preferences saved**.
-   Your choices take effect next mission.
+The first time you reach the main menu, **Help improve AI behavior** offers a choice.
+**Accept** confirms you're at least 18 and signs you up for mission statistics only.
+Sharing starts with the next eligible mission after enrollment succeeds. **Decline**
+or Escape/Back dismisses the notice without joining. **Learn More** opens the
+[Notice](mod/Scripts/menu/content.lua) without changing your decision.
+
+Open **Options → Human Factor → Research** to join later, retry if enrollment failed
+or change what you share. Use **Check availability** if needed. Surveys and controlled
+experiments require separate permission. When saving changes, select all permissions
+you want to keep.
 
 | Permission | What you share |
 | --- | --- |
