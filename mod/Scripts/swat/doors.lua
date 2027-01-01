@@ -23,7 +23,7 @@ end
 
 local function refresh(item, amount, locked, now)
     if amount == item.amount and locked == item.locked then return end
-    if locked ~= item.locked or amount == 0 then item.retry = nil end
+    if locked ~= item.locked or amount == 0 then item.retry, item.attempts = nil, 0 end
     if amount == 0 then item.crossed = nil end
     item.amount, item.locked = amount, locked
     local p = item.hit
@@ -63,6 +63,7 @@ local function watch(door, radius, now)
         radius = radius,
         amount = amount,
         locked = locked,
+        attempts = 0,
     }
     watched[#watched + 1] = item
     return item
@@ -299,7 +300,7 @@ local function request(t, door, now, live, player)
     if not r then return "door unavailable" end
     local item = watch(door, r, now)
     if reserved(t, a) then return "door reserved" end
-    if item.retry and now < item.retry then return "door deferred" end
+    if item.attempts >= 3 or item.retry and now < item.retry then return "door deferred" end
     local hit, origin = door.hit, p:K2_GetActorLocation()
     if
         not (
@@ -360,6 +361,7 @@ local function request(t, door, now, live, player)
         end
     end
     if orders.trips[t.side] ~= t then return "door interrupted" end
+    item.attempts = item.attempts + 1
     item.retry = now + 20
     t.purpose, t.door, t.since, t.episode, t.amount = "door", a, now, nil, a.OpenCloseAmount
     t.origin, t.destination = { X = origin.X, Y = origin.Y, Z = origin.Z }, hit
@@ -548,7 +550,7 @@ local function observe(t, seen, now)
         t.opened = true
         if t.clear ~= 2 then HFWork("recheck " .. now .. " " .. t.leg) end
         if not t.clear then
-            t.watched.retry = nil
+            t.watched.retry, t.watched.attempts = nil, 0
             return "door open observed"
         end
         telemetry.route(t, "door open observed", now, methods[t.clear]) --@debug

@@ -1178,10 +1178,10 @@ if scenario == "navigation" then
             door.CanPlaceC2Explosive, door.CanEquipC2Explosive = yes, yes
 
             local now = 500
-            local function run(policy, expected, class)
+            local function run(policy, expected, class, watched)
                 routing.cancel()
                 now = now + 30
-                settings.doorPolicy, orders.doors, sent = policy, nil, nil
+                settings.doorPolicy, orders.doors, sent = policy, watched, nil
                 door.CurrentStackUpActivities, ctrl.CurrentActivity = list(), fall
                 closed, door.OpenCloseAmount = true, 0
                 attempt(now, interrupt)
@@ -1308,6 +1308,13 @@ if scenario == "navigation" then
             reject = true
             local rejected = run(0, 1)
             assert(not rejected.door and not rejected.started)
+            for _ = 1, 2 do
+                run(0, 1, nil, orders.doors)
+            end
+            run(0, nil, nil, orders.doors)
+            locked = true
+            run(1, 3, nil, orders.doors)
+            locked = false
             reject, interrupt = false, true
             assert(not run(0, 1) and orders.intents[1].name == "Hold")
             interrupt = false
