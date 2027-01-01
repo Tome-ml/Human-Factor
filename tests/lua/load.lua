@@ -175,7 +175,7 @@ emit(
 )
 bridge.shadowPoll()
 assert(suspect.shadow.combatTiming and not suspect.shadow.decision)
-assert(suspect.shadow.cone > 0 and suspect.shadow.cone < 0.5)
+assert(suspect.shadow.cone > 0 and suspect.shadow.cone < 10 and suspect.shadow.cone % 1 ~= 0)
 do
     local name = arg[2] == "1" and "HFDevelopmentFrame" or "HFFrame"
     local native, data = env[name], env[name]()

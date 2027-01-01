@@ -83,7 +83,7 @@ def fixtures(*, malformed=True):
                 exposed=[2],
                 places={"1": "3/0/-1"},
                 travel=[1] if episode != 2 else [],
-                health={"2": 0.8},
+                health=({"2": 0.8}, {"2": 0.35}, {})[episode - 1],
             )
             for actor in (1, 2):
                 emit("encounter", actor, stage=stages[str(actor)])

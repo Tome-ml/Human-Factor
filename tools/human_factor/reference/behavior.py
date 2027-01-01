@@ -54,7 +54,6 @@ def combat_timing(mind, now, emotion, decision=None):
         return None
     appraisal = decision.appraisal if decision is not None else None
     task = task_performance(mind, now, emotion, appraisal=appraisal)
-    # Movement already reduces native accuracy
     if decision is None and mind.decision:
         decision = mind.current(now, emotion)
     preservation = decision.self_preservation if decision else 0.0
@@ -66,14 +65,15 @@ def combat_timing(mind, now, emotion, decision=None):
             + 0.20 * (1 - emotion.composure)
         )
         load = max(0.0, min(1.0, load * (1 + 0.2 * preservation)))
-        cone = COMBAT["cone"] * load * load * (1 - 0.5 * mind.weapon_skill)
+        cone = COMBAT["cone"] * load * (1 - 0.5 * mind.weapon_skill)
     reserve = (mind.practice - 0.5) * 0.10 + (mind.character.personality.agency - 0.5) * 0.06
     if mind.stage == "combat":
         reserve_turn = reserve + resistance(mind, preservation)
     else:
         reserve_turn = reserve
     turn = 100 * reserve_turn - COMBAT["motor"] * (1 - task.motor_stability)
-    settle = COMBAT["latency"] * task.latency_cost - 120 * reserve
+    delay = task.latency_cost + (1 - task.latency_cost) * mind.injury
+    settle = COMBAT["latency"] * delay - 120 * reserve
     settle += COMBAT["reaction"] * level(mind.settings, "reaction")
     return dict(
         turn=max(-20, min(17, turn)),

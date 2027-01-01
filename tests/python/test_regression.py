@@ -676,9 +676,31 @@ class CharacterBehavior(unittest.TestCase):
             values["tracking"], -18 * (1 - cost.attention_stability), delta=0.005
         )
         self.assertTrue(-3 < values["tracking"] < 0)
-        self.assertTrue(0 < values["cone"] < 0.5)
+        load = 0.55 * cost.load + 0.25 * (1 - cost.attention_stability)
+        load += 0.20 * (1 - mind.character.emotion_at(0).composure)
+        expected = 60 * load * (1 - 0.5 * mind.weapon_skill)
+        self.assertAlmostEqual(values["cone"], expected, delta=0.005)
+        self.assertTrue(0 < values["cone"] < 10)
         self.assertEqual(combat_step(values["cone"], 0, 10), values["cone"])
         self.assertEqual(combat_step(-0.25, -1, 6), -0.25)
+
+    def test_injury_uses_remaining_acquisition_delay_only(self):
+        mind = Mind("injured", "suspect", "default", DEFAULTS | {"learning": 0})
+        mind.process(event("character", 1, stage="combat", eligible=True), 0, 1)
+
+        def sample(seq, health):
+            tick = event("shadowTick", seq, stages={"1": "combat"}, eligibleIds=[1], health=health)
+            mind.process(tick, 1, 1)
+            return combat_timing(mind, 1, mind.character.emotion_at(1))
+
+        fit = sample(2, {})
+        injured = sample(3, {"1": 0.5})
+        cost = task_performance(mind, 1, mind.character.emotion_at(1))
+        self.assertAlmostEqual(injured["settle"] - fit["settle"], 18 * (1 - cost.latency_cost))
+        self.assertEqual(fit | {"settle": injured["settle"]}, injured)
+        self.assertEqual(sample(4, {"1": -1}), fit)
+        self.assertEqual(sample(5, {}), fit)
+        self.assertFalse(mind.accepted)
 
     def test_combat_sampling_and_recovery(self):
         results = []

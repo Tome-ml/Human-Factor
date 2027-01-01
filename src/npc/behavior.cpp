@@ -76,15 +76,15 @@ Proposal Mind::propose(const Emotion &emotion, double now) const {
         double commitment = stage == "combat" ? resistance : 0;
         proposal.turn = std::clamp(
             100 * (reserve + commitment) - motor * (1 - performance.motor_stability), -20., 17.);
-        proposal.settle = std::clamp(latency * performance.latency_cost - 120 * reserve +
-                                         reaction * tuning.reaction,
-                                     -16., 38.);
+        double delay = performance.latency_cost + (1 - performance.latency_cost) * injury;
+        proposal.settle =
+            std::clamp(latency * delay - 120 * reserve + reaction * tuning.reaction, -16., 38.);
         proposal.tracking = -attention * (1 - performance.attention_stability);
         if (weapon_skill >= 0) {
             double load = .55 * performance.load + .25 * (1 - performance.attention_stability) +
                           .20 * (1 - calm);
             load = unit(load * (1 + .2 * decision.self_preservation));
-            proposal.cone = cone * load * load * (1 - .5 * weapon_skill);
+            proposal.cone = cone * load * (1 - .5 * weapon_skill);
         }
     }
     if (!proposal.active)
