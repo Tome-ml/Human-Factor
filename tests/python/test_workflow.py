@@ -505,6 +505,13 @@ class BuildWorkflow(Fixture):
             with self.assertRaises(ValueError):
                 release.compile_runtime(self.root, self.root, self.root, True, research=True)
 
+        (self.root / "CMakeCache.txt").write_text(
+            "HF_CACHE:PATH=cache\nHF_DEVELOPMENT:BOOL=OFF\nHF_RESEARCH_APPROVED:BOOL=OFF\n",
+            encoding="utf-8",
+        )
+        with self.assertRaisesRegex(ValueError, "research-enabled"):
+            release.release(self.root, self.root)
+
     def test_review_required(self):
         self.assertEqual(release.distribution_name(False, None), ARCHIVE_BASE + "-private")
         self.assertEqual(release.distribution_name(True, None), ARCHIVE_BASE + "-development")

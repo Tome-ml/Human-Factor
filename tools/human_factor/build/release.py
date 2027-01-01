@@ -375,6 +375,8 @@ def release(build, out):
     cache, settings = build_settings(build)
     if cmake_value(settings, "HF_DEVELOPMENT:BOOL") != "OFF":
         raise ValueError("Player releases require a production runtime")
+    if cmake_value(settings, "HF_RESEARCH_APPROVED:BOOL") != "ON":
+        raise ValueError("The CI player ZIP requires the research-enabled production build")
     if cmake_value(settings, "HF_SEMBLANCE_SHA256:INTERNAL") != acquire.pin()["sha256"]:
         raise ValueError("Player releases require the pinned Semblance source")
     pak = builder.pack_mod(acquire.repak_tool(cache), ROOT / "pak")
