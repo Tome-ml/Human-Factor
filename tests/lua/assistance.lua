@@ -1335,6 +1335,12 @@ if scenario == "navigation" then
             update(now + 17)
             assert(not orders.trips[1] and not t.completed)
             t = start()
+            for i = 2, 17 do
+                at = { X = 0, Y = i % 2 == 0 and 60 or 0, Z = 90 }
+                update(now + i)
+            end
+            assert(not orders.trips[1] and not t.completed and c.CurrentActivity == first)
+            t = start()
             command(2, 8, "Hold")
             assert(orders.trips[1] == t)
             command(1, 43, "OpenAndClear", door)

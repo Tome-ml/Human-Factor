@@ -479,14 +479,15 @@ local function clearing(t, member, now)
         and passage(a, last, point, t.watched.radius, now)
     then
         member.crossed, t.crossed, t.watched.crossed = true, true, true
+        member.best = nil
         telemetry.route(t, "door crossing observed", now, methods[t.clear]) --@debug
     end
     member.last, member.at = point, now
-    local anchor = member.anchor
-    if
-        not anchor or (point.x - anchor.x) ^ 2 + (point.y - anchor.y) ^ 2 >= t.watched.radius ^ 2
-    then
-        member.anchor, t.since = point, now
+    -- Pacing near the threshold must not extend the observation indefinitely
+    local distance = math.sqrt((point.x - t.destination.X) ^ 2 + (point.y - t.destination.Y) ^ 2)
+    local progress = member.crossed and distance or -distance
+    if not member.best or progress >= member.best + t.watched.radius then
+        member.best, t.since = progress, now
     end
     return true
 end
