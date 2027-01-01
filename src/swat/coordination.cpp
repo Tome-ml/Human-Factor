@@ -93,8 +93,8 @@ std::string Coordination::choose(double now, std::istream &in) const {
     std::string cell, failed_from;
     RoutePosition goal{};
     while (in >> std::ws && !in.eof()) {
-        if (!(in >> id >> kind >> task >> officer >> cost >> created >> dependency >>
-              last_owner >> nearby >> cell >> failed_from) ||
+        if (!(in >> id >> kind >> task >> officer >> cost >> created >> dependency >> last_owner >>
+              nearby >> cell >> failed_from) ||
             !point(goal) || !std::isfinite(cost) || !std::isfinite(created))
             return {};
         if (last_owner == officer)

@@ -82,7 +82,8 @@ class Administration:
                 and row.get("intervened") is not True
                 and (
                     event != "adminInterrupted"
-                    or row.get("reason") == "activity released" and row.get("engaged") is True
+                    or row.get("reason") == "activity released"
+                    and row.get("engaged") is True
                 )
             ):
                 self.evidence[current, index] = (

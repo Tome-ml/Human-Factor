@@ -108,7 +108,12 @@ local function readShadow()
             r, p, c = tonumber(r), tonumber(p), tonumber(c)
             if state and state.role == "swat" then
                 local scout = extra == "" and 0 or tonumber(extra:match("^ (%-?%d+)$"))
-                if not scout or state.duties ~= nil or math.min(r, p, c, scout) < -20 or math.max(r, p, c, scout) > 20 then
+                if
+                    not scout
+                    or state.duties ~= nil
+                    or math.min(r, p, c, scout) < -20
+                    or math.max(r, p, c, scout) > 20
+                then
                     state.duties = false
                 else
                     state.duties = { restrain = r, report = p, collect = c, scout = scout }

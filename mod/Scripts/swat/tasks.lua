@@ -91,7 +91,11 @@ function Tasks:discover(kind, key, cell, now, reserved)
     local identity = kind .. "/" .. key
     local t = self.entries[identity]
     if t then
-        if t.state == "completed" or t.reason == "player cancelled" or t.reason == "no longer eligible" then
+        if
+            t.state == "completed"
+            or t.reason == "player cancelled"
+            or t.reason == "no longer eligible"
+        then
             return
         end
         if t.order then
