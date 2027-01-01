@@ -734,6 +734,64 @@ class RuntimeArtifacts(Fixture):
 
 
 class LocalBuild(Fixture):
+    def test_combat_defaults_match_native_difficulty_inputs(self):
+        from human_factor.assets.configuration import CONFIG, encounter_settings, settings
+
+        inputs = {
+            "Casual": (0.6, 1.3, 1.3, 0.4, 0.5, 0.045, 0.08),
+            "Standard": (0.2, 0.5, 0.6, 0.1, 0.5, 0.04, 0),
+            "Hard": (0.2, 0.25, 0.4, 0.05, 0.1, 0.035, 0),
+        }
+        fields = (
+            "SuspectSightStimulusReactionTime",
+            "SuspectAlertReactionTimeMultiplier",
+            "SuspectSuspiciousReactionTimeMultiplier",
+            "SuspectRequiredTimeSpentOnTarget",
+            "SuspectTimeWithWeaponUpBeforeFiring",
+            "SuspectAccuracyLostPerMeterSecond",
+            "SuspectAccuracyLostPerTenMetersToTarget",
+        )
+        previous = None
+        for level, values in inputs.items():
+            path = ROOT / "pak" / CONFIG / f"{level}Difficulty.ini"
+            sections = path.read_text(encoding="utf-8").split("[Global]")[1].split("\n[")
+            shipped = settings(sections[0])
+            native = dict(zip(fields, values, strict=True))
+            native.update(
+                SightDetectionAccuracy=1,
+                LOSConeDegrees=0.12,
+                SuspectEngagementTimeResetOnLOSLossTime=1,
+                SuspectTrackLastKnownPositionTime=90,
+                PerpetualCoverFireTime=60,
+                GunShotForgetTime=30,
+                SuspectRifleSemiAutoFireRateMultiplierEnd=1,
+                SuspectSMGSemiAutoFireRateMultiplierEnd=1,
+                SuspectLMGSemiAutoFireRateMultiplierEnd=1,
+            )
+            defaults = shipped | {k.casefold(): [str(v)] for k, v in native.items()}
+            plan = {}
+            encounter_settings(defaults, defaults, None, (), None, plan, [])
+            for name in native:
+                key = name.casefold()
+                self.assertEqual(plan[key], shipped[key], (level, name))
+            for section in sections:
+                current = shipped | settings(section)
+                sight, alert, suspicious, acquire, raise_time, movement, loss = (
+                    float(current[k.casefold()][0]) for k in fields
+                )
+                self.assertTrue(0 < sight * alert < sight * suspicious < sight)
+                self.assertTrue(0 < acquire < 1 and 0 < raise_time < 1)
+                self.assertGreater(movement, values[5])
+                self.assertGreater(loss, 0)
+                memory = float(current["suspecttracklastknownpositiontime"][0])
+                self.assertTrue(0 < float(current["perpetualcoverfiretime"][0]) < memory < 15)
+                self.assertLess(float(current["gunshotforgettime"][0]), memory)
+            reaction = float(shipped[fields[0].lower()][0]) * float(shipped[fields[1].lower()][0])
+            if previous:
+                self.assertLess(reaction, previous)
+            previous = reaction
+            self.assertEqual(float(shipped["gunshothearingrange"][0]), 2000)
+
     def test_interrupted_configuration_is_replaced_then_reused(self):
         (self.root / "CMakeCache.txt").touch()
         (self.root / "configure.json").write_bytes(b"[")
