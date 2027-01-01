@@ -97,6 +97,19 @@ static Json check_settings(const fs::path &root) {
     restored.load(root);
     require(restored.document() == settings.document());
     auto saved = restored.document();
+    auto previous = saved;
+    previous["values"] = defaults();
+    previous["values"].update({{"preset", 1}, {"enabled", 0}, {"mode", 1}, {"collect", 0}});
+    atomic_write(root / "gameplay.json", previous.dump());
+    restored.load(root);
+    require(restored.dirty && restored.values()["reaction"] == 3 && restored.values()["panic"] == 3);
+    require(restored.values()["enabled"] == 0 && restored.values()["mode"] == 1 &&
+            restored.values()["collect"] == 0 && restored.document()["custom"] == saved["custom"]);
+    restored.edit("set preset 4");
+    restored.edit("apply");
+    require(restored.values()["aggression"] == 4 && restored.values()["collect"] == 0);
+    atomic_write(root / "gameplay.json", saved.dump());
+    restored.load(root);
     for (auto &[key, rule] : tables()["gameplay"]["controls"].items()) {
         string category = rule[2];
         int value = rule[0] == rule[1] ? 0 : rule[1].get<int>();

@@ -6,19 +6,19 @@ local pages = {
             "enabled",
             "Enable Human Factor",
             false,
-            "Turn off and apply to stop runtime changes now. Turning on takes effect next mission."
-                .. " The PAK stays active."
-                .. " To restore the original game assets, close the game and remove the PAK.",
+            "Apply to stop runtime changes on the next update. Turn on for the next mission."
+                .. " The PAK still changes difficulty and AI behavior, including perception,"
+                .. " aim and action choices. Close the game and remove the PAK to undo those.",
         },
         {
             "preset",
             "Behavioral preset",
             presets,
             {
-                "Use the original Human Factor tuning.",
-                "Characters act more cautiously under pressure. Their reactions vary more.",
-                "Reactions vary more from one character to the next.",
-                "Suspects resist longer and react faster. They can still surrender.",
+                "Balance individual reactions with the mission and difficulty you selected.",
+                "Suspects take longer to aim under pressure. Civilians panic more easily.",
+                "Widen individual differences. Civilians react more strongly to nearby distress.",
+                "Suspects react sooner and resist pressure to surrender.",
                 "Use your last individual character settings.",
             },
         },
@@ -152,7 +152,7 @@ local pages = {
             "spacing",
             "Formation spacing",
             levels,
-            "Higher values make trailing officers slow down more.",
+            "Higher values make trailing officers slow down more outside combat.",
         },
         {
             "initiative",

@@ -111,6 +111,10 @@ class Gameplay(unittest.TestCase):
         self.assertEqual(spread(unpredictable), spread({"variation": 4}))
         baseline = self.encounter("suspect", 1, normal)
         self.assertLess(self.encounter("suspect", 1, aggressive)["settle"], baseline["settle"])
+        self.assertLess(
+            self.encounter("suspect", 1, aggressive)["willingness"], baseline["willingness"]
+        )
+        self.assertGreater(self.encounter("suspect", 1, realistic)["settle"], baseline["settle"])
         self.assertNotEqual(self.encounter("suspect", 1, realistic)["pause"], baseline["pause"])
         speeds = []
         for level in (0, 2, 4):

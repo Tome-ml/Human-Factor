@@ -145,6 +145,14 @@ void Settings::load(const fs::path &root) {
         }
     }
     draft = saved;
+    int preset = saved["values"]["preset"];
+    if (preset != 4) {
+        change("preset", preset);
+        if (draft != saved) {
+            saved = draft;
+            dirty = true;
+        }
+    }
 }
 
 void Settings::change(const string &key, int value) {
