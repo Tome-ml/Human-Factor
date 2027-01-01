@@ -173,6 +173,14 @@ emit(
 )
 bridge.shadowPoll()
 assert(suspect.shadow.combatTiming and not suspect.shadow.decision)
+emit("change", ",\"id\":3,\"role\":\"suspect\",\"stage\":\"alert\",\"eligible\":true")
+emit("visualContact", ",\"id\":3,\"role\":\"suspect\",\"localPlayer\":true")
+suspect.refreshForecast = true
+bridge.refresh()
+assert(suspect.shadow.combatTiming and suspect.shadow.decision == session.sequence)
+emit("shadowTick", ",\"stages\":{\"3\":\"alert\"},\"eligibleIds\":[3]")
+bridge.shadowPoll()
+assert(not suspect.shadow.combatTiming)
 emit("shadowTick", ",\"stages\":{\"3\":\"alert\"},\"eligibleIds\":[3],\"contactIds\":[3]")
 bridge.shadowPoll()
 assert(suspect.shadow.combatTiming and suspect.shadow.tracking <= 0)
@@ -837,6 +845,16 @@ local function checkPerception()
         sight.observeExpressions(replacement, witness, {}, { [202] = true }, 0, seconds, localPawn)
     )
     assert(witness.inSight)
+    local settings = session.settings
+    session.settings = { social = 0, learning = 0 }
+    local alert = { role = "suspect", id = 41, eligible = true, hesitating = false }
+    local cue = { id = 42, witnesses = {}, expression = "flight", episode = 1 }
+    local allies = { [202] = true }
+    assert(sight.observeExpressions(replacement, alert, { [202] = cue }, allies, 0, seconds, localPawn))
+    assert(not cue.witnesses[41] and alert.contactSeen and alert.refreshForecast and not alert.probe)
+    session.settings.controlled = 1
+    assert(sight.watchHesitation(alert) ~= "" and alert.probe)
+    session.settings = settings
     session.sightCache = {}
     component.GetCurrentlyPerceivedActors = noop
     assert(

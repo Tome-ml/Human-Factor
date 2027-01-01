@@ -340,6 +340,8 @@ class Mind:
             self.eligible = None
         if event == "shadowTick":
             self._tick(now, row, actor)
+        elif event == "visualContact":
+            self.contact_until = min(now + 3, self.valid_until)
         elif event == "settled":
             self.contact_until = float("-inf")
             self.stage, self.demand = "surrendered", 0.0

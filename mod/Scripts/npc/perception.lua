@@ -199,6 +199,9 @@ end
 
 -- Interventions bias hesitation samples
 local function watchHesitation(npc)
+    -- Keep the observation window identical in both controlled conditions
+    local settings = life.settings
+    if settings and settings.learning == 0 and settings.controlled ~= 1 then return "" end
     if
         npc.role == "swat"
         or not life.gameSeconds
@@ -242,6 +245,7 @@ local function observeExpressions(controller, observer, sources, officers, addre
             local source = sources[id]
             if
                 source
+                and (not life.settings or life.settings.social ~= 0)
                 and source.id ~= observer.id
                 and not source.influenced
                 and not observer.fresh
@@ -300,6 +304,9 @@ local function observeExpressions(controller, observer, sources, officers, addre
             )
             expressionOps.awaitResponse(observer)
             observer.fresh, observer.contactSeen = true, true
+            if observer.role == "suspect" and observer.eligible and not observer.probe then
+                life.refreshForecast, observer.refreshForecast = true, true
+            end
         end
         observer.absentSince = nil
     elseif now and observer.contactSeen and next(officers) then

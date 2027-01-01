@@ -764,6 +764,17 @@ class CharacterBehavior(unittest.TestCase):
         self.assertNotEqual(run(recall=False, learn=False)[1], recalled)
         self.assertNotEqual(recalled, full)
 
+    def test_visual_contact_reaches_alert_timing_before_the_next_tick(self):
+        for learning in (0, 1):
+            mind = Mind("contact", "suspect", "default", DEFAULTS | {"learning": learning})
+            mind.process(event("character", 1, stage="alert", eligible=True), 1, 1)
+            self.assertNotIn("\nK ", frame(mind, 1, 1))
+            mind.process(event("visualContact", 2, localPlayer=True), 1.5, 1)
+            self.assertIn("\nK 1 ", frame(mind, 1, 1.5))
+            tick = event("shadowTick", 3, stages={"1": "alert"}, eligibleIds=[1])
+            mind.process(tick, 2, 1)
+            self.assertNotIn("\nK ", frame(mind, 1, 2))
+
     def test_contact_requires_current_evidence(self):
         m = Mind("safe", "suspect", "default")
         for i, (stage, contact, eligible, valid) in enumerate(

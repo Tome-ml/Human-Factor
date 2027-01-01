@@ -522,6 +522,15 @@ local function character(controller, address, role, seen, snapshot, observers, s
         if adjustment or not active or last.stage == "inactive" or last.stage == "surrendered" then
             npc.requiredSeq = life.sequence
         end
+        if
+            role == "suspect"
+            and eligible
+            and stage == "combat"
+            and (last.stage ~= stage or not last.eligible)
+        then
+            life.refreshForecast, npc.refreshForecast = true, true
+            npc.requiredSeq = life.sequence
+        end
     end
     if not usesMorale then
         if ids then ids[controllerId] = true end

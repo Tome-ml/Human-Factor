@@ -271,7 +271,9 @@ void Mind::advance(const Json &row, const string &event, double now, int actor) 
         eligible = active.get<bool>();
     else if (event == "character")
         eligible.reset();
-    if (event == "settled") {
+    if (event == "visualContact") {
+        contact = std::min(now + 3, valid_until);
+    } else if (event == "settled") {
         contact = past;
         stage = "surrendered";
         demand = body_demand = 0;
