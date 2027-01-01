@@ -1334,6 +1334,14 @@ class RecordingWorkflow(Fixture):
         self.assertFalse(linked_edits(rows, game, diff, updates))
         diff[0]["BC"]["turn"] = [-3, -9]
         self.assertEqual(len(linked_edits(rows, game, diff, updates)), 1)
+        game.confirmed_edits = {("1-1-1", 1, 7, "HFShotConeScale")}
+        rows[6].update(field="HFShotConeScale", handlingFraction=0.25, appliedPercent=10)
+        diff[0]["BC"] = {"cone": [2, 4]}
+        self.assertFalse(linked_edits(rows, game, diff, updates))
+        rows[6].update(previousPercent=10, appliedPercent=18)
+        self.assertEqual(len(linked_edits(rows, game, diff, updates)), 1)
+        rows[6]["handlingFraction"] = -1
+        self.assertFalse(linked_edits(rows, game, diff, updates))
 
     def test_mission_trace_after_return(self):
         folder = self.root / "Development"

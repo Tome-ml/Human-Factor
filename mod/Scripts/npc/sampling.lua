@@ -90,10 +90,8 @@ local function combatSample(entry)
             then
                 return
             end
-            local enemy = target:GetTrackedTarget()
-            if not enemy:IsValid() or not helpers.same(enemy:GetWorld(), pawn:GetWorld()) then
-                return
-            end
+            local enemy = interventions.visibleTarget(controller, pawn, target)
+            if not enemy then return end
             local hit = pawn.CachedHitScanResult
             local a, b, c = hit.TraceStart, hit.TraceEnd, enemy:K2_GetActorLocation()
             local x, y, z = b.X - a.X, b.Y - a.Y, b.Z - a.Z

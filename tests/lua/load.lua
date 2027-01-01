@@ -869,6 +869,19 @@ local function checkPerception()
     assert(
         not cue.witnesses[41] and alert.contactSeen and alert.refreshForecast and not alert.probe
     )
+    session.settings.social = 1
+    local direct = { role = "suspect", id = 43, eligible = true, hesitating = false }
+    assert(
+        sight.observeExpressions(replacement, direct, { [202] = cue }, allies, 0, seconds, localPawn)
+    )
+    local perceived = session.sightCache[replacement:GetAddress()]
+    assert(direct.contactSeen and direct.refreshForecast and not cue.witnesses[43])
+    assert(perceived.officers[202] == trailer and not perceived.officers[201])
+    direct.fresh = nil
+    assert(
+        sight.observeExpressions(replacement, direct, { [202] = cue }, allies, 0, seconds, localPawn)
+    )
+    assert(cue.witnesses[43])
     session.settings.controlled = 1
     assert(sight.watchHesitation(alert) ~= "" and alert.probe)
     session.settings = settings

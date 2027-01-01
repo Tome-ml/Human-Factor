@@ -2,7 +2,7 @@ from bisect import bisect_left
 from collections import Counter, defaultdict
 from statistics import fmean
 
-from human_factor.data.psychology import DEMAND, SOCIAL
+from human_factor.data.psychology import COMBAT, DEMAND, SOCIAL
 from semblance import Expectation
 
 from human_factor.reference import learning as learn
@@ -730,8 +730,14 @@ def linked_edits(rows, behavior, differences, updates):
             before = proposal.get("previousPercent")
             if not finite(before):
                 continue
+            targets = delta[channel]
+            if channel == "cone":
+                fraction = proposal.get("handlingFraction", 0)
+                if not finite(fraction) or not 0 <= fraction <= 1:
+                    continue
+                targets = [v + (COMBAT["cone"] - v) * fraction for v in targets]
             limit = 10 if channel == "cone" else 6
-            b, c = (combat_step(target, before, limit) for target in delta[channel])
+            b, c = (combat_step(target, before, limit) for target in targets)
             if b == c or not matches_estimate(proposal.get("appliedPercent"), c):
                 continue
         if (actor, evidence) in accepted and evidence <= frame < seq:

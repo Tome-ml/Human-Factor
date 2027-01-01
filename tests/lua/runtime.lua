@@ -130,6 +130,9 @@ if scenario == "combat" then
     enemy.K2_GetActorLocation = function() return { X = 1000, Y = 0, Z = 0 } end
     tracker.GetTrackedTarget = function() return enemy end
     tracker.bCanSeeTarget, tracker.GetOwner = true, a.GetOwningController
+    tracker.bHasLOSToTarget = true
+    local officers = { [20] = enemy }
+    session.sightCache = { [10] = { pawn = p, officers = officers } }
     c.TargetingComponent = tracker
     gun.GetClass = function()
         return {
@@ -170,6 +173,89 @@ if scenario == "combat" then
         session.gameSeconds = session.gameSeconds + 1
         assert(math.abs(apply() - math.max(1, 1.45 - 0.10 * i)) < 0.00001)
     end
+    c.TargetingComponent = tracker
+    tracker.LastKnownTrackingTime, tracker.TimeSinceLastSeenTarget = 9, 0
+    tracker.RequiredTimeTrackingTarget, tracker.TimeTrackingTarget = 0.2, 1
+    local distance, speed, facing, reads = 1000, 0, 1, 0
+    p.K2_GetActorLocation = function() return { X = 0, Y = 0 } end
+    p.GetActorForwardVector = function() return { X = facing, Y = 0 } end
+    enemy.K2_GetActorLocation = function()
+        reads = reads + 1
+        return { X = distance, Y = 0, Z = 0 }
+    end
+    enemy.GetVelocity = function()
+        reads = reads + 1
+        return { X = 0, Y = speed }
+    end
+    local function poll(expected)
+        session.gameSeconds = session.gameSeconds + 0.5
+        local scale = apply()
+        assert(scale >= 1 and scale <= 1.60001)
+        if expected then assert(math.abs(scale - expected) < 0.00001, scale) end
+        return scale
+    end
+    p.bIsMoving, p.bAimingAtTarget = false, true
+    poll(1)
+    facing = -1
+    poll(1.1)
+    poll(1.2)
+    facing = 1
+    poll(1.1)
+    poll(1)
+    tracker.TimeTrackingTarget = 0
+    poll(1.1)
+    officers[22] = mock(22)
+    poll(1.2)
+    officers[22] = nil
+    p.bHasEverShot, p.TimeSinceLastShot, gun.FirstShotResetTime = true, 0.1, 0.4
+    poll(1.15)
+    p.TimeSinceLastShot = 0.5
+    poll(1.1)
+    tracker.TimeTrackingTarget = 2
+    poll(1)
+    p.bIsMoving = true
+    poll(1)
+    p.bIsMoving = false
+    poll(1.1)
+    poll(1)
+    speed, distance = 230, 3000
+    local far = poll()
+    distance = 500
+    local near = poll()
+    assert(near > far and far > 1)
+    speed = 0
+    poll(1)
+    p.SuppressionAmount = 1
+    poll(1.1)
+    poll(1.15)
+    poll(1.15)
+    p.SuppressionAmount = 0
+    poll(1.05)
+    poll(1)
+    local before = reads
+    tracker.bHasLOSToTarget = false
+    poll(1.1)
+    poll(1.2)
+    tracker.TimeSinceLastSeenTarget = 90
+    poll(1.3)
+    poll(1.4)
+    poll(1.4)
+    sample()
+    tracker.bHasLOSToTarget, tracker.bCanSeeTarget = true, false
+    poll(1.4)
+    tracker.bCanSeeTarget, officers[20] = true, nil
+    for _ = 1, 4 do poll() end
+    poll(1)
+    assert(reads == before and reads > 0)
+    officers[20] = enemy
+    poll(1)
+    assert(reads > before)
+    suspect.shadow.cone, p.SuppressionAmount = 60, 1
+    for _ = 1, 8 do poll() end
+    poll(1.6)
+    suspect.shadow.cone = nil
+    poll(1)
+    c.TargetingComponent, session.sightCache, p.SuppressionAmount = nil, nil, 0
     suspect.shadow.cone = 45
     assert(apply() == first)
     local old = gun

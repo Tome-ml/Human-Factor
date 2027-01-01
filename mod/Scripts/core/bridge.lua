@@ -5,6 +5,7 @@ local helpers = require("core/helpers")
 local telemetry = require("core/telemetry")
 local notifications = require("ui/notifications") --@debug
 local motion = require("npc/movement")
+local tuning = require("npc/tuning")
 local coordination = require("swat/coordination")
 local commandHooks = require("swat/commands")
 local metrics = telemetry.metrics
@@ -168,7 +169,7 @@ local function readShadow()
                 if
                     not cone
                     or (cone < 0 and cone ~= -1)
-                    or cone > 60
+                    or cone > tuning.maxCone
                     or (state.role and state.role ~= "suspect")
                 then
                     return

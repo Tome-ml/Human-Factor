@@ -89,6 +89,7 @@ local function restoreResponse(field, change)
 end
 
 local function clearResponse(npc, only)
+    if not only or only == cone then npc.movingAt = nil end
     local changes = edits.responses[npc]
     if not changes or (only and not changes[only]) then return end
     for field, change in pairs(changes) do
@@ -199,7 +200,7 @@ local function recoverResponse(controller, pawn, npc)
     return true
 end
 
-local function responseField(npc, object, field, percent, owned, weapon)
+local function responseField(npc, object, field, percent, owned, weapon, handling)
     if npc.retired[field] then return clearResponse(npc, field) end
     local changes = edits.responses[npc]
     local prior = changes and changes[field]
@@ -274,6 +275,7 @@ local function responseField(npc, object, field, percent, owned, weapon)
             .. start
             .. ",\"appliedPercent\":"
             .. percent
+        if handling then detail = detail .. ",\"handlingFraction\":" .. handling end
     end
     --@end
     telemetry.emit(
@@ -317,6 +319,8 @@ local function responseField(npc, object, field, percent, owned, weapon)
         if prior then endResponse(npc, field, prior, "revised") end
         changes = changes or {}
         edits.responses[npc] = changes
+        local interval = timing and tuning.combatInterval or tuning.responseInterval
+        if weapon then interval = tuning.coneInterval end
         changes[field] = {
             marker = marker,
             object = object,
@@ -325,9 +329,7 @@ local function responseField(npc, object, field, percent, owned, weapon)
             owned = owned,
             started = life.gameSeconds,
             percent = percent,
-            nextChange = life.gameSeconds
-                and life.gameSeconds
-                    + (timing and tuning.combatInterval or tuning.responseInterval),
+            nextChange = life.gameSeconds and life.gameSeconds + interval,
             weapon = weapon,
             samples = 0,
             seq = proposal,
@@ -371,7 +373,88 @@ local function responseField(npc, object, field, percent, owned, weapon)
     end
 end
 
-local function aim(controller, pawn, npc, percent)
+local function visibleTarget(controller, pawn, target)
+    if target.bCanSeeTarget ~= true or target.bHasLOSToTarget ~= true then return end
+    local sight = life.sightCache and life.sightCache[controller:GetAddress()]
+    if not sight or not sight.officers or not helpers.same(sight.pawn, pawn) then return end
+    local enemy = target:GetTrackedTarget()
+    if
+        enemy
+        and enemy:IsValid()
+        and helpers.same(enemy, sight.officers[enemy:GetAddress()])
+        and helpers.same(enemy:GetWorld(), pawn:GetWorld())
+    then
+        local first = next(sight.officers)
+        return enemy, next(sight.officers, first) ~= nil
+    end
+end
+
+local function traverse(pawn, enemy, turn)
+    local from, to = pawn:K2_GetActorLocation(), enemy:K2_GetActorLocation()
+    local x, y = to.X - from.X, to.Y - from.Y
+    local squared = x * x + y * y
+    if squared < 1 or not helpers.finite(squared) then return 0 end
+    local facing = pawn:GetActorForwardVector()
+    local alignment = (x * facing.X + y * facing.Y) / math.sqrt(squared)
+    local velocity = enemy:GetVelocity()
+    -- Transverse speed divided by range gives angular speed in radians per second
+    local rate = math.deg(math.abs(x * velocity.Y - y * velocity.X) / squared)
+    if not helpers.finite(rate) or not helpers.finite(alignment) then return 0 end
+    local tracking = helpers.finite(turn) and turn > 0 and rate / turn or 0
+    return math.min(1, math.max(1 - alignment, tracking))
+end
+
+local function handlingFraction(controller, pawn, npc, weapon, target)
+    local now = life.gameSeconds
+    local moving = pawn.bIsMoving
+    local stopped = moving == false
+        and now
+        and npc.movingAt
+        and now > npc.movingAt
+        and now - npc.movingAt <= 2 * tuning.coneInterval
+    npc.movingAt = moving and now or nil
+    local suppression = pawn.SuppressionAmount
+    local fraction = helpers.finite(suppression) and suppression > 0 and tuning.suppressed or 0
+    if stopped then fraction = math.max(fraction, tuning.unsettled) end
+    if not target then return fraction end
+    local changes = edits.responses[npc] or {}
+    if target.bCanSeeTarget == false or target.bHasLOSToTarget == false then
+        local prior = changes.LastKnownTrackingTime
+        local memory = prior and prior.base or target.LastKnownTrackingTime
+        local age = target.TimeSinceLastSeenTarget
+        local stale = 0
+        if helpers.finite(memory) and memory > 0 and helpers.finite(age) and age > 0 then
+            stale = math.min(1, age / memory)
+        end
+        return (1 + stale) * tuning.disrupted
+    end
+    local enemy, multiple = visibleTarget(controller, pawn, target)
+    if not enemy then return fraction end
+    local prior = changes.TurnDegreesPerSecond
+    local turn = prior and prior.base or pawn.TurnDegreesPerSecond
+    local motion = helpers.attempt(traverse, pawn, enemy, turn) or 0
+    fraction = math.max(fraction, motion * tuning.disrupted)
+    local tracked = target.TimeTrackingTarget
+    local settle = changes.RequiredTimeTrackingTarget
+    local required = settle and settle.base or target.RequiredTimeTrackingTarget
+    local acquiring = helpers.finite(tracked)
+        and tracked >= 0
+        and helpers.finite(required)
+        and tracked < required
+    if acquiring or pawn.bAimingAtTarget == false then
+        fraction = math.max(fraction, multiple and tuning.disrupted or tuning.unsettled)
+        -- Only interrupt a new aim during weapon recovery, leave steady bursts to native recoil
+        if pawn.bHasEverShot == true then
+            local age, reset = pawn.TimeSinceLastShot, weapon.FirstShotResetTime
+            if helpers.finite(age) and age >= 0 and helpers.finite(reset) and reset > age then
+                fraction = math.max(fraction, (1 - age / reset) * tuning.disrupted)
+            end
+        end
+    end
+    return fraction
+end
+
+local function aim(controller, pawn, npc, percent, target)
     local prior = edits.responses[npc] and edits.responses[npc][cone]
     if not percent or npc.protected then return "no verified skill" end
     if npc.retired[cone] then return "retired" end
@@ -403,7 +486,10 @@ local function aim(controller, pawn, npc, percent)
             and helpers.same(combat:GetOwningController(), controller)
             and (not character or not character:IsValid() or helpers.same(character, pawn))
     end
-    responseField(npc, combat, cone, percent, owned, weapon)
+    -- Use the strongest disruption once, within the remaining shot cone budget
+    local fraction = helpers.attempt(handlingFraction, controller, pawn, npc, weapon, target) or 0
+    percent = percent + (tuning.maxCone - percent) * fraction
+    responseField(npc, combat, cone, percent, owned, weapon, fraction)
     if npc.retired[cone] then return "write rejected" end
     return false
 end
@@ -472,8 +558,9 @@ local function responsiveness(controller, pawn, npc)
     end
     if not owned() then return false end
     if not npc.key then npc.key = helpers.pawnKey(pawn) end
+    local target = npc.role ~= "civilian" and helpers.attempt(targeting, controller)
     if state.combatTiming then
-        local reason = helpers.attempt(aim, controller, pawn, npc, state.cone)
+        local reason = helpers.attempt(aim, controller, pawn, npc, state.cone, target)
         if reason ~= false then clearResponse(npc, cone) end
         --@debug
         if HFHealth and reason ~= false and not npc.retired[cone] then
@@ -528,7 +615,6 @@ local function responsiveness(controller, pawn, npc)
     end
     responseField(npc, pawn, "FocusTurnSpeed", state.turn, owned)
     responseField(npc, pawn, "TurnDegreesPerSecond", state.turn, owned)
-    local target = helpers.attempt(targeting, controller)
     local function tracking(restoring)
         return owned(restoring)
             and target:IsValid()
@@ -569,4 +655,5 @@ return {
     responseField = responseField, --@reference
     responsiveness = responsiveness,
     combatOwner = combatOwner, --@debug
+    visibleTarget = visibleTarget, --@debug
 }

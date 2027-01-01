@@ -156,7 +156,7 @@ local function sightActors(controller, npc)
         if cache then cache[key] = result end
     end
     if HFHealth then telemetry.perception(npc, controller, pawn, result) end --@debug
-    return result.visible, result.status
+    return result.visible, result.status, result
 end
 
 local noNoise = {}
@@ -233,18 +233,27 @@ local function observeExpressions(controller, observer, sources, officers, addre
     if pawn:IsDeadOrUnconscious() or pawn:IsIncapacitated() or pawn:IsArrested() then
         return false
     end
-    local visible, status = sightActors(controller, observer)
+    local visible, status, sight = sightActors(controller, observer)
     if not visible then return false end
     local contact, localContact = false, false
+    local signal, signalActor
+    sight.officers = nil
     for i = 1, #visible do
         local actor = visible[1 + (observer.id + i - 1) % #visible]
         if helpers.attempt(helpers.inWorld, actor, address) then
             local id = actor:GetAddress()
-            if observer.role ~= "swat" and officers[id] then contact = true end
+            if observer.role ~= "swat" and officers[id] then
+                contact = true
+                if observer.role == "suspect" then
+                    sight.officers = sight.officers or {}
+                    sight.officers[id] = actor
+                end
+            end
             if helpers.same(actor, player) then localContact = true end
             local source = sources[id]
             if
-                source
+                not signal
+                and source
                 and (not life.settings or life.settings.social ~= 0)
                 and source.id ~= observer.id
                 and not source.influenced
@@ -252,42 +261,44 @@ local function observeExpressions(controller, observer, sources, officers, addre
                 and not source.witnesses[observer.id]
                 and (not source.audience or source.audience[observer.id])
             then
-                local squad = helpers.attempt(sameSquad, observer, source, pawn, actor)
-                source.witnesses[observer.id] = true
-                observer.baseline = nil
-                local sample = watchHesitation(observer)
-                if sample == "" then
-                    sample = ",\"eligible\":" .. tostring(observer.eligible == true)
-                end
-                telemetry.emit(
-                    "socialSignal",
-                    string.format(
-                        ",\"id\":%d,\"role\":\"%s\",\"sender\":%d,\"episode\":%d,\"expression\":\"%s\",\"sense\":\"sight\",\"influenced\":false,\"squad\":%s",
-                        observer.id,
-                        observer.role,
-                        source.id,
-                        source.episode,
-                        source.expression,
-                        tostring(squad == true)
-                    )
-                        .. ",\"priorEpisode\":"
-                        .. helpers.number(source.recoveryOf)
-                        .. sample
-                )
-                expressionOps.mute(
-                    observer,
-                    5,
-                    "hesitation",
-                    "flight",
-                    "afraidFace",
-                    "distressFace",
-                    "cooperation",
-                    "settledFace"
-                )
-                expressionOps.awaitResponse(observer)
-                observer.fresh = true
+                signal, signalActor = source, actor
             end
         end
+    end
+    -- A direct sighting takes precedence over a witness cue in the same poll
+    if signal and not (observer.role == "suspect" and contact and not observer.contactSeen) then
+        local squad = helpers.attempt(sameSquad, observer, signal, pawn, signalActor)
+        signal.witnesses[observer.id] = true
+        observer.baseline = nil
+        local sample = watchHesitation(observer)
+        if sample == "" then sample = ",\"eligible\":" .. tostring(observer.eligible == true) end
+        telemetry.emit(
+            "socialSignal",
+            string.format(
+                ",\"id\":%d,\"role\":\"%s\",\"sender\":%d,\"episode\":%d,\"expression\":\"%s\",\"sense\":\"sight\",\"influenced\":false,\"squad\":%s",
+                observer.id,
+                observer.role,
+                signal.id,
+                signal.episode,
+                signal.expression,
+                tostring(squad == true)
+            )
+                .. ",\"priorEpisode\":"
+                .. helpers.number(signal.recoveryOf)
+                .. sample
+        )
+        expressionOps.mute(
+            observer,
+            5,
+            "hesitation",
+            "flight",
+            "afraidFace",
+            "distressFace",
+            "cooperation",
+            "settledFace"
+        )
+        expressionOps.awaitResponse(observer)
+        observer.fresh = true
     end
     if observer.role == "swat" then return true end
     if status == "partial" and not contact then return false end
