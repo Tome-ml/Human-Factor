@@ -1647,38 +1647,56 @@ if scenario == "navigation" then
         end
         orders.intents[1].name = "FallIn_Diamond"
         assert(routes == 1 and recalls == 0)
+        local activeRoster = manager.SwatAI
+        manager.SwatAI = { pawn, object(99) }
+        function manager.SwatAI:ForEach(visit)
+            for i, p in ipairs(self) do
+                visit(i, { get = returns(p) })
+            end
+        end
+        for now = 339, 342 do
+            poll(now)
+        end
+        manager.SwatAI = activeRoster
+        local native = functions[method]
+        functions[method] = signature("Pattern:EFallInPattern Team:ETeamType")
+        for now = 343, 346 do
+            poll(now)
+        end
+        functions[method] = native
+        assert(routes == 1 and recalls == 0)
         separation = 200
-        poll(339)
+        poll(347)
         separation = 950
-        poll(340)
-        poll(341)
+        poll(348)
+        poll(349)
         assert(recalls == 0)
-        poll(342)
+        poll(350)
         assert(recalls == 1 and routes == 2 and job.follow.sent)
-        for now = 343, 347 do
+        for now = 351, 355 do
             poll(now)
         end
         assert(recalls == 1 and dispatched == 1 and job.completed == 0 and task.order)
         c.CurrentActivity, c.IsActivelyMovingOnPath = a, active
         c.GetMoveStatus = function() return destination and 3 or 0 end
         member.work = nil
-        poll(348)
-        poll(350)
+        poll(356)
+        poll(358)
         assert(job.task == task and job.completed == 0)
-        poll(351)
+        poll(359)
         assert(not job.task and task.reason == "regrouping" and not task.closed)
         system:stop("no longer idle")
         separation = 100
         job = start()
-        for now = 352, 358 do
+        for now = 360, 366 do
             assert(not poll(now))
         end
         assert(dispatched == 1)
-        poll(359)
-        poll(360)
+        poll(367)
+        poll(368)
         assert(job.task == task and dispatched == 2 and job.completed == 0)
         item.EvidenceComponent.IsEvidenceCollected = yes
-        assert(poll(361) == "verified" and job.completed == 1)
+        assert(poll(369) == "verified" and job.completed == 1)
         system:stop("verified")
         orders.sweep, orders.intents[1], orders.returning[1], member.formedAfter =
             nil, nil, nil, nil

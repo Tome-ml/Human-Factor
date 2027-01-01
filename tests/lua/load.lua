@@ -1050,6 +1050,7 @@ do
     loops[2]()
     assert(session.settings.enabled == 1 and session.channel.adaptive)
     orders.intents[1], orders.trips[2] = { name = "Hold" }, { side = 2, id = 99 }
+    orders.guard, orders.returning[1] = 1, 300
     env.HFSettings = function(request)
         if request:match("^begin ") then
             return "enabled=0 redTeam=3 blueTeam=2 explore=0 metrics=0 studying=0"
@@ -1060,6 +1061,7 @@ do
     loops[2]()
     assert(session.settings.enabled == 0 and not session.channel.adaptive)
     assert(not next(orders.intents) and not next(orders.trips) and not orders.cachedManager)
+    assert(not orders.guard and not next(orders.returning))
     env.HFSettings, session.restoreGameplay = settings, true
     loops[2]()
     loops[2]()
