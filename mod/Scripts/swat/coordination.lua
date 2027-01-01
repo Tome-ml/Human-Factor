@@ -112,7 +112,11 @@ local function coordinator()
             key = helpers.pawnKey,
             number = helpers.number,
             inWorld = helpers.inWorld,
-            sight = perceptionOps.sightActors,
+            sight = function(controller, npc)
+                local visible, status = perceptionOps.sightActors(controller, npc)
+                if status ~= "partial" then return visible end
+            end,
+            threat = eligibility.threat,
             combat = eligibility.combatActivity,
             influence = function(npc, order, ok)
                 telemetry.emit(

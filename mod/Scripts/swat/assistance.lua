@@ -263,7 +263,11 @@ function Assistance:options(job, team, reserved, people, address, player, now, o
     for _, o in pairs(team) do
         if not o.disabled and (o.state == "available" or o.activity) then
             local visible = api.attempt(api.sight, o.controller, o.npc)
-            if visible then surveyed = true end
+            if visible then
+                surveyed = true
+            else
+                o.state = "unavailable"
+            end
             for _, actor in ipairs(visible or {}) do
                 if
                     not api.attempt(api.inWorld, actor, address)
@@ -274,6 +278,13 @@ function Assistance:options(job, team, reserved, people, address, player, now, o
                 end
                 local addr = actor:GetAddress()
                 local record = observed[addr]
+                if
+                    not record
+                    and actor:IsA("/Script/ReadyOrNot.SuspectCharacter")
+                    and api.attempt(api.threat, actor, o.pawn) ~= false
+                then
+                    return {}, true, "active enemy contact"
+                end
                 if record and (observeOnly or not record.task) then goto continue end
                 local range = api.attempt(distanceTo, o.pawn, actor)
                 if not (range and range > 0 and range <= 650) then goto continue end
@@ -386,6 +397,8 @@ function Assistance:dispatch(job, pair, now, address, learned, frame)
         or job.free and not job.free[side]
         or not api.possesses(o.controller, o.pawn)
         or o.controller:GetTeam() ~= side
+        or o.controller:GetActivityQueueCount() ~= 0
+        or api.combat(o.controller, o.pawn) ~= false
         or job.manager:CanGiveActivityToSWAT(o.pawn, side) ~= true
     then
         return
@@ -520,12 +533,12 @@ function Assistance:advance(job, seen, address, now, player, frame)
         if not job.task then phase(api, job, "suspended") end
         return
     end
-    local options, surveyed =
+    local options, surveyed, danger =
         self:options(job, team, reserved, people, address, player, now, job.task or hold)
     if surveyed then self.tasks:expire(now) end
     if job.task then return end
-    if hold then
-        phase(api, job, hold)
+    if danger or hold then
+        phase(api, job, danger or hold)
         return
     end
     local name = api.teams[job.team]
@@ -535,6 +548,7 @@ function Assistance:advance(job, seen, address, now, player, frame)
     local preference = frame.assistance and frame.assistance[name]
     local pair, both, learned = self.tasks:select(job, options, preference, now)
     local moved = not pair
+        and surveyed
         and job.automatic
         and api.approach
         and api.approach(job, team, player, now)

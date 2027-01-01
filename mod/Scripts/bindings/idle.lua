@@ -13,11 +13,19 @@ local function idleOfficer(entry, side, manager, address, player, moving, now)
     end
     if c:GetActivityQueueCount() ~= 0 then return "queued command", true end
     local activity, intent = c.CurrentActivity, orders.intents[side]
-    local bound = npc.directive and npc.directive.intent == intent and not npc.directive.ended
-    if bound and npc.directive.purpose ~= "formation" then return "player command", true end
-    if not helpers.fallingIn(activity, c, p) then
-        local active = intent and now - intent.time <= 45
-        return "native activity", active and not (intent.name or ""):match("^FallIn")
+    local bound = intent and npc.directive and npc.directive.intent == intent
+    local pending = intent and not bound and now - intent.time <= 45
+    if
+        bound and not npc.directive.ended and npc.directive.purpose ~= "formation"
+        or pending and not (intent.name or ""):match("^FallIn")
+    then
+        return "player command", true
+    end
+    local formation = helpers.fallingIn(activity, c, p)
+    if not formation and activity and activity:IsValid() then
+        if not helpers.ownsActivity(activity, c, p) or activity:IsActivityComplete() ~= true then
+            return "native activity"
+        end
     end
     if entry.stage == "unknown" then return "targeting unavailable" end
     if entry.stage ~= "calm" or entry.recentEnemy then return "officer engaged" end
@@ -37,9 +45,10 @@ local function idleOfficer(entry, side, manager, address, player, moving, now)
         return "officer occupied"
     end
     local idle = c:IsActivelyMovingOnPath() == false
-    if not idle and npc.work ~= "travel" then return "formation adjusting" end
+    if not idle and (not formation or npc.work ~= "travel") then return "formation adjusting" end
     if moving and p:GetDistanceTo(player) > 350 then return "following player" end
-    if intent and npc.formedAfter ~= intent.frame then
+    if pending and not formation then return "regrouping" end
+    if formation and intent and npc.formedAfter ~= intent.frame then
         local radius = activity.MoveAcceptanceRadius
         if
             not idle

@@ -217,6 +217,7 @@ return {
     combatActivity = combatActivity,
     encounterStage = encounterStage,
     officerStage = officerStage,
+    threat = threat,
     travelActivity = travelActivity,
     civilianTravel = civilianTravel,
     ownedCombat = ownedCombat,

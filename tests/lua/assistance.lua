@@ -319,6 +319,12 @@ if scenario == "navigation" then
         end
         reset()
         session.previous, orders.coordinator = squad, nil
+        local previousSight = session.sightCache
+        session.sightCache = {}
+        for _, entry in ipairs(squad) do
+            session.sightCache[entry.controller:GetAddress()] =
+                { pawn = entry.pawn, visible = {}, status = "empty" }
+        end
         session.channel.incoming.stamp = os.time()
         command(5, 2, "FallIn")
         assert(orders.intents[1] and orders.intents[2])
@@ -371,6 +377,15 @@ if scenario == "navigation" then
         poll(60)
         assert(orders.readySides == 3 and second.idle)
         first.controller.GetTeam = returns(1)
+        local formation = first.controller.CurrentActivity
+        first.controller.CurrentActivity = nil
+        poll(60.1)
+        assert(first.idle)
+        orders.intents[1] = { time = clock + 58, frame = 7, name = "MoveTo" }
+        poll(60.2)
+        assert(orders.readySides == 2)
+        orders.intents[1] = nil
+        first.controller.CurrentActivity = formation
         local stage = loaded["npc/eligibility"].officerStage
         local target, track = object(299), first.controller.TargetingComponent
         target.IsA = function(_, cls) return cls:find("CyberneticCharacter") ~= nil end
@@ -432,6 +447,7 @@ if scenario == "navigation" then
         assert(not next(orders.trips))
         reset()
         session.previous, orders.coordinator, session.gameSeconds = previous, coordinator, clock
+        session.sightCache = previousSight
         nav.FindPathToLocationSynchronously, nav.K2_ProjectPointToNavigation = query, nil
         manager.ActiveCommandTeam = 1
     end
@@ -1677,6 +1693,7 @@ local api = {
     notify = none,
     influence = none,
     combat = no,
+    threat = function(actor) return actor.bIsFakeSurrender end,
     key = function(p) return tostring(p:GetAddress()) end,
     sight = function() return visible end,
     active = function() return adaptive end,
@@ -1771,12 +1788,23 @@ do
     })
     auto:step(seen, 1, 0, {}, { assistance = {}, seq = seq })
     assert(not job.task and #calls == 0)
-    job.settings.restrain = 1
+    local original = person.IsA
+    person.IsA = function(_, cls) return original(nil, cls) or cls:find("SuspectCharacter") end
+    person.bIsFakeSurrender, job.settings.collect = true, 1
+    auto.api.approach = function() error("unsafe exploration") end
     auto:step(seen, 1, 2, {}, { assistance = {}, seq = seq })
+    assert(not job.task and #calls == 0 and job.phase == "active enemy contact")
+    visible = nil
+    auto:step(seen, 1, 4, {}, { assistance = {}, seq = seq })
+    assert(not job.task and #calls == 0)
+    visible, auto.api.approach = { person, item }, nil
+    person.IsA, person.bIsFakeSurrender, job.settings.collect = original, false, 0
+    job.settings.restrain = 1
+    auto:step(seen, 1, 6, {}, { assistance = {}, seq = seq })
     assert(job.task and calls[1] == person)
     job.settings.navigation = 0
-    job.task.obstructed = 2
-    auto:defer(job, "obstructed", 3, true)
+    job.task.obstructed = 6
+    auto:defer(job, "obstructed", 7, true)
     auto:step(seen, 1, 15, {}, { assistance = {}, seq = seq })
     assert(not job.task and #calls == 1)
     job.settings.collect = 1
