@@ -124,10 +124,6 @@ function Assistance:observeOwner(job, t, officer, now)
                 .. tostring(not t.external)
         )
     end
-    if officer.disabled then
-        role.interrupted = role.interrupted + 1 --@debug
-        return self:defer(job, "officer unavailable", now, not t.external)
-    end
     if job.released then t.handoff = true end
     job.released = nil
     t.activity, t.controller, t.pawn = officer.activity, officer.controller, officer.pawn
@@ -238,6 +234,10 @@ function Assistance:observe(job, team, reserved, now, address)
         self:defer(job, "outcome unavailable", now, not t.external)
     elseif owner then
         self:observeOwner(job, t, owner, now)
+    elseif t.owner and team[t.owner] and team[t.owner].disabled then
+        local duty = team[t.owner].duty --@debug
+        duty.interrupted = duty.interrupted + 1 --@debug
+        self:defer(job, "officer unavailable", now, not t.external)
     elseif officer then
         if t.owner then t.handoff = true end
         job.released = nil

@@ -339,9 +339,21 @@ function Crew.scan(api, job, seen, address, now)
                 kind = kind,
                 scores = job.automatic and not npc.expired and npc.shadow and npc.shadow.duties,
             }
-            if target and api.attempt(api.inWorld, target, address) then
+            -- A downed officer can retain an old activity even after control is lost
+            if
+                target
+                and not Crew.unavailable(entry)
+                and api.attempt(api.inWorld, target, address)
+            then
                 local key = target:GetAddress()
-                reserved[key] = type(reserved[key]) == "table" or officer
+                if
+                    officer.disabled
+                    or reserved[key] and (kind ~= "report" or type(reserved[key]) == "table")
+                then
+                    reserved[key] = true
+                else
+                    reserved[key] = officer
+                end
             end
             if selected then
                 local support = job.automatic and Crew.supports(job.settings, membership, job.guard)

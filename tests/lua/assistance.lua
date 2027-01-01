@@ -2633,7 +2633,9 @@ do
         elseif cause == "blocked" then
             local active = own(first, person)
             first.npc.work = "stalled"
-            for t = 1, 36 do poll(t) end
+            for t = 1, 36 do
+                poll(t)
+            end
             assert(not job.task and first.controller.CurrentActivity == active and requests == 1)
             first.controller.CurrentActivity = nil
             resume = 38
@@ -2647,10 +2649,12 @@ do
             poll(1)
             first.stage, first.npc.condition = "combat", { unavailable = true }
             poll(2)
-            first.controller.CurrentActivity = nil
+            assert(first.controller.CurrentActivity and not job.task)
             resume = 10
         else
-            for t = 1, 16 do poll(t) end
+            for t = 1, 16 do
+                poll(t)
+            end
             resume = 18
         end
         assert(not job.task and verified == 0)
