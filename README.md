@@ -31,9 +31,10 @@ These changes work with **Adaptive learning** off. With it on,
 [Semblance](https://github.com/Tome-ml/Semblance) also uses earlier outcomes
 to shape expectations.
 
-SWAT officers spend less time tracking a lost target's last position. Idle
-officers can scout ahead or secure nearby evidence once the area looks clear.
-Your orders take priority.
+By default, Red scouts ahead while Blue stays close to you. Officers spend
+less time watching a lost target's last position. Once the area looks clear,
+they can report casualties and people in custody automatically. Your orders
+take priority.
 
 ## Install
 
@@ -54,22 +55,29 @@ Repair it if Windows reports a missing `MSVCP140.dll` or `VCRUNTIME140.dll`.
 
 ### Upgrade
 
+**Already on 0.3.0?** The replacement uses the same version and filename.
+Compare the ZIP's SHA-256 with the new release digest before installing.
+Replace both the PAK and the mod folder, even if the version looks current.
+
 Close the game. Back up and remove the [old PAK and mod folder](#uninstall).
 If your UE4SS version and revision match the ZIP, copy only the new PAK and mod
 folder. If another mod needs a different loader, check its requirements before
 replacing anything.
 
 Keep `%LOCALAPPDATA%\Tome.ml\HumanFactor` for saved settings and learned preferences.
-Earlier settings apply to both teams. Autonomous becomes Flexible, Assisted becomes
-Support and Player-directed becomes Directed. If you disabled exploration, it stays
-off. Named presets use the new tuning. Your Custom values and other SWAT settings
-carry over.
+If you previously chose one role for the squad, both teams inherit it.
+Autonomous becomes Flexible. Assisted maps to Support and Player-directed
+maps to Directed. Existing team choices carry over. If you disabled exploration,
+it stays off. Named presets use the new tuning. Your Custom values and other
+SWAT settings carry over.
 
 When `gameplay.json` is missing, Human Factor imports `autonomy.txt` if present.
-An invalid or unreadable file sets both teams to Directed.
+An invalid or unreadable `autonomy.txt` sets both teams to Directed.
+If Human Factor can't read an existing `gameplay.json`, it warns you and uses
+defaults until you apply changes.
 
-**Research participants** upgrading from a build with Semblance 0.9.1 keep their
-choices and pending submissions, including those from the original 0.3.0 release.
+**Research participants** upgrading from Semblance 0.9.1 or an earlier 0.3.0
+build with Semblance 0.11.0 keep their choices and pending submissions.
 If you declined, you won't be asked again.
 Participants in the earlier development study with Semblance 0.6.2 need to opt in again.
 The upgrade clears old pending submissions and requests withdrawal from that study.
@@ -129,9 +137,12 @@ Red Team starts on Search and Blue Team on Support.
 With both teams on Flexible, one stays close while the other can scout. A Search
 team can keep scouting as you move, as long as it stays within range.
 
-**Door interactions** applies to independent exploration. New installations and
-upgrades start on **Restricted**, which allows officers to open unlocked doors
-and request a room clear. **Mechanical** also allows kicks and an available ram
+During **Independent exploration**, two available officers on the same side
+of a doorway can ask the game to clear the room if they have a usable approach.
+They skip known traps and leave doors reserved by your orders alone.
+
+**Door interactions** starts on **Restricted** unless you already saved a choice.
+Officers can open unlocked doors. **Mechanical** also allows kicks and an available ram
 on eligible locked doors. **Unrestricted** adds C2 when the team has it and
 the game permits it. Your own door commands work under every setting.
 
@@ -140,7 +151,8 @@ without changing your saved preference.
 
 If you move away while a supporting officer is heading to collect evidence,
 the team can fall back in once it has a clear route. The pickup stays open
-until the game confirms it.
+until the game confirms it. Officers can retry stalled work when the route
+changes. They stop issuing repeated requests at an unchanged door.
 
 Orders take priority for the team you command. Gold orders apply to both teams.
 When officers are equally available, their disposition and current attention
