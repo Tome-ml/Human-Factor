@@ -27,7 +27,7 @@ local function idleOfficer(entry, side, manager, address, player)
     local formation = helpers.fallingIn(activity, c, p)
     if not formation and activity and activity:IsValid() then
         if not helpers.ownsActivity(activity, c, p) or activity:IsActivityComplete() ~= true then
-            return "native activity"
+            return "native activity", helpers.same(activity, c.BreachAndClearActivity)
         end
     end
     if entry.stage == "unknown" then return "targeting unavailable" end

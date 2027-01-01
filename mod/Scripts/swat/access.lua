@@ -75,6 +75,8 @@ function Access.signature(name, expected, typesOnly)
         local kind = "?"
         if p:IsA(PropertyTypes.StructProperty) then
             kind = p:GetStruct():GetFName():ToString()
+        elseif PropertyTypes.ClassProperty and p:IsA(PropertyTypes.ClassProperty) then
+            kind = "class"
         elseif p:IsA(PropertyTypes.ObjectProperty) then
             kind = p:GetPropertyClass():GetFName():ToString()
         elseif p:IsA(PropertyTypes.EnumProperty) then
@@ -473,7 +475,7 @@ local function extend(entry, system, p, q, r, h, now, nav, leader, far)
     return true
 end
 
-function Access.survey(entry, now, system, heading, seen, doors, player)
+function Access.survey(entry, now, system, heading, seen, doors, player, policy)
     local pawn = entry.pawn
     local r, h = Access.dimensions(pawn)
     if not r then return end
@@ -525,7 +527,9 @@ function Access.survey(entry, now, system, heading, seen, doors, player)
             if contact then
                 local ok, reason, _, door = pcall(obstruction, hit, seen)
                 if ok and reason == "door" and door then
-                    available = door.actor:IsLocked() == false and door.actor:IsClosed() == true
+                    local locked = door.actor:IsLocked()
+                    available = door.actor:IsClosed() == true
+                        and (locked == false or locked == true and (policy == 1 or policy == 2))
                 else
                     checkPath = fixed(hit)
                 end

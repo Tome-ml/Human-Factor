@@ -253,6 +253,7 @@ local function dispatch(context, command, queued, activeTeam)
             frame = frame,
             command = code,
             name = name,
+            target = widget.LastContextActor,
             manager = coordination.manager(address),
         }
         for side = 1, 2 do

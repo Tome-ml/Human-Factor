@@ -173,10 +173,31 @@ function Crew.queued(queue, side)
     return blocked or count ~= #queue
 end
 
-function Crew.busy(manager, side)
+-- Team commands also affect officers outside the current task
+function Crew.roster(manager, known, side, owner)
+    local present, complete, count = {}, true, 0
+    manager.SwatAI:ForEach(function(_, ref)
+        local pawn = ref:get()
+        local id = pawn:IsValid() and pawn:GetAddress()
+        if not known[id] or present[id] then complete = false end
+        present[id] = true
+        count = count + 1
+    end)
+    if #manager.ReportQueue > 0 then
+        manager.ReportQueue:ForEach(function(_, ref)
+            if known[ref:get():GetAddress()] ~= 3 - side then complete = false end
+        end)
+    end
+    for id, team in pairs(known) do
+        if team == side and not present[id] then return false end
+    end
+    return complete and count == #manager.SwatAI and known[owner:GetAddress()] == side
+end
+
+function Crew.busy(manager, side, clearing)
     return manager:IsSWATTeamHoldingPosition(side) ~= false
         or Crew.queued(manager.QueuedSwatCommandMap, side)
-        or Crew.queued(manager.ClearingQueue, side)
+        or not clearing and Crew.queued(manager.ClearingQueue, side)
 end
 
 function Crew.available(api, entry, manager, team)

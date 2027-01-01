@@ -104,23 +104,8 @@ local function recall(job, officer, player, now)
             known[entry.pawn:GetAddress()] = team
         end
     end
-    local complete, owner, count = true, false, 0
-    manager.SwatAI:ForEach(function(_, ref)
-        local pawn = ref:get()
-        if not pawn:IsValid() or not known[pawn:GetAddress()] then complete = false end
-        if helpers.same(pawn, officer.pawn) then owner = true end
-        count = count + 1
-    end)
-    if #manager.ReportQueue > 0 then
-        manager.ReportQueue:ForEach(function(_, ref)
-            if known[ref:get():GetAddress()] ~= 3 - side then complete = false end
-        end)
-    end
     if
-        not complete
-        or not owner
-        or count ~= #manager.SwatAI
-        or known[officer.pawn:GetAddress()] ~= side
+        not Crew.roster(manager, known, side, officer.pawn)
         or not manager.GiveFallInCommand
         or not Access.signature("SWATManager:GiveFallInCommand", "ETeamType EFallInPattern", true)
         or type(Access.route(officer, player, nil, now)) ~= "number"
@@ -258,7 +243,8 @@ local function scout(t, entry, now, player)
         t.bearing,
         life.previous,
         orders.doors,
-        player
+        player,
+        life.settings.doorPolicy
     )
     --@debug
     if HFHealth and entry.npc.passable then
@@ -267,12 +253,17 @@ local function scout(t, entry, now, player)
     end
     if HFHealth then telemetry.coverage(t, now, leg, measured) end
     --@end
-    if door then
-        t.leg = leg
-        local ok, state = pcall(doors.request, t, door, now, live)
+    local open = not door and point and helpers.attempt(doors.ahead, t, point)
+    if door or open then
+        t.leg, t.goal = leg, nil
+        local ok, state = pcall(doors.request, t, door or open, now, live, player)
         if not ok then return finish(t, "door interface unavailable") end
-        telemetry.route(t, state, now, "ordinary door") --@debug
-        return true
+        if orders.trips[t.side] ~= t then return false end
+        telemetry.route(t, state, now, t.clear and "room command" or "ordinary door") --@debug
+        if open and (state == "door reserved" or state == "door busy") then
+            return finish(t, state)
+        end
+        if door or t.door then return true end
     end
     if not point then
         if leg == "sampling" then return true end
@@ -537,7 +528,7 @@ local function advance(t, seen, manager, now, player, scanError, engaged)
     end
     if engaged then return finish(t, "squad engaged", true) end
     if
-        t.purpose == "explore"
+        (t.purpose == "explore" or t.door)
         and (
             t.side == orders.guard
             or helpers.groundSpeed(player) > Crew.moving and Crew.role(life.settings, t.side) ~= "Search"

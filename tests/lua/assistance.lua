@@ -88,6 +88,7 @@ if scenario == "navigation" then
     env.PropertyTypes = {
         StructProperty = "Vector",
         ObjectProperty = "Actor",
+        ClassProperty = "class",
         BoolProperty = "bool",
         EnumProperty = "ETeamType",
     }
@@ -106,7 +107,9 @@ if scenario == "navigation" then
                     visit({
                         GetFName = function() return label(name) end,
                         IsA = function(_, typ)
-                            return kind == typ or kind == "EFallInPattern" and typ == "ETeamType"
+                            return kind == typ
+                                or kind:match("^E") and typ == "ETeamType"
+                                or kind == "Door" and typ == "Actor"
                         end,
                         GetStruct = ref,
                         GetPropertyClass = ref,
@@ -691,6 +694,20 @@ if scenario == "navigation" then
     HFWork("reset 0")
     local door = object(8)
     door.K2_GetActorLocation = function() return { X = 0, Y = 0, Z = 90 } end
+    door.GetDoorMidLocation = door.K2_GetActorLocation
+    door.IsPointInFrontOfDoor = function(_, point) return point.X < 0 end
+    for _, offset in ipairs({ 0, 160 }) do
+        HFWork("reset 0")
+        door.IsOpen, door.IsClosed = returns(offset ~= 0), returns(offset == 0)
+        at, following.PendingDoor = { X = -205, Y = offset, Z = 90 }, door
+        loaded["swat/doors"].sample(member, pawn, following, 108)
+        at, following.PendingDoor = { X = 205, Y = offset, Z = 90 }, nil
+        loaded["swat/doors"].sample(member, pawn, following, 109)
+        assert(HFWork("route 109 -2/0/0 1/0/0") ~= "26")
+        member.passage = nil
+    end
+    HFWork("reset 0")
+    door.IsOpen, door.IsClosed = yes, no
     at, following.PendingDoor = { X = -205, Y = 0, Z = 90 }, door
     assert(loaded["swat/doors"].sample(member, pawn, following, 110))
     at, following.PendingDoor = { X = 205, Y = 0, Z = 90 }, nil
@@ -993,6 +1010,22 @@ if scenario == "navigation" then
     pawn.GetOverlappingActors = nil
     local function checkDoorways()
         local toggled, part = object(40), object(41)
+        local leader, roster = manager.SquadLeader, manager.SwatAI
+        local function list(...)
+            local actors = { ... }
+            function actors:ForEach(visit)
+                for i, actor in ipairs(self) do
+                    visit(i, { get = returns(actor) })
+                end
+            end
+            return actors
+        end
+        manager.SquadLeader, manager.SwatAI = player, list(pawn)
+        door.bHeldPushDoor, door.bPendingSubDoorKick, door.bCanPlayerInteract = false, false, true
+        door.IsC2Placed, door.IsAlwaysLocked, door.IsStackUpDisabled = no, no, no
+        door.IsActorInFrontOfDoor, door.bCanIssueOrdersOnFrontSide = yes, true
+        door.CurrentActivities, door.CurrentStackUpActivities = {}, list()
+        door.GetSubDoor = none
         local closed, locked, issued = true, true, 0
         pawn.IsA, manager.IsA, door.IsA, door.HasAnyFlags = yes, yes, yes, no
         door.IsClosed, door.IsOpen = function() return closed end, function() return not closed end
@@ -1023,11 +1056,11 @@ if scenario == "navigation" then
             assert(actor == door and team == 1 and hit.X == 90 and not destination)
             issued, c.CurrentActivity = issued + 1, toggled
         end
-        local function attempt(now)
+        local function attempt(now, interrupted)
             HFWork("reset 0")
             member.nextApproach, member.work, c.CurrentActivity = nil, nil, a
             at, destination = { X = 0, Y = 0, Z = 90 }, nil
-            assert(explore(now))
+            assert((not explore(now)) == (interrupted == true))
         end
         attempt(400)
         assert(issued == 0)
@@ -1070,6 +1103,280 @@ if scenario == "navigation" then
         update(486)
         assert(issued == 4 and not orders.trips[1] and c.CurrentActivity == toggled)
         c.CurrentActivity = a
+        local function checkClearing()
+            local settings = session.settings
+            local function inherit(id, base) return setmetatable(object(id), { __index = base }) end
+            local partner, ctrl = inherit(50, pawn), inherit(51, c)
+            local path, fall = inherit(52, following), inherit(53, a)
+            local stable = { state = "stable", injured = false }
+            ctrl.Pawn, partner.Controller = partner, ctrl
+            ctrl.GetPathFollowingComponent, path.GetOwner = returns(path), returns(ctrl)
+            ctrl.GetFallinActivity, ctrl.CurrentActivity = returns(fall), fall
+            ctrl.TargetingComponent = inherit(54, c.TargetingComponent)
+            ctrl.TargetingComponent.GetOwner = returns(ctrl)
+            fall.GetCharacter, fall.GetOwningController = returns(partner), returns(ctrl)
+            local other = {
+                controller = ctrl,
+                pawn = partner,
+                stage = "calm",
+                eligible = true,
+                npc = { id = 50, role = "swat", officerKind = "squad", condition = stable },
+            }
+            member.condition, session.previous[50] = stable, other
+            manager.SwatAI = list(pawn, partner)
+            local function enumeration(key, values)
+                functions["/Script/ReadyOrNot." .. key] = {
+                    IsValid = yes,
+                    GetNameByValue = function(_, n) return { ToString = returns(values[n]) } end,
+                }
+            end
+            enumeration("EStackUpStyle", { [0] = "Auto" })
+            enumeration("ETeamType", { "TT_SERT_RED", "TT_SERT_BLUE" })
+            enumeration("EItemCategory", { [38] = "IC_C2Explosive", [41] = "IC_BatteringRam" })
+            enumeration("EDoorBreachType", { "Open", "Move", "Kick", "Shotgun", "Ram", "C2" })
+            local key = "/Script/ReadyOrNot.SWATManager:GiveBreachAndClearCommand"
+            local contract = signature(
+                "Door:Door DoorBreachType:EDoorBreachType TeamType:ETeamType CommandLocation:Vector"
+                    .. " DoorBreachItemClass:class DoorUseItemClass:class bWithLeader:bool bWithLeaderItem:bool"
+                    .. " bAutoClear:bool bLastAutoClear:bool CustomStackUpStyle:EStackUpStyle bIsSWATCommand:bool"
+            )
+            functions[key] = contract
+            local sent, reject, interrupt
+            manager.GiveBreachAndClearCommand = function(_, ...)
+                local args = table.pack(...)
+                assert(not sent and not destination)
+                sent = args
+                if interrupt then command(1, 8, "Hold") end
+                if reject then return false end
+            end
+            door.GetDoorMidLocation = returns({ X = 90, Y = 0, Z = 90 })
+            door.IsPointInFrontOfDoor = function(_, v) return v.X < 90 end
+            door.bSWATKnowsLockState, door.bSWATKnowsTrapState = true, true
+            door.bCanUseC2, door.bCanUseRam, door.bKickAlwaysFails = true, true, false
+            door.CanKickDoor, door.CanRamDoor, door.CanEquipBatteringRam = yes, yes, yes
+            door.CanPlaceC2Explosive, door.CanEquipC2Explosive = yes, yes
+
+            local now = 500
+            local function run(policy, expected, class)
+                routing.cancel()
+                now = now + 30
+                settings.doorPolicy, orders.doors, sent = policy, nil, nil
+                door.CurrentStackUpActivities, ctrl.CurrentActivity = list(), fall
+                closed, door.OpenCloseAmount = true, 0
+                attempt(now, interrupt)
+                if not expected then
+                    assert(not sent)
+                    return
+                end
+                assert(
+                    sent
+                        and sent.n == 12
+                        and sent[1] == door
+                        and sent[2] == expected
+                        and sent[3] == c:GetTeam()
+                        and sent[4].X == 90
+                        and sent[5] == class
+                        and sent[6] == nil
+                        and sent[7] == false
+                        and sent[8] == false
+                        and sent[9] == false
+                        and sent[10] == false
+                        and sent[11] == 0
+                        and sent[12] == true,
+                    "Expected door method " .. expected .. " got " .. tostring(sent and sent[2])
+                )
+                return orders.trips[c:GetTeam()]
+            end
+            locked = true
+            run(nil)
+            run(0)
+            run(3)
+            door.bSWATKnowsLockState = false
+            run(2)
+            door.bSWATKnowsLockState = true
+            local red = run(1, 3)
+            local team, role = c.GetTeam, settings.blueTeam
+            c.GetTeam, ctrl.GetTeam, settings.blueTeam = returns(2), returns(2), 1
+            orders.doors, sent = nil, nil
+            attempt(now + 1)
+            assert(not sent and orders.trips[1] == red and orders.trips[2])
+            assert(run(1, 3).side == 2)
+            routing.cancel()
+            command(1, 43, "OpenAndClear", door)
+            orders.doors, sent = nil, nil
+            attempt(now + 1)
+            assert(not sent and orders.intents[1].target == door)
+            c.GetTeam, ctrl.GetTeam, settings.blueTeam = team, team, role
+            door.bKickAlwaysFails = true
+            run(2)
+            local inv, class, tool = object(55), object(56), object(57)
+            partner.InventoryComp, inv.GetOwner, inv.IsA = inv, returns(partner), yes
+            local category = 41
+            inv.CountInventoryItemType = function(_, n) return n == category and 1 or 0 end
+            inv.GetInventoryItemOfType = returns(tool)
+            inv.HasInventoryItem, inv.CanEquip = yes, yes
+            tool.bInInventory, tool.bIsEmptyItem, tool.bDropping = true, false, false
+            tool.GetClass, tool.HasAnyFlags = returns(class), no
+            run(0)
+            run(1, 5, class)
+            category = 38
+            run(1)
+            inv.CanEquip = no
+            run(2)
+            inv.CanEquip = yes
+            door.bSWATKnowsTrapState = false
+            run(2)
+            door.bSWATKnowsTrapState = true
+            run(2, 6, class)
+            for _, field in ipairs({
+                "IsTrapLive",
+                "IsJammed",
+                "IsAlwaysLocked",
+                "IsElectronicDoor",
+                "IsC2Placed",
+                "IsAnyInteractionPlaying",
+                "IsStackUpDisabled",
+            }) do
+                door[field] = yes
+                run(2)
+                door[field] = no
+            end
+            door.bCanIssueOrdersOnFrontSide = false
+            run(2)
+            door.bCanIssueOrdersOnFrontSide = true
+            ctrl.GetActivityQueueCount = returns(1)
+            run(2)
+            ctrl.GetActivityQueueCount = zero
+            manager.SwatAI = list(pawn)
+            run(2)
+            session.previous[50] = nil
+            run(2)
+            session.previous[50], manager.SwatAI = other, list(pawn, partner)
+            other.npc.condition = { injured = true }
+            run(2)
+            other.npc.condition = stable
+            local query = nav.FindPathToLocationSynchronously
+            nav.FindPathToLocationSynchronously = none
+            run(2)
+            nav.FindPathToLocationSynchronously = query
+            functions[key] = signature("Door:Door DoorBreachType:EDoorBreachType")
+            run(2)
+            locked = false
+            local before = issued
+            run(0)
+            assert(issued == before + 1)
+            functions[key] = contract
+            reject = true
+            local rejected = run(0, 1)
+            assert(not rejected.door and not rejected.started)
+            reject, interrupt = false, true
+            assert(not run(0, 1) and orders.intents[1].name == "Hold")
+            interrupt = false
+            local t = run(0, 1)
+            assert(not t.started and not t.completed and not next(orders.intents))
+            closed, door.OpenCloseAmount = false, 1
+            update(now + 1)
+            assert(t.opened and not t.started and not t.crossed and not t.completed)
+            update(now + 16)
+            assert(not orders.trips[1] and not t.completed)
+
+            local first, second = inherit(58, a), inherit(59, fall)
+            first.IsA, second.IsA = yes, yes
+            c.BreachAndClearActivity, ctrl.BreachAndClearActivity = first, second
+            local function start()
+                local trip = run(0, 1)
+                c.CurrentActivity, ctrl.CurrentActivity = first, second
+                door.CurrentStackUpActivities = list(first, second)
+                update(now + 1)
+                assert(trip.started and not trip.completed and orders.trips[1] == trip)
+                return trip
+            end
+            t = run(0, 1)
+            c.CurrentActivity = first
+            update(now + 1)
+            assert(not t.started and not orders.trips[1])
+            t = start()
+            c.CurrentActivity = a
+            update(now + 2)
+            assert(not t.completed and not orders.trips[1])
+            t = start()
+            update(now + 17)
+            assert(not orders.trips[1] and not t.completed)
+            t = start()
+            command(2, 8, "Hold")
+            assert(orders.trips[1] == t)
+            command(1, 43, "OpenAndClear", door)
+            assert(not orders.trips[1] and c.CurrentActivity == first and not t.completed)
+            t = start()
+            manager.QueuedSwatCommandMap = { true }
+            update(now + 2)
+            assert(not orders.trips[1] and not t.completed)
+            manager.QueuedSwatCommandMap = {}
+            t = start()
+            ctrl.GetTeam = returns(2)
+            update(now + 2)
+            assert(not orders.trips[1] and not t.completed)
+            ctrl.GetTeam = c.GetTeam
+            t = start()
+            door.IsValid = no
+            update(now + 2)
+            assert(not orders.trips[1] and not t.completed)
+            door.IsValid = yes
+            t = start()
+            session.enabled = false
+            update(now + 2)
+            assert(not orders.trips[1] and not t.completed)
+            session.enabled = true
+            t = start()
+            session.session = "another mission"
+            update(now + 2)
+            assert(not orders.trips[1] and not t.completed)
+            session.session = t.session
+            t = start()
+            closed, door.OpenCloseAmount = false, 1
+            update(now + 2)
+            assert(t.opened and not t.crossed and not t.completed)
+            at = { X = 200, Y = 0, Z = 90 }
+            update(now + 3)
+            assert(
+                t.crossed
+                    and not t.completed
+                    and HFWork("route " .. (now + 3) .. " 0/0/0 1/0/0") == "26"
+            )
+            first.IsActivityComplete, first.IsFinishedClearing, first.GetActivityStatus =
+                yes, yes, returns(4)
+            update(now + 4)
+            assert(not t.completed and orders.trips[1] == t)
+            second.IsActivityComplete, second.IsFinishedClearing, second.GetActivityStatus =
+                yes, yes, returns(4)
+            update(now + 5)
+            assert(t.completed and not orders.trips[1])
+
+            -- A watched opening is only a candidate on a route through it
+            door.CurrentStackUpActivities, sent = list(), nil
+            c.CurrentActivity, ctrl.CurrentActivity = a, fall
+            at = { X = 0, Y = 0, Z = 90 }
+            local ahead = loaded["swat/doors"].ahead
+            assert(not ahead(t, { X = 140, Y = 0, Z = 90 }))
+            closed, door.OpenCloseAmount = true, 0
+            update(now + 6)
+            closed, door.OpenCloseAmount = false, 1
+            update(now + 7)
+            assert(not ahead(t, { X = 200, Y = 200, Z = 90 }))
+            HFWork("reset 0")
+            now = now + 30
+            assert(explore(now))
+            for i = 1, 4 do
+                if not sent then update(now + i / 2) end
+            end
+            assert(sent and sent[2] == 2 and not destination)
+            routing.cancel()
+            manager.SwatAI, manager.GiveBreachAndClearCommand = list(pawn), nil
+            c.BreachAndClearActivity, member.condition, settings.doorPolicy = nil, nil, nil
+            session.previous[50], functions[key], orders.doors, locked = nil, nil, nil, false
+            door.GetDoorMidLocation = function() return door:K2_GetActorLocation() end
+        end
+        checkClearing()
         local query = nav.FindPathToLocationSynchronously
         local rock = object(45)
         rock.Mobility = 0
@@ -1165,7 +1472,7 @@ if scenario == "navigation" then
                 c.CurrentActivity = toggled
             end
             HFWork("reset 0")
-            orders.doorRetry, closed, door.OpenCloseAmount = nil, not front, 0
+            closed, door.OpenCloseAmount = not front, 0
             member.nextApproach, member.work, orders.doors = nil, nil, nil
             at, destination, c.CurrentActivity = { X = 0, Y = 0, Z = 90 }, nil, a
             local before, crossed = moves, false
@@ -1283,6 +1590,7 @@ if scenario == "navigation" then
         nav.FindPathToLocationSynchronously = query
         member.nextApproach = nil
         loaded.UEHelpers.GetKismetSystemLibrary = system
+        manager.SquadLeader, manager.SwatAI = leader, roster
     end
     checkDoorways()
 
