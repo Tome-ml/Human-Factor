@@ -121,8 +121,13 @@ static Json check_settings(const fs::path &root) {
             auto &values = legacy[key];
             values.erase("redTeam");
             values.erase("blueTeam");
-            values.update({{"mode", mode}, {"explore", 0}, {"restrain", 0}, {"collect", 0},
-                           {"navigation", 0}, {"spacing", 4}, {"initiative", 1}});
+            values.update({{"mode", mode},
+                           {"explore", 0},
+                           {"restrain", 0},
+                           {"collect", 0},
+                           {"navigation", 0},
+                           {"spacing", 4},
+                           {"initiative", 1}});
         }
         atomic_write(root / "gameplay.json", legacy.dump());
         restored.load(root);

@@ -63,7 +63,9 @@ local env = setmetatable({
     RegisterLoadMapPostHook = function(fn) post = fn end,
     RegisterEndPlayPreHook = function(fn) endPlay = fn end,
     HFSettings = function(request)
-        if request:match("^begin ") then return "enabled=1 redTeam=1 blueTeam=0 explore=1 metrics=0 studying=0" end
+        if request:match("^begin ") then
+            return "enabled=1 redTeam=1 blueTeam=0 explore=1 metrics=0 studying=0"
+        end
         return ""
     end,
     HFHealth = function(value) health[#health + 1] = value end,
@@ -628,7 +630,7 @@ command(2, 8, "Hold", nil, { selected = 1 })
 assert(stack and orders.intents[1] == stack and orders.intents[2].name == "Hold")
 command(2, 9, "Resume")
 assert(orders.intents[1] == stack and not orders.intents[2])
-command(5, 103, "Cancel")
+command(5, 103, "Cancel", nil, { selected = 1 })
 assert(not next(orders.intents))
 do
     local prefix = "/Script/ReadyOrNot.SwatCommandWidget:"

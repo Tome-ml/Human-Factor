@@ -345,7 +345,8 @@ local function choose(job, team, player, now)
         local cover = available[side] == 1
             and Crew.role(life.settings, side) == "Flexible"
             and Crew.role(life.settings, other) == "Search"
-            and orders.trips[other] and orders.trips[other].purpose == "explore"
+            and orders.trips[other]
+            and orders.trips[other].purpose == "explore"
         if officer and not cover then
             if life.measuring then pcall(HFSettings, "exploration") end
             local entry = life.previous[officer.id]
@@ -384,8 +385,9 @@ local function yield(entry, manager, now, episode)
         if canYield and peer ~= side then
             local intent = orders.intents[peer]
             canYield = not job
-                and now - (orders.commandAt[peer] or -100) >= 2
-                and (not intent or other.npc.formedAfter == intent.frame)
+                and intent
+                and intent == orders.intents[side]
+                and other.npc.formedAfter == intent.frame
         end
         if
             canYield

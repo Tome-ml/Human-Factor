@@ -295,7 +295,13 @@ function Assistance:options(job, team, reserved, people, address, player, now, o
                 local t = record.task
                 if
                     not t
-                    or job.automatic and not Crew.permits(job.settings, o.side, t.kind, player, actor)
+                    or job.automatic and not Crew.permits(
+                        job.settings,
+                        o.side,
+                        t.kind,
+                        player,
+                        actor
+                    )
                     or job.unsupported[t.kind]
                     or t.kind == "report" and not job.reportsAvailable
                     or t.reserved

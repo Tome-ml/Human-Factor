@@ -1,7 +1,6 @@
 --@reference
 local Crew = require("swat/crew")
-local channel, orders, metrics, helpers, telemetry, life, commandState, teams, startWork =
-    ...
+local channel, orders, metrics, helpers, telemetry, life, commandState, teams, startWork = ...
 --@end
 local function idleOfficer(entry, side, manager, address, player, moving)
     local c, p, npc = entry.controller, entry.pawn, entry.npc

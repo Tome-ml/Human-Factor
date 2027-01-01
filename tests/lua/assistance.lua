@@ -383,7 +383,8 @@ if scenario == "navigation" then
             orders.menuOpen = nil
         end
         manager.ActiveCommandTeam = 5
-        squad[1].npc.condition, squad[2].npc.condition = { unavailable = true }, { unavailable = true }
+        squad[1].npc.condition, squad[2].npc.condition =
+            { unavailable = true }, { unavailable = true }
         poll(55)
         assert(orders.readySides == 2)
         squad[1].npc.condition, squad[2].npc.condition = nil, nil
@@ -572,6 +573,7 @@ if scenario == "navigation" then
         nav.FindPathToLocationSynchronously, at, moves = query, origin, count
     end
     HFWork("reset 0")
+    orders.commandAt, orders.lastCommand = {}, nil
     session.settings.redTeam = 3
     for i = 69, 71 do
         opportunity(seen, 0, i, player)
@@ -582,6 +584,8 @@ if scenario == "navigation" then
     session.settings.redTeam, session.settings.explore = 2, 0
     assert(not explore(72.5))
     session.settings.explore = 1
+    opportunity(seen, 0, 72.5, player)
+    assert(entry.idle and not orders.sweep)
     do
         local before, stopped = moves, stops
         session.settings.navigation = 0
@@ -1412,8 +1416,19 @@ if scenario == "navigation" then
             session.settings.redTeam, session.settings.blueTeam = red, blueRole
             destination, nextBlue = nil, nil
             HFWork("reset 0")
-            local team = loaded["swat/crew"].scan(api, { team = 5, manager = manager, map = system.map,
-                settings = session.settings, automatic = true }, session.previous, 0, 290)
+            local team = loaded["swat/crew"].scan(
+                api,
+                {
+                    team = 5,
+                    manager = manager,
+                    map = system.map,
+                    settings = session.settings,
+                    automatic = true,
+                },
+                session.previous,
+                0,
+                290
+            )
             return approach.choose({ manager = manager }, team, player, 290)
         end
         for _, roles in ipairs({ { 1, 0 }, { 1, 2 }, { 1, 3 }, { 2, 1 }, { 0, 1 } }) do
@@ -1762,7 +1777,8 @@ do
     local visits, point = 0, { x = 12, y = 0, z = 0, cell = "0/0/0" }
     entry.routePoint = point
     local map = { visit = function() visits = visits + 1 end }
-    local selection = { team = 1, manager = manager, map = map, automatic = true, settings = { redTeam = 1 } }
+    local selection =
+        { team = 1, manager = manager, map = map, automatic = true, settings = { redTeam = 1 } }
     local team = Crew.scan(api, selection, { entry }, 0, 1)
     assert(team[1].point == point and visits == 0)
     selection.automatic = nil

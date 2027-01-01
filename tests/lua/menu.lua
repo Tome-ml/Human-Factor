@@ -491,7 +491,9 @@ for _, pair in ipairs({
 }) do
     click(pair[1])
     assert(control(pair[2]) and control(pair[1]).selected)
-    if pair[1] == "SWAT" then assert(control("Blue Team") and not find("Autonomy", switcher.active)) end
+    if pair[1] == "SWAT" then
+        assert(control("Blue Team") and not find("Autonomy", switcher.active))
+    end
 end
 local adult = "I am at least 18 and agree to the research notice"
 local trials = "Participate in controlled behavioral experiments"

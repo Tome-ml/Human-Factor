@@ -261,7 +261,10 @@ local function poll(snapshot)
             .. helpers.quote(mode)
         --@debug
         if HFHealth then
-            local roles = "Red " .. Crew.role(life.settings, 1) .. " / Blue " .. Crew.role(life.settings, 2)
+            local roles = "Red "
+                .. Crew.role(life.settings, 1)
+                .. " / Blue "
+                .. Crew.role(life.settings, 2)
             details = details .. ",\"autonomy\":" .. helpers.quote(roles)
         end
         --@end

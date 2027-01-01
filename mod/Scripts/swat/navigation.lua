@@ -395,7 +395,9 @@ local function bind(entry, manager, now)
             npc.directive, npc.obstruction = { intent = intent, side = side, ended = true }, nil
             return
         end
-        if b.target and not helpers.same(b.target, subject(b.activity, b.purpose, manager, pawn)) then
+        if
+            b.target and not helpers.same(b.target, subject(b.activity, b.purpose, manager, pawn))
+        then
             npc.directive, npc.obstruction = nil, nil
             return
         end
@@ -543,7 +545,8 @@ local function recover(entry, manager, now, bound)
             if purpose == "move" then
                 local stack = intent.command and intent.command >= 19 and intent.command <= 22
                 purpose = Crew.queued(manager.ClearingQueue, side) and "clearing"
-                    or stack and "stack" or "move"
+                    or stack and "stack"
+                    or "move"
             end
         end
         local objective = door or task and task.order or intent
@@ -715,7 +718,8 @@ local function step(entry, manager, now)
     --@end
     if not npc.recovery and npc.routeEdit then undo(npc) end
     if not now then return release(npc) end
-    local bound = (npc.directive or next(orders.intents)) and helpers.attempt(bind, entry, manager, now)
+    local bound = (npc.directive or next(orders.intents))
+        and helpers.attempt(bind, entry, manager, now)
     if life.settings and life.settings.navigation == 0 then return release(npc) end
     if npc.recovery or npc.work == "stalled" then
         local ok, reason = pcall(recover, entry, manager, now, bound)
