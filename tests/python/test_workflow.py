@@ -127,6 +127,13 @@ class ReleaseNotes(Fixture):
         unrelated = self.previous | dict(tag_name="v0.1.11", target_commitish=side)
         self.assertIn("first-parent history", self.generate([[unrelated]], check=False).stderr)
 
+    def test_release_notes_preserve_unicode(self):
+        self.commit("Add Options → Human Factor")
+        self.assertEqual(
+            self.generate([[self.previous]]).stdout.strip(),
+            "## Added\n- Add Options → Human Factor",
+        )
+
     def test_history_boundaries(self):
         self.assertEqual(self.generate([[]]).stdout.strip(), "## Added\n- Add an earlier feature")
         self.commit("Bump version to 0.2.0")

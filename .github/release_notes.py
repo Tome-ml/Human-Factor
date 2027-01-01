@@ -108,4 +108,5 @@ def release_notes(tag, head, pages):
 
 
 if __name__ == "__main__":
-    print(release_notes(sys.argv[1], os.environ["GITHUB_SHA"], json.load(sys.stdin)))
+    sys.stdout.reconfigure(encoding="utf-8")
+    print(release_notes(sys.argv[1], os.environ["GITHUB_SHA"], json.load(sys.stdin.buffer)))
