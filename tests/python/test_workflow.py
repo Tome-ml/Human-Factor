@@ -762,6 +762,10 @@ class LocalBuild(Fixture):
                 LOSConeDegrees=0.12,
                 SuspectEngagementTimeResetOnLOSLossTime=1,
                 SuspectTrackLastKnownPositionTime=90,
+                SwatTrackLastKnownPositionTime=5,
+                SwatAccuracyLostPerMeterSecond=0.25 if level == "Casual" else 0.1,
+                SwatAccuracy=3.5 if level == "Standard" else 3.2,
+                SwatSightStimulusReactionTime=0.1,
                 PerpetualCoverFireTime=60,
                 GunShotForgetTime=30,
                 SuspectRifleSemiAutoFireRateMultiplierEnd=1,
@@ -774,6 +778,15 @@ class LocalBuild(Fixture):
             for name in native:
                 key = name.casefold()
                 self.assertEqual(plan[key], shipped[key], (level, name))
+            self.assertEqual(
+                float(shipped["swatrequiredtimespentontarget"][0]),
+                0.03 if level == "Casual" else 0.05,
+            )
+            self.assertLess(float(shipped["swattracklastknownpositiontime"][0]), 5)
+            self.assertLess(
+                float(shipped["swataccuracylostpermetersecond"][0]),
+                native["SwatAccuracyLostPerMeterSecond"],
+            )
             for section in sections:
                 current = shipped | settings(section)
                 sight, alert, suspicious, acquire, raise_time, movement, loss = (

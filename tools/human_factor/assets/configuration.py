@@ -364,8 +364,8 @@ def tune(text, options=(), coverage=None, audit=None):
         seen[key] = mission.key
         plan = plans[key] = {}
         local, additions = originals[i], []
-        mission_settings(local, original_global, mission, key, plan, additions)
         encounter_settings(local, original_global, mission, options, after_global, plan, additions)
+        mission_settings(local, original_global, mission, key, plan, additions)
         parts[i] = apply_settings(parts[i], local, plan, additions)
     if not seen:
         raise ValueError("No supported mission sections")
