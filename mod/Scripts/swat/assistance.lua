@@ -91,6 +91,10 @@ function Assistance:defer(job, reason, now, retry)
     release(job, now)
 end
 
+local function unpaused(activity)
+    return activity:IsActivityPaused() == false
+end
+
 local function distanceTo(pawn, actor)
     return pawn:GetDistanceTo(actor)
 end
@@ -124,10 +128,13 @@ function Assistance:observeOwner(job, t, officer, now)
         role.interrupted = role.interrupted + 1 --@debug
         return self:defer(job, "officer unavailable", now, not t.external)
     end
+    if job.released then t.handoff = true end
     job.released = nil
+    t.activity, t.controller, t.pawn = officer.activity, officer.controller, officer.pawn
     local range = api.attempt(distanceTo, officer.pawn, job.actor)
     job.distance = range --@debug
     local status = api.attempt(Access.progress, t, officer, now, range) or "unobserved"
+    t.engaged = status == "engaged"
     if
         status == "advancing"
         or status == "waiting"
@@ -188,15 +195,14 @@ function Assistance:observe(job, team, reserved, now, address)
     end
     local officer = reserved[actor:GetAddress()]
     local owner = type(officer) == "table" and officer.kind == t.kind and officer or nil
-    local sample = t.sample
     if
         owner
         and owner.id == t.owner
-        and sample
+        and t.activity
         and (
-            not api.same(sample.activity, owner.activity)
-            or not api.same(sample.controller, owner.controller)
-            or not api.same(sample.pawn, owner.pawn)
+            not api.same(t.activity, owner.activity)
+            or not api.same(t.controller, owner.controller)
+            or not api.same(t.pawn, owner.pawn)
         )
     then
         t.sample, t.handoff = nil, true
@@ -208,6 +214,9 @@ function Assistance:observe(job, team, reserved, now, address)
             and owner.id == t.owner
             and owner.side == t.side
             and owner.selected
+            and t.sample
+            and not job.released
+            and api.attempt(unpaused, owner.activity)
             and not t.external
             and not t.handoff
             and owner
@@ -226,6 +235,7 @@ function Assistance:observe(job, team, reserved, now, address)
     elseif owner then
         self:observeOwner(job, t, owner, now)
     elseif officer then
+        if t.owner then t.handoff = true end
         job.released = nil
         phase(api, job, "reserved")
         if now - t.assigned - (t.suspended or 0) > 120 then
@@ -250,6 +260,7 @@ function Assistance:observe(job, team, reserved, now, address)
         local reason = job.follow and job.follow.sent and "regrouping"
             or old and not old.disabled and (t.obstructed and "obstructed" or "activity released")
             or "officer unavailable"
+        if not old or old.state ~= "available" or old.kind then t.engaged = false end
         self:defer(job, reason, now, not t.external)
     end
 end
@@ -508,6 +519,7 @@ local function checkSeparation(api, job, officer, player, now)
     if now - follow.since < Crew.separation or now < (follow.retry or 0) then return end
     follow.retry = now + 4
     api.attempt(api.recall, job, officer, player, now)
+    if follow.attempted and job.task then job.task.intervened = true end
 end
 
 function Assistance:advance(job, seen, address, now, player, frame)
@@ -530,6 +542,7 @@ function Assistance:advance(job, seen, address, now, player, frame)
         if job.started then job.started = job.started + delay end
         if job.task then
             job.task.since = job.task.since + delay
+            if job.task.owner then job.task.handoff = true end
             job.task.sample, job.released = nil, nil
             job.task.suspended = (job.task.suspended or 0) + delay
         end

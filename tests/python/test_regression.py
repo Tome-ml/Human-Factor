@@ -685,6 +685,49 @@ class Recording(unittest.TestCase):
         self.assertEqual(forecasts, [2, 7])
         self.assertEqual(outcomes, [7])
 
+    def test_only_unassisted_native_outcomes_train_the_observed_owner(self):
+        from human_factor.reference.learning import work_outcome
+        from human_factor.reference.session import Session
+
+        for learning in (0, 1):
+            state = Session(["default"])
+            self.assertTrue(state.accept(event("character", 1, gameplay={"learning": learning})))
+            state.register(1, "swat")
+            character = state.actors[1].character
+            cases = [
+                ("adminInterrupted", dict(reason="obstructed", engaged=True), None),
+                ("adminInterrupted", dict(reason="activity released"), None),
+                ("adminInterrupted", dict(reason="activity released", engaged=True, intervened=True), None),
+                ("adminVerified", dict(observedOwner=None), None),
+                ("adminVerified", dict(observedOwner=1, intervened=True), None),
+                ("adminVerified", dict(observedOwner=1), "workResolved"),
+                ("adminInterrupted", dict(reason="activity released", engaged=True), "workInterrupted"),
+            ]
+            count = 0
+            for last, fields, expected in cases:
+                order = state.seq + 1
+                for name in ("adminOrder", "adminDispatched", "adminOwner", last):
+                    row = event(
+                        name,
+                        state.seq + 1,
+                        targetId=order,
+                        orderSeq=order,
+                        doneBefore=False,
+                        kind="report",
+                        officer=1,
+                        selectedTeam=True,
+                        **(fields if name == last else {}),
+                    )
+                    self.assertTrue(state.accept(row))
+                    outcome = work_outcome(state, row)
+                    if name != last:
+                        self.assertIsNone(outcome)
+                self.assertEqual(outcome and outcome["event"], expected)
+                self.assertFalse(state.assignments)
+                if expected and learning:
+                    count += 1
+                self.assertEqual(character.expectation("interruption report").observations, count)
+
     def test_duplicate_dispatch_cancels_attribution(self):
         rows = [
             event("character", 1, id=1, role="swat"),

@@ -14,7 +14,7 @@ class Administration:
         self.targets, self.starts, self.owners, self.evidence = {}, {}, {}, {}
         self.dispatched, self.acknowledged, self.verified = set(), set(), set()
         self.resolved, self.interrupted, self.reassigned = set(), set(), set()
-        self.retries, self.failed_orders, self.recoveries = set(), set(), set()
+        self.retries, self.unverified_orders, self.recoveries = set(), set(), set()
 
     def observe(self, row, metrics):
         event, current, index, now = (
@@ -51,7 +51,7 @@ class Administration:
             else:
                 self.reassigned.add(task)
         if event in ("adminUnverified", "adminDispatchFailed") and order in self.orders:
-            self.failed_orders.add(order)
+            self.unverified_orders.add(order)
         if event == "adminOwner" and order in self.orders:
             if (
                 order not in self.dispatched
@@ -79,9 +79,10 @@ class Administration:
                 and self.targets[order] == task[1]
                 and self.orders[order] == row.get("kind")
                 and (event == "adminVerified" or row.get("selectedTeam") is True)
+                and row.get("intervened") is not True
                 and (
                     event != "adminInterrupted"
-                    or row.get("reason") in ("obstructed", "activity released")
+                    or row.get("reason") == "activity released" and row.get("engaged") is True
                 )
             ):
                 self.evidence[current, index] = (
@@ -92,7 +93,15 @@ class Administration:
                     self.orders[order],
                 )
         if event == "adminDispatchFailed":
-            metrics.errors["administrative dispatch failed"] += 1
+            if (
+                order not in self.orders
+                or order in self.dispatched
+                or self.targets[order] != task[1]
+                or self.orders[order] != row.get("kind")
+            ):
+                metrics.errors["unlinked administrative rejection"] += 1
+            else:
+                self.counts["rejected requests"] += 1
         if event == "adminProgress" and (order not in self.orders or order not in self.dispatched):
             metrics.errors["unlinked administrative progress"] += 1
         if event in ("adminDispatched", "adminLateVerified", "adminVerified"):
@@ -199,7 +208,7 @@ class Administration:
                 "duplicate assignments prevented": self.counts["adminDuplicatePrevented"],
                 "recovery attempts": len(self.retries & self.dispatched),
                 "confirmed recoveries": len(self.recoveries & self.verified),
-                "failed assignments": len(self.failed_orders),
+                "unverified assignments": len(self.unverified_orders),
                 "remaining unfinished work": sum(
                     state not in ("completed", "cancelled", "expired")
                     for state in self.jobs.values()

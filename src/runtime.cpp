@@ -81,7 +81,8 @@ void Runtime::admin(const Json &row, const string &e) {
     bool interrupted = e == "adminInterrupted";
     const auto &why = text(row, "reason");
     if (trial.owner != actor || e == "adminOwner" || clock <= trial.issued ||
-        (interrupted && why != "activity released" && why != "obstructed"))
+        field(row, "intervened") == true ||
+        (interrupted && (why != "activity released" || field(row, "engaged") != true)))
         return;
     auto key = "interruption " + kind;
     if (tuning.learning)
@@ -89,6 +90,8 @@ void Runtime::admin(const Json &row, const string &e) {
     mind.event({{"event", interrupted ? "workInterrupted" : "workResolved"}, {"seq", seq}}, clock,
                actor, "");
 #ifdef HF_DEVELOPMENT
+    if (!tuning.learning)
+        return;
     auto posterior = mind.character.expectation(key);
     mind.evidence_log.push_back({{"target", key},
                                  {"seq", seq},

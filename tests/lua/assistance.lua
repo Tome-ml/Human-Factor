@@ -2502,6 +2502,54 @@ do
     a.npc.duty, b.npc.duty = nil, nil
     calls = {}
 end
+do
+    local route = Access.route
+    Access.route = function() return 350 end
+    for _, cause in ipairs({ "travel", "interaction", "paused", "replaced", "other" }) do
+        local member, log, index = officer(1, 0), {}, 0
+        local auto = Assistance.new(setmetatable({
+            emit = function(name, fields)
+                log[name], index = fields, index + 1
+                return index
+            end,
+            sight = function() return { person } end,
+        }, { __index = api }))
+        local job = auto:start({
+            team = 1,
+            manager = setmetatable({ GiveRestrainCommand = yes }, { __index = manager }),
+            automatic = true,
+            settings = { redTeam = 1 },
+        })
+        local function poll(time)
+            return auto:step({ member, seen[3] }, 1, time, {}, { seq = index })
+        end
+        poll(0)
+        local active = own(member, person)
+        member.npc.work = "working"
+        active.IsProgressActivity = cause == "interaction" and yes or no
+        poll(1)
+        poll(2)
+        assert(job.task.owner == 1 and not log.adminVerified)
+        if cause == "travel" or cause == "interaction" then
+            member.controller.CurrentActivity = nil
+            poll(3)
+            poll(6)
+            assert(log.adminInterrupted:find('"engaged":' .. tostring(cause == "interaction")))
+            assert(not job.task and not log.adminVerified)
+        else
+            active.IsActivityPaused = yes
+            poll(3)
+            if cause == "replaced" then own(member, person) end
+            if cause == "other" then member.controller.CurrentActivity = nil end
+            poll(4)
+            person.IsArrested = yes
+            assert(poll(5) == "verified" and log.adminVerified:find('"observedOwner":null'))
+            assert(not job.task and member.npc.duty.completed == 0)
+            person.IsArrested = no
+        end
+    end
+    Access.route = route
+end
 local system = Assistance.new(api)
 local job = start(system)
 local function tick(t)

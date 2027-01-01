@@ -181,6 +181,20 @@ def fixtures(*, malformed=True):
         report(order, 1, wrong_type=malformed)
         order = emit("adminOrder", kind="report", targetId=2, doneBefore=False)
         report(order, 2, duplicate=True)
+        for target, outcome in enumerate(
+            [
+                dict(reason="obstructed", engaged=True),
+                dict(reason="activity released", engaged=True, intervened=True),
+                dict(reason="activity released", engaged=True),
+                dict(observedOwner=3, intervened=True),
+            ],
+            20,
+        ):
+            order = emit("adminOrder", kind="report", targetId=target, doneBefore=False)
+            fields = dict(kind="report", orderSeq=order, targetId=target, officer=3, selectedTeam=True)
+            emit("adminDispatched", **fields)
+            emit("adminOwner", **fields)
+            emit("adminInterrupted" if "reason" in outcome else "adminVerified", **fields, **outcome)
         emit("reactionAttempt", 1, action="face", proposalSeq=11)
         emit("expressionEnd", 1, proposalSeq=11, censored=False, endReason="neutral after request")
         emit("lost", 1)

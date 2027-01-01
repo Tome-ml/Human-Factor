@@ -763,8 +763,6 @@ function Access.progress(task, officer, now, range)
     then
         task.sample = {
             activity = activity,
-            controller = officer.controller,
-            pawn = officer.pawn,
             at = now,
             since = now,
             point = point,
@@ -783,7 +781,10 @@ function Access.progress(task, officer, now, range)
         or not prior.range
     then
         prior.blocked = nil
-        return officer.work == "working" and "engaged" or "observing"
+        if officer.work == "working" and activity:IsProgressActivity() == true then
+            return "engaged"
+        end
+        return "observing"
     end
     prior.blocked = prior.blocked or now
     if now - prior.blocked >= 9 and now - prior.since >= 12 then return "obstructed" end

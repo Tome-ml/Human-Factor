@@ -220,6 +220,8 @@ end
 function Tasks.release(t)
     t.previous, t.lastOwner = t.order, t.owner
     t.order, t.owner, t.sample, t.obstructed = nil, nil, nil, nil
+    t.activity, t.controller, t.pawn = nil, nil, nil
+    t.intervened, t.engaged = nil, nil
 end
 
 function Tasks:interrupt(t, reason, now, retry)
@@ -235,6 +237,10 @@ function Tasks:interrupt(t, reason, now, retry)
                 .. reason
                 .. "\",\"selectedTeam\":"
                 .. tostring(not t.external and not t.handoff)
+                .. ",\"engaged\":"
+                .. tostring(t.engaged == true)
+                .. ",\"intervened\":"
+                .. tostring(t.intervened == true)
         )
         self:state(t, "interrupted", reason)
     end
@@ -262,13 +268,15 @@ function Tasks:complete(t, now, owner)
                 .. order
                 .. ",\"completedBy\":null,\"observedOwner\":"
                 .. (owner or "null")
+                .. ",\"intervened\":"
+                .. tostring(t.intervened == true)
                 .. ",\"latency\":"
                 .. (now - t.assigned)
         )
     else
         self.emit("adminObservedComplete", t.fields)
     end
-    t.order, t.owner, t.sample = nil, nil, nil
+    Tasks.release(t)
     self:state(t, "completed", "verified")
 end
 

@@ -426,8 +426,9 @@ def work_outcome(state, row, log=None):
         actor != assignment.get("id")
         or event == "adminOwner"
         or observed <= assignment["issued"]
+        or row.get("intervened") is True
         or interrupted
-        and row.get("reason") not in ("activity released", "obstructed")
+        and (row.get("reason") != "activity released" or row.get("engaged") is not True)
     ):
         return None
     if mind.character.learning:

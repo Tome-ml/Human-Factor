@@ -112,6 +112,11 @@ local function assignment(npc)
 end
 
 local pathPolicies = { "bRecalculatePathOnBlocked", "bAllowRePathOnInvalidation" }
+local function attemptRecovery(t)
+    t.attempted = true
+    if t.task then t.task.intervened = true end
+end
+
 local function enable(npc, t, now)
     local a = t.activity
     local fields = {}
@@ -123,7 +128,7 @@ local function enable(npc, t, now)
     local edit =
         { activity = a, controller = t.controller, pawn = t.pawn, fields = {}, untilTime = now + 4 }
     npc.routeEdit = edit
-    t.attempted = true
+    attemptRecovery(t)
     telemetry.route(t, "attempted", now, "path policy") --@debug
     for _, field in ipairs(fields) do
         if a[field] == false then
@@ -178,7 +183,7 @@ local function sidestep(t, now)
         local finish, _, _, nav = Access.approach(t, q, now, system)
         if finish and nav and nav:NavigationRaycast(pawn, finish, goal, {}, nil, c) == false then
             telemetry.route(t, "proposed", now, "walking input") --@debug
-            t.attempted = true
+            attemptRecovery(t)
             telemetry.route(t, "attempted", now, "walking input") --@debug
             pawn:AddMovementInput({ X = x, Y = y, Z = 0 }, 1, false)
             local after = pawn:GetPendingMovementInputVector()
@@ -251,7 +256,7 @@ local function refresh(t, now)
         if type(Access.path(t, goal, nil, nil, nil, origin)) ~= "number" then return false end
     end
     telemetry.route(t, "proposed", now, "activity refresh") --@debug
-    t.attempted = true
+    attemptRecovery(t)
     telemetry.route(t, "attempted", now, "activity refresh") --@debug
     local requested = { X = goal.X, Y = goal.Y, Z = goal.Z }
     a:SetLocation(requested, true, { X = radius, Y = radius, Z = half })
