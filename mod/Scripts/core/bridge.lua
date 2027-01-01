@@ -140,8 +140,9 @@ local function readShadow()
         elseif prefix == "K " or prefix == "R " then
             local id, decision, turn, settle, tracking, cone
             if prefix == "K " then
-                id, turn, settle, tracking, cone =
-                    line:match("^K (%d+) (%-?%d+%.?%d*) (%-?%d+%.?%d*) (%-?%d+%.?%d*) (%-?%d+%.?%d*)$")
+                id, turn, settle, tracking, cone = line:match(
+                    "^K (%d+) (%-?%d+%.?%d*) (%-?%d+%.?%d*) (%-?%d+%.?%d*) (%-?%d+%.?%d*)$"
+                )
             else
                 id, decision, turn, settle, tracking =
                     line:match("^R (%d+) (%d+) (%-?%d+%.?%d*) (%-?%d+%.?%d*) (%-?%d+%.?%d*)$")

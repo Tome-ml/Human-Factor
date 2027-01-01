@@ -863,8 +863,12 @@ local function checkPerception()
     local alert = { role = "suspect", id = 41, eligible = true, hesitating = false }
     local cue = { id = 42, witnesses = {}, expression = "flight", episode = 1 }
     local allies = { [202] = true }
-    assert(sight.observeExpressions(replacement, alert, { [202] = cue }, allies, 0, seconds, localPawn))
-    assert(not cue.witnesses[41] and alert.contactSeen and alert.refreshForecast and not alert.probe)
+    assert(
+        sight.observeExpressions(replacement, alert, { [202] = cue }, allies, 0, seconds, localPawn)
+    )
+    assert(
+        not cue.witnesses[41] and alert.contactSeen and alert.refreshForecast and not alert.probe
+    )
     session.settings.controlled = 1
     assert(sight.watchHesitation(alert) ~= "" and alert.probe)
     session.settings = settings

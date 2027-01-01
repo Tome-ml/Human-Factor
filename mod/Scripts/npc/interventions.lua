@@ -321,7 +321,8 @@ local function responseField(npc, object, field, percent, owned, weapon)
             started = life.gameSeconds,
             percent = percent,
             nextChange = life.gameSeconds
-                and life.gameSeconds + (timing and tuning.combatInterval or tuning.responseInterval),
+                and life.gameSeconds
+                    + (timing and tuning.combatInterval or tuning.responseInterval),
             weapon = weapon,
             samples = 0,
             seq = proposal,

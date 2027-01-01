@@ -672,7 +672,9 @@ class CharacterBehavior(unittest.TestCase):
         mind.process(row, 0, 1)
         values = frame_values(frame(mind, 1, 0))
         cost = task_performance(mind, 0, mind.character.emotion_at(0))
-        self.assertAlmostEqual(values["tracking"], -18 * (1 - cost.attention_stability), delta=0.005)
+        self.assertAlmostEqual(
+            values["tracking"], -18 * (1 - cost.attention_stability), delta=0.005
+        )
         self.assertTrue(-3 < values["tracking"] < 0)
         self.assertTrue(0 < values["cone"] < 0.5)
         self.assertEqual(combat_step(values["cone"], 0, 10), values["cone"])

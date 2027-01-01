@@ -76,8 +76,9 @@ Proposal Mind::propose(const Emotion &emotion, double now) const {
         double commitment = stage == "combat" ? resistance : 0;
         proposal.turn = std::clamp(
             100 * (reserve + commitment) - motor * (1 - performance.motor_stability), -20., 17.);
-        proposal.settle = std::clamp(
-            latency * performance.latency_cost - 120 * reserve + reaction * tuning.reaction, -16., 38.);
+        proposal.settle = std::clamp(latency * performance.latency_cost - 120 * reserve +
+                                         reaction * tuning.reaction,
+                                     -16., 38.);
         proposal.tracking = -attention * (1 - performance.attention_stability);
         if (weapon_skill >= 0) {
             double load = .55 * performance.load + .25 * (1 - performance.attention_stability) +
@@ -201,9 +202,8 @@ Proposal Mind::propose(const Emotion &emotion, double now) const {
     proposal.turn = std::clamp(100 * readiness, -20., 17.);
     proposal.settle =
         std::clamp(100 * (-1.6 * readiness + .12 * (uncertainty - .5) * strength), -16., 38.);
-    proposal.tracking =
-        -18 * unit(strength * (.55 * overload + .35 * uncertainty * (1 - practice) +
-                               .1 * emotion.fear - .18 * familiarity));
+    proposal.tracking = -18 * unit(strength * (.55 * overload + .35 * uncertainty * (1 - practice) +
+                                               .1 * emotion.fear - .18 * familiarity));
     return proposal;
 }
 
@@ -221,13 +221,14 @@ void Mind::append_frame(string &out, int actor, double now, const Emotion &emoti
                        proposal.recovery, proposal.face, proposal.blend, proposal.duration,
                        proposal.willingness);
         if (cower)
-            std::format_to(line, "\nM {} {} {} 0 0 {:.2f}", actor, role, proposal.seq, proposal.hold);
+            std::format_to(line, "\nM {} {} {} 0 0 {:.2f}", actor, role, proposal.seq,
+                           proposal.hold);
         std::format_to(line, "\nH {} {} {} {:.2f} {:.2f}", actor, proposal.seq, proposal.pause,
                        proposal.help, proposal.orient);
     }
     if (proposal.combat_timing)
-        std::format_to(line, "\nK {} {:.2f} {:.2f} {:.2f} {:.2f}", actor, proposal.turn, proposal.settle,
-                       proposal.tracking, proposal.cone);
+        std::format_to(line, "\nK {} {:.2f} {:.2f} {:.2f} {:.2f}", actor, proposal.turn,
+                       proposal.settle, proposal.tracking, proposal.cone);
     else if (role != "civilian")
         std::format_to(line, "\nR {} {} {:.2f} {:.2f} {:.2f}", actor, proposal.seq, proposal.turn,
                        proposal.settle, proposal.tracking);

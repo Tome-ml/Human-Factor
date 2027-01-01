@@ -1631,7 +1631,9 @@ do
     clear(suspect)
     target.GetRequiredTrackingTime = function() return 0.1352 end
     apply()
-    assert(target.RequiredTimeTrackingTarget == 0.1352 and suspect.retired.RequiredTimeTrackingTarget)
+    assert(
+        target.RequiredTimeTrackingTarget == 0.1352 and suspect.retired.RequiredTimeTrackingTarget
+    )
     clear(suspect)
 end
 local c, p, s = combatant(4)
