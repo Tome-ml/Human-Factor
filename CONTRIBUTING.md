@@ -175,3 +175,9 @@ since the last published stable version. For merged pull requests, the title bec
 the entry. Describe the player-facing change in the subject. Use `Research:` or
 `BREAKING CHANGE:` on separate lines in the commit body for study changes or
 required upgrade steps.
+
+To replace the accumulated subjects with player-facing notes, start a first-parent
+commit body with `Release notes v0.2.1..v0.3.0`, using the previous and upcoming tags.
+Use `##` headings from [the release script](.github/release_notes.py) and put each
+`- ` bullet on one line. The workflow checks the published revision before using
+the notes. Later commits still contribute their own changes.

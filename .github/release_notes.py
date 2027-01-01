@@ -7,7 +7,7 @@ import re
 import subprocess
 import sys
 
-SECTIONS = ("Added", "Changed", "Fixed", "Research", "Breaking Changes")
+SECTIONS = ("Added", "Changed", "Fixed", "Research", "Breaking Changes", "Upgrade")
 PREFIX = re.compile(
     r"(feat(?:ure)?|fix(?:ed|es)?|bugfix|hotfix|added|changed|research|breaking(?:[ -]change)?|"
     r"chore|style|format|docs?|tests?|ci|build|perf|refactor|[\w-]+(?=[(!]))"
@@ -43,13 +43,32 @@ def entry(line):
     return section, text
 
 
-def notes(log):
+def notes(log, review=None):
     entries = {}
-    for message in log.split("\0"):
+    pending = []
+    # Only the latest matching review and commits after it belong in the release
+    for message in reversed(log.split("\0")):
         lines = message.strip().splitlines()
         if not lines or lines[0].startswith(("fixup! ", "squash! ", "amend! ")):
             continue
-        title, *body = lines
+        if not review or lines[1:3] != ["", review]:
+            pending.append(lines)
+            continue
+        section = None
+        for line in lines[3:]:
+            if not line:
+                continue
+            if line.startswith("## ") and line[3:] in SECTIONS:
+                section = line[3:]
+                continue
+            if not section or not line.startswith("- ") or not line[2:].strip():
+                raise ValueError(f"Invalid bullet or heading in {review}")
+            text = line[2:]
+            entries[text.casefold()] = section, text
+        if not entries:
+            raise ValueError(f"Missing bullets in {review}")
+        break
+    for title, *body in reversed(pending):
         if title.startswith("Merge pull request "):
             title = next((line.strip() for line in body if line.strip()), "")
             if re.match(r"(?i)(co-authored-by|signed-off-by):", title):
@@ -89,6 +108,7 @@ def release_notes(tag, head, pages):
     stable = [r for page in pages for r in page if not r["draft"] and not r["prerelease"]]
     previous = max(stable, key=lambda r: version(r["tag_name"]), default=None)
     span = head
+    review = None
     if previous:
         last = previous["tag_name"]
         if version(last) >= version(tag):
@@ -98,7 +118,8 @@ def release_notes(tag, head, pages):
         if base != previous["target_commitish"] or base not in lineage:
             raise ValueError(f"Check the published revision and first-parent history for {last}")
         span = f"{base}..{head}"
-    body = notes(git("log", "--first-parent", "--reverse", "-z", "--format=%B", span))
+        review = f"Release notes {last}..{tag}"
+    body = notes(git("log", "--first-parent", "--reverse", "-z", "--format=%B", span), review)
     if body:
         return body
     repo = os.environ["GITHUB_REPOSITORY"]
