@@ -15,6 +15,7 @@ RESPONSE_FIELDS = {
     "LastKnownTrackingTime",
     "CallForHelpCoolDownDuration",
     "HFShotConeScale",
+    "CoverLandmarkEvaluationCooldown",
 }
 ATTEMPTS = {
     "reactionAttempt": ("reactionProposal", ("face", "morale", "CivilianCowerActivityDuration")),
@@ -607,7 +608,7 @@ def effects(rows, behavior):
                 ):
                     table[name]["proposed"] += 1
     for name, cells in table.items():
-        if not sampled or name == "MaxAcceleration":
+        if not sampled or name not in CHANNELS or name == "MaxAcceleration":
             cells["proposed"] = None
         counts = behavior.systems[name]
         for key in ("attempted", "confirmed", "persisted", "rejected"):

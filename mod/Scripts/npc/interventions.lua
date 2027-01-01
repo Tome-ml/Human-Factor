@@ -9,6 +9,7 @@ local readFloat = restoration.readFloat
 local metrics = telemetry.metrics
 local edits = restoration.edits
 local cone = "HFShotConeScale"
+local cover = "CoverLandmarkEvaluationCooldown"
 local bound
 
 local function bindCone()
@@ -18,7 +19,7 @@ local function bindCone()
     if not class or (class.IsValid and not class:IsValid()) then return end
     local anchor
     class:ForEachProperty(function(prop)
-        if prop:GetFName():ToString() == "CoverLandmarkEvaluationCooldown" then
+        if prop:GetFName():ToString() == cover then
             anchor = prop:GetOffset_Internal()
             return true
         end
@@ -90,6 +91,7 @@ end
 
 local function clearResponse(npc, only)
     if not only or only == cone then npc.movingAt = nil end
+    if not only or only == cover then npc.coverSample = nil end
     local changes = edits.responses[npc]
     if not changes or (only and not changes[only]) then return end
     for field, change in pairs(changes) do
@@ -189,7 +191,11 @@ local function recoverResponse(controller, pawn, npc)
     restore(pawn, pawnKey, "TurnDegreesPerSecond")
     if npc.role == "suspect" then
         local combat = helpers.attempt(combatOwner, controller, pawn)
-        if combat then restore(combat, helpers.pawnKey(combat), cone) end
+        if combat then
+            local key = helpers.pawnKey(combat)
+            restore(combat, key, cone)
+            restore(combat, key, cover)
+        end
     end
     local target = helpers.attempt(targeting, controller)
     if target then
@@ -454,6 +460,54 @@ local function handlingFraction(controller, pawn, npc, weapon, target)
     return fraction
 end
 
+local function reconsiderCover(controller, pawn, npc, combat, owned)
+    local factor, now = npc.shadow.factor, life.gameSeconds
+    if
+        not factor
+        or not now
+        or npc.retired[cover]
+        or pawn.bIsMoving ~= false
+        or not helpers.same(controller.CurrentActivity, combat)
+        or controller:GetActivityQueueCount() ~= 0
+    then
+        return false
+    end
+    local landmark, move = pawn.CurrentCoverLandmarkInUse, combat.CombatMoveActivity
+    if landmark and landmark:IsValid() then return false end
+    if move and move:IsValid() and move:GetActivityStatus() == 2 then return false end
+    local suppressed = helpers.finite(pawn.SuppressionAmount) and pawn.SuppressionAmount > 0
+    local fired = npc.inSight
+        and pawn.bHasEverShot == true
+        and helpers.finite(pawn.TimeSinceLastShot)
+        and pawn.TimeSinceLastShot >= 0
+        and pawn.TimeSinceLastShot <= 2
+    if not suppressed and not fired then return false end
+    local hard = combat.HardCoverCombatMove
+    if
+        not hard
+        or not hard:IsValid()
+        or hard:HasAnyFlags(helpers.templates)
+        or not helpers.same(hard.OwningCombatActivity, combat)
+    then
+        return false
+    end
+    -- Require a stable setting across polls before changing the evaluation interval
+    if not (edits.responses[npc] and edits.responses[npc][cover]) then
+        local seconds = combat[cover]
+        if not helpers.finite(seconds) or seconds < 0.1 or seconds > 30 then return false end
+        local sample = npc.coverSample
+        if not sample or not helpers.same(sample.combat, combat) then
+            npc.coverSample = { combat = combat, seconds = seconds, started = now }
+            return true
+        end
+        if sample.seconds ~= seconds or now - sample.started > 1 then return false end
+        if now - sample.started < 0.25 then return true end
+        npc.coverSample = nil
+    end
+    responseField(npc, combat, cover, -18 * (1 - factor), owned)
+    return true
+end
+
 local function aim(controller, pawn, npc, percent, target)
     local prior = edits.responses[npc] and edits.responses[npc][cone]
     if not percent or npc.protected then return "no verified skill" end
@@ -499,6 +553,9 @@ local function aim(controller, pawn, npc, percent, target)
     percent = percent + (tuning.maxCone - percent) * fraction
     responseField(npc, combat, cone, percent, owned, weapon, fraction)
     if npc.retired[cone] then return "write rejected" end
+    if not helpers.attempt(reconsiderCover, controller, pawn, npc, combat, owned) then
+        clearResponse(npc, cover)
+    end
     return false
 end
 
@@ -578,7 +635,10 @@ local function responsiveness(controller, pawn, npc)
     local target = npc.role ~= "civilian" and helpers.attempt(targeting, controller)
     if state.combatTiming then
         local reason = helpers.attempt(aim, controller, pawn, npc, state.cone, target)
-        if reason ~= false then clearResponse(npc, cone) end
+        if reason ~= false then
+            clearResponse(npc, cone)
+            clearResponse(npc, cover)
+        end
         --@debug
         if HFHealth and reason ~= false and not npc.retired[cone] then
             npc.coneReason = reason or "binding error"
@@ -586,6 +646,7 @@ local function responsiveness(controller, pawn, npc)
         --@end
     else
         clearResponse(npc, cone)
+        clearResponse(npc, cover)
     end
     local help = npc.helpAction
     if

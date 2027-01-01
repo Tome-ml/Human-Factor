@@ -77,6 +77,7 @@ local function action(value)
             :gsub("CallForHelpCoolDownDuration", "Help cooldown")
             :gsub("FocusTurnSpeed", "Focus turn")
             :gsub("HFShotConeScale", "Aim cone")
+            :gsub("CoverLandmarkEvaluationCooldown", "Cover interval")
             :gsub("MaxWalkSpeed", "Walk speed")
     )
 end
@@ -390,6 +391,7 @@ local responseFields = {
     "RequiredTimeTrackingTarget",
     "LastKnownTrackingTime",
     "HFShotConeScale",
+    "CoverLandmarkEvaluationCooldown",
     "CallForHelpCoolDownDuration",
 }
 

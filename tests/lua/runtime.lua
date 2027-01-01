@@ -269,6 +269,37 @@ if scenario == "combat" then
         poll()
     end
     poll(1.6)
+    local hard = mock(31)
+    hard.OwningCombatActivity = a
+    a.HardCoverCombatMove, a.CoverLandmarkEvaluationCooldown = hard, 2
+    c.GetActivityQueueCount = function() return 0 end
+    suspect.shadow.factor = 0.25
+    poll(1.6)
+    poll(1.6)
+    assert(a.CoverLandmarkEvaluationCooldown == 2)
+    c.CurrentActivity, a.CombatMoveActivity = a, nil
+    poll(1.6)
+    assert(a.CoverLandmarkEvaluationCooldown == 2)
+    poll(1.6)
+    assert(math.abs(a.CoverLandmarkEvaluationCooldown - 1.88) < 1e-5)
+    p.CurrentCoverLandmarkInUse = mock(32)
+    poll(1.6)
+    assert(a.CoverLandmarkEvaluationCooldown == 2)
+    p.CurrentCoverLandmarkInUse = nil
+    c.GetActivityQueueCount = function() return 1 end
+    poll(1.6)
+    poll(1.6)
+    assert(a.CoverLandmarkEvaluationCooldown == 2)
+    c.GetActivityQueueCount = function() return 0 end
+    suspect.inSight, p.SuppressionAmount, p.TimeSinceLastShot = true, 0, 0.5
+    poll(1.6)
+    poll(1.6)
+    assert(a.CoverLandmarkEvaluationCooldown < 2)
+    a.CoverLandmarkEvaluationCooldown = 1.5
+    poll(1.6)
+    assert(suspect.retired.CoverLandmarkEvaluationCooldown)
+    assert(a.CoverLandmarkEvaluationCooldown == 1.5)
+    c.CurrentActivity, a.CombatMoveActivity = move, move
     suspect.shadow.cone = nil
     poll(1)
     c.TargetingComponent, session.sightCache, p.SuppressionAmount = nil, nil, 0

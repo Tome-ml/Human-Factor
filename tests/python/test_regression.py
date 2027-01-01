@@ -325,9 +325,11 @@ class Recording(unittest.TestCase):
 
     def test_temporary_edits(self):
         events = []
+        cover = "CoverLandmarkEvaluationCooldown"
         for kind, action, field in (
             ("pace", "pace", "MaxWalkSpeed"),
             ("response", "FocusTurnSpeed", "FocusTurnSpeed"),
+            ("response", cover, cover),
             ("reaction", "cowerDuration", "CivilianCowerActivityDuration"),
         ):
             seq = len(events) + 1
@@ -362,8 +364,8 @@ class Recording(unittest.TestCase):
         self.trace(*events)
         report = self.report(exit_code=0)
         self.assertFalse(report["issues"])
-        self.assertEqual(report["execution"]["restored"], 3)
-        self.assertEqual(report["execution"]["persisted"], 2)
+        self.assertEqual(report["execution"]["restored"], 4)
+        self.assertEqual(report["execution"]["persisted"], 3)
         self.assertEqual(report["observations"]["unclosed temporary edits"], 0)
 
     def test_scaled_morale_requires_a_matching_later_reading(self):
