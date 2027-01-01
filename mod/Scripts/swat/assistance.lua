@@ -181,7 +181,11 @@ function Assistance:observeOwner(job, t, officer, now)
                 .. api.number(range)
         )
     end
-    if now - t.since >= 120 or now - t.assigned - (t.suspended or 0) >= 180 then
+    if
+        status == "obstructed" and t.blockedUntil and now >= t.blockedUntil
+        or now - t.since >= 120
+        or now - t.assigned - (t.suspended or 0) >= 180
+    then
         self:defer(job, t.obstructed and "obstructed" or "progress unknown", now, not t.external)
     else
         self.tasks:state(t, "active", status)
@@ -191,7 +195,7 @@ end
 function Assistance:observe(job, team, reserved, now, address)
     local t, actor, api = job.task, job.actor, self.api
     if not api.attempt(api.inWorld, actor, address) or api.attempt(api.key, actor) ~= t.key then
-        return self:defer(job, "invalid destination", now, false)
+        return self:defer(job, "invalid destination", now, not t.external)
     end
     local officer = reserved[actor:GetAddress()]
     local owner = type(officer) == "table" and officer.kind == t.kind and officer or nil
@@ -231,7 +235,7 @@ function Assistance:observe(job, team, reserved, now, address)
         release(job, now)
         api.notify("Local task verified / " .. t.kind) --@debug
     elseif done ~= false then
-        self:defer(job, "outcome unavailable", now, false)
+        self:defer(job, "outcome unavailable", now, not t.external)
     elseif owner then
         self:observeOwner(job, t, owner, now)
     elseif officer then
@@ -239,7 +243,7 @@ function Assistance:observe(job, team, reserved, now, address)
         job.released = nil
         phase(api, job, "reserved")
         if now - t.assigned - (t.suspended or 0) > 120 then
-            self:defer(job, "reservation unresolved", now, false)
+            self:defer(job, "reservation unresolved", now, not t.external)
         end
     elseif not t.owner then
         if now - t.assigned - (t.suspended or 0) >= 9 then
@@ -390,11 +394,13 @@ end
 function Assistance:dispatch(job, pair, now, address, learned, frame)
     local api, actor, t, o = self.api, pair.actor, pair.task, pair.officer
     if
-        not api.inWorld(actor, address)
-        or api.key(actor) ~= t.key
+        not api.attempt(api.inWorld, actor, address)
+        or api.attempt(api.key, actor) ~= t.key
         or api.attempt(Tasks.available, api, actor) ~= t.kind
         or api.attempt(Tasks.done, api, t.kind, actor) ~= false
     then
+        t.ready = now + 4
+        self.tasks:delay(t, "target changed")
         return
     end
     local visible = api.attempt(api.sight, o.controller, o.npc)
@@ -406,6 +412,8 @@ function Assistance:dispatch(job, pair, now, address, learned, frame)
         end
     end
     if not seen or o.disabled or o.kind or t.reserved or not Tasks.ready(t, o, now) then
+        Tasks.pause(pair, now)
+        self.tasks:delay(t, "selection changed")
         return
     end
     local side = o.side
@@ -419,6 +427,8 @@ function Assistance:dispatch(job, pair, now, address, learned, frame)
         or api.combat(o.controller, o.pawn) ~= false
         or job.manager:CanGiveActivityToSWAT(o.pawn, side) ~= true
     then
+        Tasks.pause(pair, now)
+        self.tasks:delay(t, "officer unavailable")
         return
     end
     local ready, reason = api.ready(job, address, side)
@@ -426,15 +436,23 @@ function Assistance:dispatch(job, pair, now, address, learned, frame)
     local method = methods[t.kind]
     if not api.attempt(function() return job.manager[method] end) then
         job.unsupported[t.kind] = true
+        t.ready = now + 4
         if api.status then api.status(t.kind .. " command unavailable", true) end
         api.emit("adminCapabilityUnavailable", t.fields)
-        self.tasks:state(t, "deferred", "command unavailable")
+        self.tasks:delay(t, "command unavailable")
         return
     end
     if not ownsJob(self, job) then return "cancelled" end
     job.recovery = t.previous and "retry" or nil --@debug
     if t.previous then api.emit("adminResumed", t.fields .. ",\"orderSeq\":" .. t.previous) end
-    t.tries, t.assigned, t.since, t.handoff = t.tries + 1, now, now, nil
+    -- Native requests target a fireteam. Only an untried side can exceed the retry limit
+    if t.tries == 0 and job.automatic then
+        t.alternate = 3 - side
+    elseif side == t.alternate then
+        t.alternate = nil
+    end
+    t.external, t.handoff = nil, nil
+    t.tries, t.assigned, t.since = t.tries + 1, now, now
     t.suspended, t.dispatched, t.side = nil, nil, side
     job.actor, job.task = actor, t
     if o.support and t.kind == "collect" then job.follow = {} end

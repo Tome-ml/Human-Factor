@@ -332,7 +332,8 @@ function Crew.scan(api, job, seen, address, now)
                 pawn = pawn,
                 controller = entry.controller,
                 selected = selected,
-                disabled = Crew.unavailable(entry),
+                disabled = Crew.unavailable(entry)
+                    or not api.attempt(api.possesses, entry.controller, pawn),
                 work = npc.work,
                 activity = activity,
                 kind = kind,

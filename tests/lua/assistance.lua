@@ -2573,6 +2573,98 @@ do
     end
     Access.route = route
 end
+do
+    local route = Access.route
+    Access.route = function(o, target) return o.pawn:GetDistanceTo(target) end
+    for _, cause in ipairs({ "rejected", "blocked", "missing", "never started", "downed" }) do
+        local first, peer = officer(1, 0), officer(2, 50)
+        local roster = { first, peer, seen[3] }
+        local index, requests, verified, retries = 0, 0, 0, 0
+        local auto = Assistance.new(setmetatable({
+            emit = function(name)
+                index = index + 1
+                if name == "adminVerified" then verified = verified + 1 end
+                if name == "adminResumed" then retries = retries + 1 end
+                return index
+            end,
+            teams = { "red", "blue" },
+            sight = function() return { person } end,
+        }, { __index = api }))
+        local commands = setmetatable({
+            GiveRestrainCommand = function()
+                requests = requests + 1
+                return cause ~= "rejected" or requests > 4
+            end,
+        }, { __index = manager })
+        local function begin(side)
+            return auto:start({
+                team = side,
+                manager = commands,
+                automatic = true,
+                settings = { redTeam = 1, blueTeam = 1 },
+            })
+        end
+        local job = begin(1)
+        local function poll(t)
+            local ended = auto:step(roster, 1, t, {}, { seq = index })
+            if ended then auto:stop(ended) end
+            return ended
+        end
+        poll(0)
+        assert(requests == 1 and verified == 0)
+        local location = person.K2_GetActorLocation
+        local resume
+        if cause == "rejected" then
+            for t = 1, 100 do
+                if not auto.job then job = begin(1) end
+                poll(t)
+            end
+            assert(requests == 3 and not job.task)
+            auto:stop("finished")
+            peer.controller.GetTeam = function() return 2 end
+            job = begin(2)
+            poll(101)
+            assert(requests == 4 and not job.task)
+            poll(180)
+            assert(requests == 4)
+            person.K2_GetActorLocation = pawn(3, 450).K2_GetActorLocation
+            job = begin(2)
+            resume = 182
+        elseif cause == "blocked" then
+            local active = own(first, person)
+            first.npc.work = "stalled"
+            for t = 1, 36 do poll(t) end
+            assert(not job.task and first.controller.CurrentActivity == active and requests == 1)
+            first.controller.CurrentActivity = nil
+            resume = 38
+        elseif cause == "missing" then
+            person.lost = true
+            poll(1)
+            person.lost = nil
+            resume = 9
+        elseif cause == "downed" then
+            own(first, person)
+            poll(1)
+            first.stage, first.npc.condition = "combat", { unavailable = true }
+            poll(2)
+            first.controller.CurrentActivity = nil
+            resume = 10
+        else
+            for t = 1, 16 do poll(t) end
+            resume = 18
+        end
+        assert(not job.task and verified == 0)
+        poll(resume)
+        assert(job.task and requests == retries + 1 and retries > 0)
+        own(peer, person)
+        poll(resume + 1)
+        assert(job.task.owner == 2 and verified == 0)
+        person.IsArrested = yes
+        assert(poll(resume + 2) == "verified" and verified == 1 and auto.tasks.remaining == 0)
+        person.IsArrested, person.K2_GetActorLocation = no, location
+    end
+    Access.route = route
+end
 local system = Assistance.new(api)
 local job = start(system)
 local function tick(t)

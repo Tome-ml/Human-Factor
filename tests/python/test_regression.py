@@ -753,6 +753,18 @@ class Recording(unittest.TestCase):
         self.assertNotIn("adminForecast", trace)
         self.assertNotIn("adminOutcome", trace)
 
+    def test_native_rejection_does_not_imply_an_officer_failed(self):
+        target = dict(kind="report", targetId=1)
+        self.trace(
+            event("adminOrder", 1, doneBefore=False, **target),
+            event("adminDispatchFailed", 2, orderSeq=1, **target),
+            event("adminUnverified", 3, orderSeq=1, reason="dispatch failed", **target),
+        )
+        result = self.report(exit_code=0)
+        self.assertFalse(result["issues"])
+        self.assertEqual(result["administration"]["rejected requests"], 1)
+        self.assertEqual(result["administration"]["verified targets"], 0)
+
     def test_undispatched_order(self):
         self.trace(
             event("adminOrder", 1, kind="report", targetId=1, doneBefore=False),

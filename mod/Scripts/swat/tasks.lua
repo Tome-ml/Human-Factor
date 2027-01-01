@@ -90,40 +90,45 @@ end
 function Tasks:discover(kind, key, cell, now, reserved)
     local identity = kind .. "/" .. key
     local t = self.entries[identity]
-    -- Commands can stay queued without an owner
-    if
-        t
-        and (t.state == "cancelled" or t.state == "expired")
-        and not reserved
-        and not t.external
-        and t.tries < 3
-        and t.failures < 2
-        and t.reason ~= "no longer eligible"
-        and t.reason ~= "player cancelled"
-    then
-        t.closed, t.ready = nil, now + 4
-        self.remaining = self.remaining + 1
-        self:state(t, "deferred", "checking previous assignment")
-    end
-    if t and not t.closed then
-        t.seen = now
-        if cell and t.cell and t.cell ~= cell then
-            t.approach, t.blockedUntil, t.partial, t.stages = nil, nil, nil, nil
+    if t then
+        if t.state == "completed" or t.reason == "player cancelled" or t.reason == "no longer eligible" then
+            return
         end
-        t.cell = cell or t.cell
+        if t.order then
+            t.seen = now
+            return t
+        end
+        if t.closed and reserved then return end
+        local moved = cell and t.cell and t.cell ~= cell
+        local rediscovered = t.state == "expired"
+        if moved or rediscovered then
+            t.approach, t.blockedUntil, t.partial, t.stages = nil, nil, nil, nil
+            t.failures = 0
+            if t.state == "unavailable" or rediscovered then
+                t.tries, t.external, t.alternate = 0, nil, nil
+                if not t.closed then self:state(t, "deferred", "destination changed") end
+            end
+        end
+        if t.closed then
+            -- A queued native command can outlive our observation
+            if t.external or t.tries >= 3 or t.failures >= 2 then return end
+            t.closed, t.ready = nil, math.max(t.ready, now + 4)
+            self.remaining = self.remaining + 1
+            self:state(t, "deferred", "checking previous assignment")
+        end
+        t.seen, t.cell = now, cell or t.cell
         if t.blockedUntil and now >= t.blockedUntil then
             t.approach, t.blockedUntil = nil, nil
         end
         return t
     end
-    if t and (t.state ~= "expired" or t.tries > 0) then return end
-    if not t and self.size >= 96 then
+    if self.size >= 96 then
         local oldest
         for _, item in pairs(self.entries) do
             -- Eviction can duplicate pending commands
             if
                 item.closed
-                and (item.tries == 0 or item.state == "completed")
+                and (item.tries == 0 or item.state == "completed" or item.dispatched == false)
                 and (
                     not oldest
                     or item.seen < oldest.seen
@@ -137,7 +142,7 @@ function Tasks:discover(kind, key, cell, now, reserved)
         self.entries[oldest.identity] = nil
         self.size = self.size - 1
     end
-    if not t then self.size = self.size + 1 end
+    self.size = self.size + 1
     self.remaining = self.remaining + 1
     local id = self.emit(
         "adminDiscovered",
@@ -250,6 +255,7 @@ function Tasks:interrupt(t, reason, now, retry)
     )
     t.ready = (reason == "obstructed" and t.obstructed or now) + 4 * 2 ^ t.tries
     Tasks.release(t)
+    if not retry then t.alternate = nil end
     if not retry or t.tries >= 3 or t.failures >= 2 then
         self:state(t, "unavailable", reason)
     else
@@ -283,9 +289,19 @@ end
 function Tasks.ready(t, officer, now)
     return not t.closed
         and not t.order
-        and t.state ~= "unavailable"
+        and (t.state ~= "unavailable" or t.alternate and t.alternate == officer.side)
         and now >= t.ready
         and (not t.partial or (t.partial[officer.id] or 0) <= now)
+end
+
+function Tasks:delay(task, reason)
+    self:state(task, task.state == "unavailable" and "unavailable" or "deferred", reason)
+end
+
+function Tasks.pause(pair, now)
+    local task = pair.task
+    task.partial = task.partial or {}
+    task.partial[pair.officer.id] = now + 4
 end
 
 function Tasks:select(job, options, preference, now)
@@ -313,8 +329,7 @@ function Tasks:select(job, options, preference, now)
                 )
             end
             if not job.automatic then return pair, both, learned end
-            task.partial = task.partial or {}
-            task.partial[pair.officer.id] = now + 4
+            Tasks.pause(pair, now)
         elseif
             type(length) == "number"
             and (not job.automatic or length <= (pair.limit or Crew.localRange))
@@ -337,8 +352,7 @@ function Tasks:select(job, options, preference, now)
             then
                 job.detour = pair
             end
-            task.partial = task.partial or {}
-            task.partial[pair.officer.id] = now + 4
+            Tasks.pause(pair, now)
             local reason = type(length) == "string" and length or "long detour"
             self.emit(
                 "adminRouteDeferred",
