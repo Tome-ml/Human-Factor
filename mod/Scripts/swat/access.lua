@@ -65,7 +65,7 @@ local function endpoint(path, segment)
 end
 
 local nativeFunction = 0x400
-function Access.signature(name, expected)
+function Access.signature(name, expected, typesOnly)
     local fn = StaticFindObject("/Script/ReadyOrNot." .. name)
     if not fn or not fn:IsValid() or fn:GetFunctionFlags() & nativeFunction == 0 then
         return false
@@ -82,7 +82,7 @@ function Access.signature(name, expected)
         elseif p:IsA(PropertyTypes.BoolProperty) then
             kind = "bool"
         end
-        fields[#fields + 1] = p:GetFName():ToString() .. ":" .. kind
+        fields[#fields + 1] = typesOnly and kind or p:GetFName():ToString() .. ":" .. kind
     end)
     return table.concat(fields, " ") == expected
 end
@@ -136,7 +136,8 @@ end
 
 function Access.route(officer, target, goal, now)
     local destination = target:K2_GetActorLocation()
-    if target:IsA("/Script/ReadyOrNot.CyberneticCharacter") then
+    if target:IsA("/Script/ReadyOrNot.CyberneticCharacter")
+        or target:IsA("/Script/ReadyOrNot.ReadyOrNotCharacter") then
         destination = feet(target, destination)
     end
     return Access.path(officer, destination, goal, now)

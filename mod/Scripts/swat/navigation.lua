@@ -104,6 +104,7 @@ local function assignment(npc)
         and not job.suspended
         and not task.external
         and not task.handoff
+        and not (job.follow and job.follow.sent)
         and task.order
     then
         return task

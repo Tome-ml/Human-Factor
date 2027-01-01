@@ -103,6 +103,7 @@ local function coordinator()
             ready = adminReady,
             approach = approach.choose,
             dispatched = approach.dispatched,
+            recall = approach.recall,
             attempt = helpers.attempt,
             key = helpers.pawnKey,
             number = helpers.number,

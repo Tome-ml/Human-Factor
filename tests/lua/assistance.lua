@@ -105,7 +105,9 @@ if scenario == "navigation" then
                     end
                     visit({
                         GetFName = function() return label(name) end,
-                        IsA = function(_, typ) return kind == typ end,
+                        IsA = function(_, typ)
+                            return kind == typ or kind == "EFallInPattern" and typ == "ETeamType"
+                        end,
                         GetStruct = ref,
                         GetPropertyClass = ref,
                         GetEnum = ref,
@@ -1502,6 +1504,130 @@ if scenario == "navigation" then
             nil, 1, lookup
     end
     checkGoldDispatch()
+    local function checkRecall()
+        local method = "/Script/ReadyOrNot.SWATManager:GiveFallInCommand"
+        local distance, active = player.GetDistanceTo, c.IsActivelyMovingOnPath
+        local locate, classify = player.K2_GetActorLocation, player.IsA
+        local query, pickup = nav.FindPathToLocationSynchronously, manager.GiveCollectEvidenceCommand
+        local leader, roster, class = manager.SquadLeader, manager.SwatAI, manager.IsA
+        local separation, recalls, dispatched, routes = 100, 0, 0, 0
+        local blocked, collecting = true, setmetatable(object(80), { __index = a })
+        collecting.EvidenceItem, collecting.GetProgressState = item, zero
+        collecting.GetActiveStateID, collecting.IsProgressActivity = zero, no
+        collecting.GetOwningController, collecting.GetCharacter = returns(c), returns(pawn)
+        collecting.IsActivityComplete, collecting.HasReachedLocation = no, no
+        c.GetCollectEvidenceActivity = returns(collecting)
+        manager.IsA, manager.SquadLeader = yes, player
+        manager.SwatAI = { pawn, ForEach = function(_, visit) visit(1, { get = returns(pawn) }) end }
+        manager.GiveCollectEvidenceCommand = function(_, target, side)
+            assert(target == item and side == 1)
+            dispatched = dispatched + 1
+        end
+        manager.GiveFallInCommand = function(_, side, pattern)
+            assert(side == 1 and pattern == 2)
+            recalls = recalls + 1
+        end
+        functions[method] = signature("Team:ETeamType Pattern:EFallInPattern")
+        player.IsA = no
+        player.GetDistanceTo = function() return separation end
+        player.K2_GetActorLocation = function() return { X = separation, Y = 0, Z = 0 } end
+        nav.FindPathToLocationSynchronously = function(_, _, _, goal)
+            local path = route(goal)
+            if goal.Y == 0 then
+                routes = routes + 1
+                path.IsPartial = returns(blocked)
+            end
+            return path
+        end
+        api.key, api.sight = returns("pickup"), returns({ item })
+        at, destination, member.work = { X = 0, Y = 0, Z = 90 }, nil, nil
+        session.settings.redTeam = 0
+        orders.intents[1] = { name = "FallIn_Diamond", frame = 19 }
+        member.formedAfter = 19
+        item.EvidenceComponent.IsEvidenceCollected = no
+        local job = system:start({
+            team = 1,
+            manager = manager,
+            automatic = true,
+            settings = session.settings,
+        })
+        orders.sweep = job
+        local function poll(now) return system:step({ [2] = entry }, 0, now, player, frame) end
+        poll(310)
+        local task = assert(job.task)
+        assert(job.follow and dispatched == 1 and not task.owner)
+        c.CurrentActivity, c.IsActivelyMovingOnPath, c.GetMoveStatus = collecting, yes, returns(3)
+        member.work = "working"
+        separation = 900
+        poll(311)
+        poll(312)
+        separation = 300
+        poll(313)
+        assert(task.owner == 2 and routes == 0)
+        for now = 314, 317 do
+            separation = 1100 - (now - 314) * 50
+            poll(now)
+        end
+        assert(routes == 0)
+        entry.stage = "combat"
+        poll(318)
+        poll(319)
+        entry.stage = "calm"
+        poll(320)
+        poll(321)
+        assert(routes == 0)
+        poll(322)
+        assert(routes == 1 and recalls == 0)
+        blocked = false
+        following.PendingDoor = object(88)
+        for now = 323, 326 do poll(now) end
+        following.PendingDoor = nil
+        pawn.IsFullBodyMontagePlaying = yes
+        for now = 327, 330 do poll(now) end
+        pawn.IsFullBodyMontagePlaying = no
+        collecting.IsProgressActivity = yes
+        for now = 331, 334 do poll(now) end
+        collecting.IsProgressActivity = no
+        orders.intents[1].name = "Hold"
+        for now = 335, 338 do poll(now) end
+        orders.intents[1].name = "FallIn_Diamond"
+        assert(routes == 1 and recalls == 0)
+        separation = 200
+        poll(339)
+        separation = 950
+        poll(340)
+        poll(341)
+        assert(recalls == 0)
+        poll(342)
+        assert(recalls == 1 and routes == 2 and job.follow.sent)
+        for now = 343, 347 do poll(now) end
+        assert(recalls == 1 and dispatched == 1 and job.completed == 0 and task.order)
+        c.CurrentActivity, c.IsActivelyMovingOnPath = a, active
+        c.GetMoveStatus = function() return destination and 3 or 0 end
+        member.work = nil
+        poll(348)
+        poll(350)
+        assert(job.task == task and job.completed == 0)
+        poll(351)
+        assert(not job.task and task.reason == "regrouping" and not task.closed)
+        separation = 100
+        for now = 352, 358 do poll(now) end
+        assert(dispatched == 1)
+        poll(359)
+        poll(360)
+        assert(job.task == task and dispatched == 2 and job.completed == 0)
+        item.EvidenceComponent.IsEvidenceCollected = yes
+        assert(poll(361) == "verified" and job.completed == 1)
+        system:stop("verified")
+        orders.sweep, orders.intents[1], orders.returning[1], member.formedAfter = nil, nil, nil, nil
+        session.settings.redTeam = 2
+        c.GetCollectEvidenceActivity, player.GetDistanceTo, functions[method] = none, distance, nil
+        player.K2_GetActorLocation, player.IsA = locate, classify
+        nav.FindPathToLocationSynchronously, manager.GiveCollectEvidenceCommand = query, pickup
+        manager.SquadLeader, manager.SwatAI, manager.IsA = leader, roster, class
+        manager.GiveFallInCommand = nil
+    end
+    checkRecall()
     local function checkRecommendations()
         local person = object(61)
         person.HasAnyFlags, person.IsA =

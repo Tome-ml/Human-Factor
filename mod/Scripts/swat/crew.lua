@@ -6,6 +6,7 @@ Crew.near = 350
 Crew.localRange = 650
 Crew.moving = 180
 Crew.settle = 1.5
+Crew.separation = 2
 
 function Crew.role(settings, side)
     if not settings or settings.enabled == 0 then return "Directed" end

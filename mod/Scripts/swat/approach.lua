@@ -13,7 +13,7 @@ local function range(a, b)
     return math.sqrt((a.X - b.X) ^ 2 + (a.Y - b.Y) ^ 2)
 end
 
-local function live(entry, manager, side)
+local function live(entry, manager, side, collection)
     local controller, pawn = entry.controller, entry.pawn
     if
         entry.npc.officerKind ~= "squad"
@@ -39,7 +39,8 @@ local function live(entry, manager, side)
         return false
     end
     local activity, path = controller.CurrentActivity, controller:GetPathFollowingComponent()
-    return helpers.fallingIn(activity, controller, pawn)
+    return (collection and helpers.same(collection, activity)
+            or not collection and helpers.fallingIn(activity, controller, pawn))
         and pawn.bIsPairedInteractionPlaying == false
         and pawn:IsFullBodyMontagePlaying() == false
         and pawn:IsPlayingRootMotionFromMontage() == false
@@ -47,6 +48,83 @@ local function live(entry, manager, side)
         and helpers.same(path:GetOwner(), controller)
         and path:IsA("/Script/ReadyOrNot.ReadyOrNotPathFollowingComp")
         and not (path.PendingDoor and path.PendingDoor:IsValid())
+end
+
+local patterns = { FallIn = 0, FallIn_Snake = 0, FallIn_HalfSnake = 1, FallIn_Diamond = 2, FallIn_Flock = 3 }
+
+local function recall(job, officer, player, now)
+    local manager, side = job.manager, officer.side
+    local intent = orders.intents[side]
+    local activity, c = officer.activity, officer.controller
+    if
+        not orders.sweep or orders.sweep ~= job and orders.sweep.wing ~= job
+        or orders.trips[side]
+        or intent and not patterns[intent.name]
+        or not helpers.same(manager.SquadLeader, player)
+        or player:IsDeadOrUnconscious() ~= false
+        or not manager:IsA("/Script/ReadyOrNot.SWATManager")
+        or manager:HasAnyFlags(helpers.templates)
+        or not helpers.same(c:GetCollectEvidenceActivity(), activity)
+        or not helpers.same(activity.EvidenceItem, job.actor)
+        or not helpers.ownsActivity(activity, c, officer.pawn)
+        or activity:GetActivityStatus() ~= 2
+        or activity:IsActivityComplete() ~= false
+        or activity:IsActivityPaused() ~= false
+        or activity:IsProgressActivity() ~= false
+        or activity:IsNoMoveActivity() ~= false
+        or activity:HasReachedLocation(activity.MoveAcceptanceRadius) ~= false
+        or activity.bSearchingPath ~= false
+        or activity.bLastRequestedLocationWaitingForRepath ~= false
+        or c:GetMoveStatus() ~= 3
+        or c:IsActivelyMovingOnPath() ~= true
+    then
+        return
+    end
+
+    -- Fall In affects everyone on the side, including partners without a task
+    local known = {}
+    for id, entry in pairs(life.previous) do
+        if entry.npc.officerKind == "squad" then
+            local team = entry.controller:GetTeam()
+            if team ~= 1 and team ~= 2 then return end
+            if team == side then
+                if intent and entry.npc.formedAfter ~= intent.frame
+                    or entry.contact or entry.npc.condition and entry.npc.condition.injured
+                    or not live(entry, manager, side, id == officer.id and activity or nil)
+                then
+                    return
+                end
+            end
+            known[entry.pawn:GetAddress()] = team
+        end
+    end
+    local complete, owner, count = true, false, 0
+    manager.SwatAI:ForEach(function(_, ref)
+        local pawn = ref:get()
+        if not pawn:IsValid() or not known[pawn:GetAddress()] then complete = false end
+        if helpers.same(pawn, officer.pawn) then owner = true end
+        count = count + 1
+    end)
+    if #manager.ReportQueue > 0 then
+        manager.ReportQueue:ForEach(function(_, ref)
+            if known[ref:get():GetAddress()] ~= 3 - side then complete = false end
+        end)
+    end
+    if not complete or not owner or count ~= #manager.SwatAI or known[officer.pawn:GetAddress()] ~= side
+        or not manager.GiveFallInCommand
+        or not Access.signature("SWATManager:GiveFallInCommand", "ETeamType EFallInPattern", true)
+        or type(Access.route(officer, player, nil, now)) ~= "number"
+        or orders.intents[side] ~= intent or not job.follow
+    then
+        return
+    end
+
+    -- A request does not establish arrival or release the evidence reservation
+    local follow = job.follow
+    follow.attempted = true
+    local pattern = intent and patterns[intent.name] or patterns.FallIn
+    follow.sent = manager:GiveFallInCommand(side, pattern) ~= false
+    if follow.sent and job.follow == follow then orders.returning[side] = now + Crew.settle end
 end
 
 local function onRoute(t, status)
@@ -615,4 +693,4 @@ local function update(seen, manager, now, player, scanError)
     end
 end
 
-return { choose = choose, dispatched = dispatched, yield = yield, update = update, cancel = cancel }
+return { choose = choose, recall = recall, dispatched = dispatched, yield = yield, update = update, cancel = cancel }

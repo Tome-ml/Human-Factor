@@ -79,7 +79,7 @@ local function release(job, now)
     job.phase = job.task.state
     job.recovery = job.phase ~= "completed" and job.task.reason or nil --@debug
     job.distance = nil --@debug
-    job.task, job.actor, job.released = nil, nil, nil
+    job.task, job.actor, job.released, job.follow = nil, nil, nil, nil
     job.nextSearch = now + 1
 end
 
@@ -248,7 +248,8 @@ function Assistance:observe(job, team, reserved, now, address)
         if now - job.released < 3 then return end
         local old = team[t.owner]
         if old then old.duty.interrupted = old.duty.interrupted + 1 end --@debug
-        local reason = old
+        local reason = job.follow and job.follow.sent and "regrouping"
+            or old
                 and not old.disabled
                 and (t.obstructed and "obstructed" or "activity released")
             or "officer unavailable"
@@ -428,6 +429,7 @@ function Assistance:dispatch(job, pair, now, address, learned, frame)
     t.tries, t.assigned, t.since, t.handoff = t.tries + 1, now, now, nil
     t.suspended, t.dispatched, t.side = nil, nil, side
     job.actor, job.task = actor, t
+    if o.support and t.kind == "collect" then job.follow = {} end
     job.learningChanged, job.preferred = learned, o.id --@debug
     self.tasks:state(t, "assigned", "awaiting owner")
     t.order = api.emit(
@@ -488,6 +490,23 @@ function Assistance:dispatch(job, pair, now, address, learned, frame)
     end
 end
 
+local function checkSeparation(api, job, officer, player, now)
+    local follow = job.follow
+    if follow.attempted then return end
+    local range = officer and api.attempt(distanceTo, player, officer.pawn)
+    if not range or not (range > Crew.localRange and range < math.huge) then
+        follow.since = nil
+        return
+    end
+    if not follow.since or now - follow.last > Crew.settle or range < follow.range - 18 then
+        follow.since, follow.range = now, range
+    end
+    follow.last = now
+    if now - follow.since < Crew.separation or now < (follow.retry or 0) then return end
+    follow.retry = now + 4
+    api.attempt(api.recall, job, officer, player, now)
+end
+
 function Assistance:advance(job, seen, address, now, player, frame)
     local api = self.api
     if job.cancel then return "player command" end
@@ -521,6 +540,12 @@ function Assistance:advance(job, seen, address, now, player, frame)
     local team, reserved, hold, people = Crew.scan(api, job, seen, address, now)
     if not next(team) then return "team unavailable" end
     if job.task then self:observe(job, team, reserved, now, address) end
+    local t = job.task
+    if t and job.follow and t.dispatched and not t.external and not t.handoff then
+        local observed = hold ~= "occupied" and t.sample and t.sample.at == now and not job.released
+        checkSeparation(api, job, observed and team[t.owner], player, now)
+        if job.task ~= t then return "cancelled" end
+    end
     if job.automatic and job.completed > 0 then return "verified" end
     if not job.persistent and job.completed >= 3 then return "request complete" end
     if

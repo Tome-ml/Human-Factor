@@ -129,6 +129,10 @@ Red Team starts on Search and Blue Team on Support.
 With both teams on Flexible, one stays close while the other can scout. A Search
 team can keep scouting as you move, as long as it stays within range.
 
+If you move away while a supporting officer is heading to collect evidence,
+the team can fall back in once it has a clear route. The pickup stays open
+until the game confirms it.
+
 Orders take priority for the team you command. Gold orders apply to both teams.
 **Initiative** sets how soon idle officers look for work. You can turn automatic
 restraints and evidence collection on or off separately. **Independent exploration**

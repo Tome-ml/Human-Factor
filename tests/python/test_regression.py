@@ -634,6 +634,30 @@ class Recording(unittest.TestCase):
         with self.assertRaises(ValueError):
             list(recorded([b, a]))
 
+    def test_regrouping_does_not_train_a_failed_pickup(self):
+        target = dict(kind="collect", targetId=8)
+        owner = dict(officer=1, selectedTeam=True, **target)
+        rows = [
+            event("character", 1, id=1, role="swat"),
+            event("adminOrder", 2, doneBefore=False, **target),
+            event("adminDispatched", 3, orderSeq=2, **target),
+            event("adminOwner", 4, orderSeq=2, **owner),
+            event("adminInterrupted", 5, orderSeq=2, reason="regrouping", **owner),
+            event("adminUnverified", 6, orderSeq=2, **target),
+            event("adminOrder", 7, doneBefore=False, previousOrder=2, **target),
+            event("adminDispatched", 8, orderSeq=7, **target),
+            event("adminOwner", 9, orderSeq=7, **owner),
+            event("adminVerified", 10, orderSeq=7, observedOwner=1, **target),
+        ]
+        run(self.home / "input", ["default"], "0" * 16, stream=iter([*rows, None]))
+        steps = [
+            json.loads(line) for line in (self.home / validation.LOGS[1]).read_text().splitlines()
+        ]
+        forecasts = [s["orderSeq"] for s in steps if s["source"] == "adminForecast"]
+        outcomes = [s["orderSeq"] for s in steps if s["source"] == "adminOutcome"]
+        self.assertEqual(forecasts, [2, 7])
+        self.assertEqual(outcomes, [7])
+
     def test_duplicate_dispatch_cancels_attribution(self):
         rows = [
             event("character", 1, id=1, role="swat"),
