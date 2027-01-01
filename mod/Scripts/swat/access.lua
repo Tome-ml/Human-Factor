@@ -222,6 +222,18 @@ local function owner(hit)
 end
 Access.hitOwner = owner --@debug
 
+function Access.queuedDoor(order)
+    -- The hit is not authoritative if the game will resolve the target later
+    if
+        order.Command.bGrabContextualDataOnExecute ~= false
+        or order.Command.bUseSecondaryContextData ~= false
+    then
+        return
+    end
+    local actor = owner(order.ContextualData)
+    if actor and actor:IsA("/Script/ReadyOrNot.Door") then return actor end
+end
+
 -- Closed doors sometimes register as walls
 local staticMobility
 local function fixed(hit)

@@ -1207,6 +1207,24 @@ if scenario == "navigation" then
             attempt(now + 1)
             assert(not sent and orders.intents[1].target == door)
             c.GetTeam, ctrl.GetTeam, settings.blueTeam = team, team, role
+            local queued = {
+                Command = { bGrabContextualDataOnExecute = false, bUseSecondaryContextData = false },
+                ContextualData = { Component = { Get = returns(part) } },
+            }
+            manager.QueuedSwatCommandMap = {
+                true,
+                ForEach = function(_, visit)
+                    visit({ get = returns(2) }, { get = returns(queued) })
+                end,
+            }
+            run(1)
+            local elsewhere = inherit(60, door)
+            queued.ContextualData.Component.Get =
+                returns({ IsValid = yes, GetOwner = returns(elsewhere) })
+            run(1, 3)
+            queued.Command.bGrabContextualDataOnExecute = true
+            run(1)
+            manager.QueuedSwatCommandMap = {}
             door.bKickAlwaysFails = true
             run(2)
             local inv, class, tool = object(55), object(56), object(57)

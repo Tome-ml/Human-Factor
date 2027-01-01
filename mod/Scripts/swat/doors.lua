@@ -221,6 +221,31 @@ local function sameDoor(a, other)
         )
 end
 
+local function reserved(t, a)
+    local peer = orders.intents[3 - t.side]
+    if peer and sameDoor(a, peer.target) then return true end
+    local other = orders.trips[3 - t.side]
+    if other and sameDoor(a, other.door) then return true end
+    local queue = t.manager.QueuedSwatCommandMap
+    if #queue == 0 then return false end
+    -- Only a confirmed order for a different door can run independently
+    local independent = 0
+    if queue.ForEach then
+        queue:ForEach(function(key, value)
+            if key:get() ~= 3 - t.side or not value then return end
+            local target = Access.queuedDoor(value:get())
+            if
+                target
+                and helpers.same(target:GetWorld(), a:GetWorld())
+                and not sameDoor(a, target)
+            then
+                independent = independent + 1
+            end
+        end)
+    end
+    return independent ~= #queue
+end
+
 local function eligible(t, player, live)
     local side, m = t.side, t.manager
     local intent = orders.intents[side]
@@ -232,7 +257,6 @@ local function eligible(t, player, live)
         or m:HasAnyFlags(helpers.templates)
         or not helpers.same(m.SquadLeader, player)
         or player:IsDeadOrUnconscious() ~= false
-        or #m.QueuedSwatCommandMap > 0
     then
         return
     end
@@ -274,11 +298,7 @@ local function request(t, door, now, live, player)
     local r, h = Access.dimensions(p)
     if not r then return "door unavailable" end
     local item = watch(door, r, now)
-    local peer = orders.intents[3 - t.side]
-    if peer and sameDoor(a, peer.target) then return "door reserved" end
-    for _, other in pairs(orders.trips) do
-        if sameDoor(a, other.door) then return "door reserved" end
-    end
+    if reserved(t, a) then return "door reserved" end
     if item.retry and now < item.retry then return "door deferred" end
     local hit, origin = door.hit, p:K2_GetActorLocation()
     if
@@ -473,12 +493,11 @@ end
 
 local function observe(t, seen, now)
     local a, m = t.door, t.manager
-    local peer = orders.intents[3 - t.side]
     if
         not valid(a, t.pawn)
         or not life.enabled
         or orders.inMenu(t.side)
-        or peer and sameDoor(a, peer.target)
+        or reserved(t, a)
         or not life.channel.adaptive
         or not life.channel.connected
         or not orders.orderHooks
