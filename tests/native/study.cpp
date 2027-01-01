@@ -449,6 +449,21 @@ static void recovery(const fs::path &root, const char *program) {
     offline = true;
     auto saved = read_private(root / file);
     const auto &prior = tables()["research"]["compatibleVersions"][0];
+    {
+        auto old = saved;
+        const auto &published = tables()["research"]["compatibleVersions"][2];
+        old["profile"]["version"] = published;
+        old["inProgress"].update(published);
+        auto &gameplay = old["inProgress"]["gameplay"];
+        gameplay.erase("redTeam");
+        gameplay.erase("blueTeam");
+        gameplay["mode"] = 0;
+        store_private(root / file, old);
+        Research study(synthetic);
+        study.open(root);
+        require(study.command("research").contains("participating=1"));
+        require(Json::parse(study.command("preview 0"))["gameplay"] == gameplay);
+    }
     saved["profile"]["version"] = prior;
     saved["inProgress"].update(prior);
     store_private(root / file, saved);

@@ -41,7 +41,9 @@ Change the protocol version before changing the design.
 
 [research.json](../../../data/research.json) defines fields and versions.
 [gameplay.json](../../../data/gameplay.json) lists each setting's default, maximum and section.
-Values follow menu order from zero.
+Values follow menu order from zero. Earlier missions recorded a single `gameplay.mode`.
+New missions record `gameplay.redTeam` and `gameplay.blueTeam` separately. CSV exports
+mark fields absent from the recorded settings as `MISSING`.
 
 | Fields | Meaning |
 | --- | --- |
