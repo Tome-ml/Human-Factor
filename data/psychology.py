@@ -45,6 +45,9 @@ DEMAND = {"suspicious": 0.06, "alert": 0.12, "combat": 0.58}
 
 TRAINING = {"professional": .30, "tactical": .24}
 
+# Percentage points per unit of Semblance task cost or reaction setting
+COMBAT = {"motor": 20, "latency": 36, "attention": 18, "cone": 60, "reaction": 6}
+
 # Initial control and uncertainty offsets
 CONTEXT = {
     "suspect": {

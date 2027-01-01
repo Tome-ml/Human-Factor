@@ -62,7 +62,7 @@ def frame(mind, actor, now):
         return (
             line
             + f"\nM {actor} swat 0 {min(19, yield_pct)} 0\nJ {actor} {scores}"
-            + f"\nR {actor} 0 {timing['turn']} {timing['settle']} {timing['tracking']}"
+            + f"\nR {actor} 0 {timing['turn']:.2f} {timing['settle']:.2f} {timing['tracking']:.2f}"
         )
     p = proposal(mind, now, state)
     if p:
@@ -72,14 +72,15 @@ def frame(mind, actor, now):
             f" {p['duration']:.6f} {p['willingness']:.6f}"
         )
         if "cower" in p:
-            line += f"\nM {actor} {mind.role} {seq} 0 0 {p['cower']}"
-        line += f"\nH {actor} {seq} {p['pause']} {p['help']} {p.get('orient', 0)}"
+            line += f"\nM {actor} {mind.role} {seq} 0 0 {p['cower']:.2f}"
+        line += f"\nH {actor} {seq} {p['pause']} {p['help']:.2f} {p.get('orient', 0):.2f}"
         if mind.role != "civilian" and "cone" not in p:
-            line += f"\nR {actor} {seq} {p['turn']} {p['settle']} {p['tracking']}"
+            line += f"\nR {actor} {seq} {p['turn']:.2f} {p['settle']:.2f} {p['tracking']:.2f}"
     timing = p or combat_timing(mind, now, state)
     if timing and "cone" in timing:
         line += (
-            f"\nK {actor} {timing['turn']} {timing['settle']} {timing['tracking']} {timing['cone']}"
+            f"\nK {actor} {timing['turn']:.2f} {timing['settle']:.2f}"
+            f" {timing['tracking']:.2f} {timing['cone']:.2f}"
         )
     return line
 
@@ -105,11 +106,12 @@ def inspection(mind, now):
             3, f"Model demand {mind.demand:.2f}   residual strain {mind.pressure * e.distress:.2f}"
         )
     if mind.role in ("swat", "suspect"):
-        timing = responsiveness(mind, now, e)
+        timing = combat_timing(mind, now, e) or responsiveness(mind, now, e)
         lines.insert(
             2,
             f"Practice {mind.practice:.2f}   resilience {mind.resilience:.2f}   "
-            f"turn {timing['turn']:+d}%   settle {timing['settle']:+d}%   tracking {timing['tracking']:+d}%",
+            f"turn {timing['turn']:+.2f}%   settle {timing['settle']:+.2f}%   "
+            f"tracking {timing['tracking']:+.2f}%",
         )
     social = next((x for x in reversed(memory) if x.signal), None)
     lines.append(

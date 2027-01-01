@@ -684,10 +684,6 @@ def research(rows, behavior, issues):
 
 
 def combat_step(target, before, limit):
-    if abs(target) < 3:
-        target = 0
-    elif abs(target - before) < 3:
-        return before
     return max(before - limit, min(before + limit, target))
 
 
@@ -750,7 +746,7 @@ def linked_edits(rows, behavior, differences, updates):
                 continue
             limit = 10 if channel == "cone" else 6
             b, c = (combat_step(target, before, limit) for target in delta[channel])
-            if b == c or c != proposal.get("appliedPercent"):
+            if b == c or not matches_estimate(proposal.get("appliedPercent"), c):
                 continue
         if (actor, evidence) in accepted and evidence <= frame < seq:
             linked.append(

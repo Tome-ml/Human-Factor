@@ -1,7 +1,6 @@
 local life = require("core/session")
 local channel = life.channel
 local navigation = require("swat/navigation")
-local tuning = require("npc/tuning")
 local helpers = require("core/helpers")
 local telemetry = require("core/telemetry")
 local eligibility = require("npc/eligibility")
@@ -112,15 +111,15 @@ local function cowerDuration(controller, pawn, npc, now)
         or pawn.bIsMoving ~= false
         or npc.cowerDecision == state.decision
         or now < (npc.cowerUntil or 0)
-        or math.abs(state.cower) < 3
+        or state.cower == 0
         or not helpers.finite(base)
         or base < 1
         or base > 60
     then
         return false
     end
-    local change = math.max(-tuning.maxCowerPercent, math.min(tuning.maxCowerPercent, state.cower))
-    local duration = math.floor(base * (1 + change / 100) * 64 + 0.5) / 64
+    local duration = restoration.scaledFloat(base, state.cower)
+    if duration == base then return false end
     npc.cowerDecision, npc.cowerUntil = state.decision, now + 12
     npc.proposal = "cower duration " .. helpers.display(duration) .. "s" --@debug
     telemetry.emit(

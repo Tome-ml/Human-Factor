@@ -7,5 +7,8 @@ return {
     stressStep = 0.01,
     stressBudget = 0.05,
     stressFraction = 0.05,
-    maxCowerPercent = 20,
+    timingStep = 6,
+    coneStep = 10,
+    combatInterval = 1,
+    responseInterval = 4,
 }

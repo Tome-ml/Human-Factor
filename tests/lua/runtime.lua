@@ -1575,6 +1575,27 @@ local function combatant(id)
         { id = id, role = "suspect", eligible = true, shadow = state, key = helpers.pawnKey(p) }
 end
 helpers.pawnKey = function(o) return tostring(o:GetAddress()) end
+do
+    local controller, pawn, suspect = combatant(9)
+    local target = controller.TargetingComponent
+    local state = suspect.shadow
+    state.turn, state.settle, state.tracking = 0.25, 0.5, -0.75
+    local function apply() assert(edits.responsiveness(controller, pawn, suspect)) end
+    apply()
+    apply()
+    assert(math.abs(pawn.FocusTurnSpeed - 10.025) < 1e-6)
+    assert(math.abs(pawn.TurnDegreesPerSecond - 80.2) < 1e-5)
+    assert(math.abs(target.RequiredTimeTrackingTarget - 0.135876) < 1e-8)
+    assert(math.abs(target.LastKnownTrackingTime - 26.208 * 0.9925) < 1e-6)
+    state.turn = -0.5
+    apply()
+    assert(pawn.FocusTurnSpeed > 10)
+    life.gameSeconds = life.gameSeconds + 1
+    apply()
+    assert(math.abs(pawn.FocusTurnSpeed - 9.95) < 1e-6)
+    clear(suspect)
+    assert(pawn.FocusTurnSpeed == 10 and target.RequiredTimeTrackingTarget == 0.1352)
+end
 local c, p, s = combatant(4)
 local c2, p2, s2 = combatant(5)
 do

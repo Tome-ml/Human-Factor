@@ -3,6 +3,7 @@ local channel = life.channel
 local helpers = require("core/helpers")
 local telemetry = require("core/telemetry")
 local eligibility = require("npc/eligibility")
+local tuning = require("npc/tuning")
 local restoration = require("npc/restoration")
 local metrics = telemetry.metrics
 local edits = restoration.edits
@@ -164,10 +165,7 @@ local function responseField(npc, object, field, percent, owned, weapon)
     if npc.retired[field] then return clearResponse(npc, field) end
     local changes = edits.responses[npc]
     local prior = changes and changes[field]
-    if math.abs(percent) < 3 then
-        if not prior then return end
-        percent = 0
-    end
+    if percent == 0 and not prior then return end
     if not owned() or object:HasAnyFlags(helpers.templates) then return end
     local state = npc.shadow
     local timing = state.combatTiming and field ~= "CallForHelpCoolDownDuration"
@@ -201,7 +199,7 @@ local function responseField(npc, object, field, percent, owned, weapon)
         if
             (percent ~= 0 or timing)
             and (
-                (percent ~= 0 and math.abs(percent - prior.percent) < 3)
+                percent == prior.percent
                 or not life.gameSeconds
                 or not prior.nextChange
                 or life.gameSeconds < prior.nextChange
@@ -222,12 +220,13 @@ local function responseField(npc, object, field, percent, owned, weapon)
     end
     local start = prior and prior.percent or 0
     if timing then
-        local step = weapon and 10 or 6
+        local step = weapon and tuning.coneStep or tuning.timingStep
         percent = math.max(start - step, math.min(start + step, percent))
     end
     if percent == 0 then return clearResponse(npc, field) end
     local before = prior and prior.value or base
-    local value = math.floor(base * (1 + percent / 100) * 65536 + 0.5) / 65536
+    local value = restoration.scaledFloat(base, percent)
+    if value == base then return clearResponse(npc, field) end
     if value <= 0 or value == before then return end
     local key = prior and prior.key or responseKey(helpers.pawnKey(object), field)
     local previous = prior and prior.marker
@@ -268,10 +267,7 @@ local function responseField(npc, object, field, percent, owned, weapon)
     ModRef:SetSharedVariable(key, marker)
     local ok = pcall(function() object[field] = value end)
     local after = helpers.attempt(function() return object[field] end)
-    local confirmed = ok
-        and after ~= before
-        and helpers.finite(after)
-        and math.abs(after - value) <= math.max(1e-7, value * 1e-7)
+    local confirmed = ok and after == value
     local ambiguous = not confirmed and after ~= before and after ~= value
     if ambiguous then
         if ModRef:GetSharedVariable(key) == marker then
@@ -287,10 +283,6 @@ local function responseField(npc, object, field, percent, owned, weapon)
         if prior then endResponse(npc, field, prior, "revised") end
         changes = changes or {}
         edits.responses[npc] = changes
-        if confirmed and after ~= value and ModRef:GetSharedVariable(key) == marker then
-            marker = string.format("%.17g %.17g %s", base, after, owner)
-            ModRef:SetSharedVariable(key, marker)
-        end
         changes[field] = {
             marker = marker,
             object = object,
@@ -299,7 +291,8 @@ local function responseField(npc, object, field, percent, owned, weapon)
             owned = owned,
             started = life.gameSeconds,
             percent = percent,
-            nextChange = life.gameSeconds and life.gameSeconds + (weapon and 1 or 4),
+            nextChange = life.gameSeconds
+                and life.gameSeconds + (timing and tuning.combatInterval or tuning.responseInterval),
             weapon = weapon,
             samples = 0,
             seq = proposal,
@@ -446,7 +439,7 @@ local function responsiveness(controller, pawn, npc)
         not officer
         and not npc.retired.CallForHelpCoolDownDuration
         and (
-            math.abs(state.help) >= 3
+            state.help ~= 0
             or (edits.responses[npc] and edits.responses[npc].CallForHelpCoolDownDuration)
         )
     then
@@ -503,7 +496,7 @@ local function responsiveness(controller, pawn, npc)
     if
         state.tracking
         and not npc.retired.LastKnownTrackingTime
-        and (state.tracking <= -3 or prior)
+        and (state.tracking < 0 or prior)
     then
         local duration = valid
             and helpers.attempt(function() return target:GetLastKnownTrackingTimeConfig() end)

@@ -381,7 +381,7 @@ local function learning(left, right, d)
 end
 
 local function signed(value)
-    return num(value, "%+d%%")
+    return num(value, "%+.4g%%")
 end
 
 local responseFields = {

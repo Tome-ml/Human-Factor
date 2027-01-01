@@ -8,9 +8,9 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from human_factor.analysis.replay import history, native_interval, recorded
+from human_factor.analysis.replay import frame_values, history, native_interval, recorded
 from human_factor.analysis.validation import session as validation
-from human_factor.analysis.validation.learning import native_outcome
+from human_factor.analysis.validation.learning import combat_step, native_outcome
 from human_factor.reference.behavior import combat_timing, proposal, task_performance
 from human_factor.reference.bridge import frame
 from human_factor.reference.character import Mind
@@ -664,6 +664,20 @@ class Recording(unittest.TestCase):
 
 
 class CharacterBehavior(unittest.TestCase):
+    def test_fractional_changes_survive_the_combat_frame(self):
+        mind = Mind("contact", "suspect", "default", DEFAULTS | {"learning": 0})
+        path = "/Game/Blueprints/AI/Archetypes/Core/Suspect_Common.Suspect_Common"
+        native = dict(source="Archetype", asset=path)
+        row = event("character", 1, stage="combat", eligible=True, nativeArchetype=native)
+        mind.process(row, 0, 1)
+        values = frame_values(frame(mind, 1, 0))
+        cost = task_performance(mind, 0, mind.character.emotion_at(0))
+        self.assertAlmostEqual(values["tracking"], -18 * (1 - cost.attention_stability), delta=0.005)
+        self.assertTrue(-3 < values["tracking"] < 0)
+        self.assertTrue(0 < values["cone"] < 0.5)
+        self.assertEqual(combat_step(values["cone"], 0, 10), values["cone"])
+        self.assertEqual(combat_step(-0.25, -1, 6), -0.25)
+
     def test_combat_sampling_and_recovery(self):
         results = []
         for step in (0.25, 1, 3):

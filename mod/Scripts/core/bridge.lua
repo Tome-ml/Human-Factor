@@ -90,7 +90,7 @@ local function readShadow()
             end
             if role == "swat" then state.pace = pace end
             if extra ~= "" then
-                local cower = tonumber(extra:match("^ (%-?%d+)$"))
+                local cower = tonumber(extra:match("^ (%-?%d+%.?%d*)$"))
                 if role ~= "civilian" or not cower or cower < -20 or cower > 20 then return end
                 state.cower = cower
             end
@@ -114,7 +114,7 @@ local function readShadow()
             end
         elseif prefix == "H " then
             local id, decision, pause, help, orient =
-                line:match("^H (%d+) (%d+) (%d+) (%-?%d+) (%-?%d+)$")
+                line:match("^H (%d+) (%d+) (%d+) (%-?%d+%.?%d*) (%-?%d+%.?%d*)$")
             local state = states[tonumber(id)]
             pause, help, orient = tonumber(pause), tonumber(help), tonumber(orient)
             if
@@ -141,10 +141,10 @@ local function readShadow()
             local id, decision, turn, settle, tracking, cone
             if prefix == "K " then
                 id, turn, settle, tracking, cone =
-                    line:match("^K (%d+) (%-?%d+) (%-?%d+) (%-?%d+) (%-?%d+)$")
+                    line:match("^K (%d+) (%-?%d+%.?%d*) (%-?%d+%.?%d*) (%-?%d+%.?%d*) (%-?%d+%.?%d*)$")
             else
                 id, decision, turn, settle, tracking =
-                    line:match("^R (%d+) (%d+) (%-?%d+) (%-?%d+) (%-?%d+)$")
+                    line:match("^R (%d+) (%d+) (%-?%d+%.?%d*) (%-?%d+%.?%d*) (%-?%d+%.?%d*)$")
             end
             local state = states[tonumber(id)]
             if not state or state.turn then return end
@@ -166,7 +166,7 @@ local function readShadow()
                 cone = tonumber(cone)
                 if
                     not cone
-                    or cone < -1
+                    or (cone < 0 and cone ~= -1)
                     or cone > 60
                     or (state.role and state.role ~= "suspect")
                 then

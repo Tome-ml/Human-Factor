@@ -30,6 +30,7 @@ def generate(output):
         "order": list(obs.PROFILES),
         "contexts": psychology.CONTEXT,
         "training": psychology.TRAINING,
+        "combat": psychology.COMBAT,
         "core": psychology.CORE_NAMES,
         "onsets": psychology.ONSET,
         "effects": {k: v for (kind, k), v in psychology.EFFECTS.items() if kind == "damage"},

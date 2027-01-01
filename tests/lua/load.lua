@@ -173,6 +173,17 @@ emit(
 )
 bridge.shadowPoll()
 assert(suspect.shadow.combatTiming and not suspect.shadow.decision)
+assert(suspect.shadow.cone > 0 and suspect.shadow.cone < 0.5)
+do
+    local name = arg[2] == "1" and "HFDevelopmentFrame" or "HFFrame"
+    local native, data = env[name], env[name]()
+    for _, value in ipairs({ "-0.5", "60.01", "0.1.0" }) do
+        env[name] = returns((data:gsub("(K 3 [^\n]+ )%S+\n", "%1" .. value .. "\n")))
+        assert(bridge.shadowPoll() and not session.channel.incoming)
+    end
+    env[name] = native
+    assert(bridge.shadowPoll() and session.channel.adaptive)
+end
 emit("change", ",\"id\":3,\"role\":\"suspect\",\"stage\":\"alert\",\"eligible\":true")
 emit("visualContact", ",\"id\":3,\"role\":\"suspect\",\"localPlayer\":true")
 suspect.refreshForecast = true

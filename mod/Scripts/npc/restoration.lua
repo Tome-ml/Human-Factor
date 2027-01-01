@@ -2,6 +2,11 @@ local helpers = require("core/helpers")
 local telemetry = require("core/telemetry")
 local edits = { limits = {}, cowers = {}, responses = {} }
 
+local function scaledFloat(base, percent)
+    -- Readback and reload markers must match the exact Unreal float
+    return (string.unpack("f", string.pack("f", base * (1 + percent / 100))))
+end
+
 local function movementOwner(move)
     local pawn = helpers.attempt(function() return move:GetCharacterOwner() end)
     if not pawn or not pawn:IsValid() then pawn = move:GetPawnOwner() end
@@ -143,6 +148,7 @@ end
 
 return {
     checkPose = checkPose,
+    scaledFloat = scaledFloat,
     clearMarker = clearMarker,
     movementOwner = movementOwner,
     persistence = persistence,

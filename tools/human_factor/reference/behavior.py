@@ -1,5 +1,6 @@
 from zlib import crc32
 
+from human_factor.data.psychology import COMBAT
 from semblance import performance
 
 from .observations import DUTIES
@@ -65,23 +66,19 @@ def combat_timing(mind, now, emotion, decision=None):
             + 0.20 * (1 - emotion.composure)
         )
         load = max(0.0, min(1.0, load * (1 + 0.2 * preservation)))
-        cone = round(60 * load * load * (1 - 0.5 * mind.weapon_skill))
+        cone = COMBAT["cone"] * load * load * (1 - 0.5 * mind.weapon_skill)
     reserve = (mind.practice - 0.5) * 0.10 + (mind.character.personality.agency - 0.5) * 0.06
     if mind.stage == "combat":
         reserve_turn = reserve + resistance(mind, preservation)
     else:
         reserve_turn = reserve
+    turn = 100 * reserve_turn - COMBAT["motor"] * (1 - task.motor_stability)
+    settle = COMBAT["latency"] * task.latency_cost - 120 * reserve
+    settle += COMBAT["reaction"] * level(mind.settings, "reaction")
     return dict(
-        turn=max(-20, min(17, round(100 * reserve_turn - 20 * (1 - task.motor_stability)))),
-        settle=max(
-            -16,
-            min(
-                38,
-                round(36 * task.latency_cost - 120 * reserve)
-                + 6 * level(mind.settings, "reaction"),
-            ),
-        ),
-        tracking=-round(18 * (1 - task.attention_stability)),
+        turn=max(-20, min(17, turn)),
+        settle=max(-16, min(38, settle)),
+        tracking=-COMBAT["attention"] * (1 - task.attention_stability),
         cone=cone,
     )
 
@@ -120,8 +117,8 @@ def responsiveness(mind, now, emotion, strength=None, appraisal=None):
         deviation = (crc32(seed.encode()) / 2**31 - 1) * overload * (1 - mind.practice)
     readiness = (mind.practice - 0.5) * 0.12 + (control - 0.5) * 0.08 + 0.17 * focus
     readiness -= overload * (0.36 - 0.14 * mind.practice) + 0.12 * deviation
-    turn = round(100 * readiness)
-    settle = round(100 * (-1.6 * readiness + 0.12 * (uncertainty - 0.5) * strength))
+    turn = 100 * readiness
+    settle = 100 * (-1.6 * readiness + 0.12 * (uncertainty - 0.5) * strength)
     decay = strength * (
         0.55 * overload
         + 0.35 * uncertainty * (1 - mind.practice)
@@ -131,7 +128,7 @@ def responsiveness(mind, now, emotion, strength=None, appraisal=None):
     return dict(
         turn=max(-20, min(17, turn)),
         settle=max(-16, min(38, settle)),
-        tracking=-round(18 * max(0, min(1, decay))),
+        tracking=-18 * max(0.0, min(1, decay)),
     )
 
 
@@ -230,7 +227,7 @@ def proposal(mind, now, state, timing=None):
             readiness += 0.42 * state.composure
         elif mind.travelling:
             readiness -= 0.35 * max(0.0, routine)
-        result["orient"] = round(12 * strength * max(-1, min(1, readiness)))
+        result["orient"] = 12 * strength * max(-1, min(1, readiness))
     result["pause"] = round(1000 * max(0.32, min(2.1, pause)))
     urgency = (
         decision.avoidance
@@ -241,9 +238,7 @@ def proposal(mind, now, state, timing=None):
         + traits.affiliation
         - 0.5
     )
-    result["help"] = round(
-        16 * strength * max(-1, min(1, mind.pause_prior - urgency - social_pause))
-    )
+    result["help"] = 16 * strength * max(-1, min(1, mind.pause_prior - urgency - social_pause))
     if mind.can_cower:
         freeze = (
             decision.hesitation
@@ -255,7 +250,7 @@ def proposal(mind, now, state, timing=None):
             + 0.25 * mind.freeze
             - (0.2 * level(mind.settings, "flight") if mind.role == "civilian" else 0)
         )
-        result["cower"] = round(20 * max(-1, min(1, freeze)) * strength)
+        result["cower"] = 20 * max(-1, min(1, freeze)) * strength
     return result
 
 

@@ -276,7 +276,7 @@ local function turnSpeed(entry, state)
         local ok, current, owned = pcall(readback, entry, "TurnDegreesPerSecond", change)
         local percent = (change.value / change.base - 1) * 100
         if ok and owned and current == change.value and percent >= -20.01 and percent <= 17.01 then
-            return "APPLIED TURN SPEED", string.format("%+.0f%%", percent)
+            return "APPLIED TURN SPEED", string.format("%+.4g%%", percent)
         end
     end
     local turn = state.turn
@@ -287,9 +287,9 @@ local function turnSpeed(entry, state)
         and helpers.finite(turn)
         and turn >= -20
         and turn <= 17
-        and math.abs(turn) >= 3
+        and turn ~= 0
     then
-        return "SUGGESTED TURN SPEED", string.format("%+d%%", turn)
+        return "SUGGESTED TURN SPEED", string.format("%+.4g%%", turn)
     end
 end
 
