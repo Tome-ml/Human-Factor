@@ -378,7 +378,7 @@ if scenario == "navigation" then
         assert(orders.readySides == 3 and second.idle)
         first.controller.GetTeam = returns(1)
         local formation = first.controller.CurrentActivity
-        first.controller.CurrentActivity = nil
+        first.controller.CurrentActivity = { IsValid = no }
         poll(60.1)
         assert(first.idle)
         orders.intents[1] = { time = clock + 58, frame = 7, name = "MoveTo" }

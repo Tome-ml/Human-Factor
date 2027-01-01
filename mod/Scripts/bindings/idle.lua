@@ -14,7 +14,10 @@ local function idleOfficer(entry, side, manager, address, player, moving, now)
     if c:GetActivityQueueCount() ~= 0 then return "queued command", true end
     local activity, intent = c.CurrentActivity, orders.intents[side]
     local bound = intent and npc.directive and npc.directive.intent == intent
-    local pending = intent and not bound and now - intent.time <= 45
+    local pending = intent
+        and not bound
+        and npc.formedAfter ~= intent.frame
+        and now - intent.time <= 45
     if
         bound and not npc.directive.ended and npc.directive.purpose ~= "formation"
         or pending and not (intent.name or ""):match("^FallIn")
