@@ -49,7 +49,8 @@ def synthetic(participant, index, rating=None, arm="observational"):
         id=mission,
         build=RESEARCH["build"],
         map="gas",
-        gameplay={k: v for k, v in DEFAULTS.items() if k != "doorPolicy"} | {"learning": int(arm != "A")},
+        gameplay={k: v for k, v in DEFAULTS.items() if k != "doorPolicy"}
+        | {"learning": int(arm != "A")},
         surveyDue=True,
         durationMs=30000,
         swatKilled=None,

@@ -310,7 +310,8 @@ os.time = function()
     now = now + 1
     return now
 end
-local settings = { enabled = 1, social = 1, learning = 1, preset = 0, redTeam = 1, blueTeam = 0, explore = 1 }
+local settings =
+    { enabled = 1, social = 1, learning = 1, preset = 0, redTeam = 1, blueTeam = 0, explore = 1 }
 local enrollment, failedRead, failedWrite
 local availability = ""
 local surveys = false

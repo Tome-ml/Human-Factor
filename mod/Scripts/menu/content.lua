@@ -177,8 +177,14 @@ local function reason(values, key)
     if key == "influence" and values.social == 0 then
         return "Turn on Social influence in General."
     end
-    if key == "doorPolicy" and values.explore ~= 1 then return "Enable Independent exploration first." end
-    if (key == "explore" or key == "doorPolicy") and not Crew.canSearch(values, 1) and not Crew.canSearch(values, 2) then
+    if key == "doorPolicy" and values.explore ~= 1 then
+        return "Enable Independent exploration first."
+    end
+    if
+        (key == "explore" or key == "doorPolicy")
+        and not Crew.canSearch(values, 1)
+        and not Crew.canSearch(values, 2)
+    then
         return "Set a team to Search or Flexible first."
     end
     if

@@ -8,7 +8,17 @@ from pathlib import Path
 from human_factor.reference.settings import RESEARCH
 
 from .analysis import analyze, summary
-from .records import OUTPUTS, RECORDED_CONTROLS, canonical, client, dataset, download, joined, sha, write
+from .records import (
+    OUTPUTS,
+    RECORDED_CONTROLS,
+    canonical,
+    client,
+    dataset,
+    download,
+    joined,
+    sha,
+    write,
+)
 
 
 def columns(kind):
