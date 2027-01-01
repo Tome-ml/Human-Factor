@@ -432,7 +432,7 @@ local function handlingFraction(controller, pawn, npc, weapon, target)
     if not enemy then return fraction end
     local prior = changes.TurnDegreesPerSecond
     local turn = prior and prior.base or pawn.TurnDegreesPerSecond
-    local motion = helpers.attempt(traverse, pawn, enemy, turn) or 0
+    local motion = telemetry.readField("target traverse", traverse, pawn, enemy, turn) or 0
     fraction = math.max(fraction, motion * tuning.disrupted)
     local tracked = target.TimeTrackingTarget
     local settle = changes.RequiredTimeTrackingTarget
@@ -487,7 +487,15 @@ local function aim(controller, pawn, npc, percent, target)
             and (not character or not character:IsValid() or helpers.same(character, pawn))
     end
     -- Use the strongest disruption once, within the remaining shot cone budget
-    local fraction = helpers.attempt(handlingFraction, controller, pawn, npc, weapon, target) or 0
+    local fraction = telemetry.readField(
+        "weapon handling",
+        handlingFraction,
+        controller,
+        pawn,
+        npc,
+        weapon,
+        target
+    ) or 0
     percent = percent + (tuning.maxCone - percent) * fraction
     responseField(npc, combat, cone, percent, owned, weapon, fraction)
     if npc.retired[cone] then return "write rejected" end

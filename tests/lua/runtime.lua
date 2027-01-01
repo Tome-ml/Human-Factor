@@ -244,14 +244,30 @@ if scenario == "combat" then
     tracker.bHasLOSToTarget, tracker.bCanSeeTarget = true, false
     poll(1.4)
     tracker.bCanSeeTarget, officers[20] = true, nil
-    for _ = 1, 4 do poll() end
+    for _ = 1, 4 do
+        poll()
+    end
     poll(1)
     assert(reads == before and reads > 0)
     officers[20] = enemy
+    enemy.GetWorld = function() return mock(23) end
+    poll(1)
+    assert(reads == before)
+    enemy.GetWorld = c.GetWorld
     poll(1)
     assert(reads > before)
+    local velocity = enemy.GetVelocity
+    enemy.GetVelocity = function() error("unavailable") end
+    p.SuppressionAmount = 1
+    poll(1.1)
+    poll(1.15)
+    assert(loaded["core/telemetry"].metrics.reported["failed target traverse"])
+    enemy.GetVelocity = velocity
+    edits.clearResponse(suspect)
     suspect.shadow.cone, p.SuppressionAmount = 60, 1
-    for _ = 1, 8 do poll() end
+    for _ = 1, 8 do
+        poll()
+    end
     poll(1.6)
     suspect.shadow.cone = nil
     poll(1)
