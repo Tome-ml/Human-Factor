@@ -289,7 +289,8 @@ function Assistance:options(job, team, reserved, people, address, player, now, o
                 end
                 if record and (observeOnly or not record.task) then goto continue end
                 local range = api.attempt(distanceTo, o.pawn, actor)
-                if not (range and range > 0 and range <= 650) then goto continue end
+                local limit = job.automatic and job.guard == o.side and Crew.near or Crew.localRange
+                if not (range and range > 0 and range <= limit) then goto continue end
                 if not record then
                     record = tasks:observe(api, actor, people[addr], reserved[addr], now)
                     observed[addr] = record
@@ -303,7 +304,8 @@ function Assistance:options(job, team, reserved, people, address, player, now, o
                         o.side,
                         t.kind,
                         player,
-                        actor
+                        actor,
+                        job.guard
                     )
                     or job.unsupported[t.kind]
                     or t.kind == "report" and not job.reportsAvailable
@@ -318,6 +320,7 @@ function Assistance:options(job, team, reserved, people, address, player, now, o
 
                 if #choices == 0 then playerPoint = Access.position(player) end
                 local cost = range + (o.npc.condition and o.npc.condition.injured and 180 or 0)
+                if o.side == job.guard then cost = cost + Crew.near end
                 --@reference
                 local cell = o.point and o.point.cell
                 local route = self.map:estimate(cell, t.cell, now)
@@ -332,6 +335,7 @@ function Assistance:options(job, team, reserved, people, address, player, now, o
                     actor = actor,
                     subject = people[addr],
                     range = range,
+                    limit = limit,
                     cost = cost,
                     --[[@native
                     point = record.point, team = team, player = playerPoint,
@@ -365,7 +369,7 @@ function Assistance:choice(job, seen, address, player, now, target, kind)
     if not chosen or not other then return end
     for _, pair in ipairs({ chosen, other }) do
         local length = Access.route(pair.officer, pair.actor, pair.task.cell, now)
-        if type(length) ~= "number" or length > 650 then return end
+        if type(length) ~= "number" or length > Crew.localRange then return end
     end
     return kind == "collect" and "evidence" or "people"
 end
@@ -644,6 +648,7 @@ function Assistance:step(seen, address, now, player, frame)
             session = job.session,
             automatic = true,
             settings = job.settings,
+            guard = job.guard,
             split = other,
             free = { [other] = true },
             opportunity = job.opportunity,

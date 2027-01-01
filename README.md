@@ -123,8 +123,11 @@ Red Team starts on Search and Blue Team on Support.
 | --- | --- |
 | Support | Stay with you and help with nearby tasks |
 | Search | Scout ahead and handle mission tasks |
-| Flexible | Handle tasks or scout ahead. If the other team is searching, the last available officer stays with you |
+| Flexible | Scout or handle tasks when another team can stay with you. Otherwise, help nearby |
 | Directed | Wait for your orders while still responding to threats |
+
+With both teams on Flexible, one stays close while the other can scout. A Search
+team can keep scouting as you move, as long as it stays within range.
 
 Orders take priority for the team you command. Gold orders apply to both teams.
 **Initiative** sets how soon idle officers look for work. You can turn automatic

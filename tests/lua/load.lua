@@ -481,6 +481,7 @@ checkFloorCoverage()
 
 local player, pawn, c, manager, a = object(1), object(2), object(3), object(4), object(5)
 player.GetVelocity = function() return { X = 0, Y = 0 } end
+player.GetDistanceTo = zero
 player.IsDeadOrUnconscious = no
 pawn.Controller, pawn.bIsWaiting, pawn.IsPlayingCarryAnims, pawn.IsPlayerControlled =
     c, false, no, no

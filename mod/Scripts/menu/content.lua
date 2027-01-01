@@ -2,7 +2,7 @@ local Crew = require("swat/crew")
 local responsibilities = {
     "Stay with you and help with nearby tasks.",
     "Handle mission tasks and scout ahead when exploration is on.",
-    "Handle tasks or scout ahead. Stay with you if the other team is searching and no teammate can stay.",
+    "Scout or handle tasks when another team can stay with you. Otherwise, help nearby.",
     "Wait for your orders. Officers still respond to threats.",
 }
 local levels = { "Very low", "Low", "Normal", "High", "Very high" }

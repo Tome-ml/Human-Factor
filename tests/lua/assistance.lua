@@ -340,6 +340,7 @@ if scenario == "navigation" then
             end
         end
         assert(arrived, "Gold did not explore after Fall In")
+        assert(orders.guard and not orders.trips[orders.guard])
         assert(goals[arrived], "Exploration stopped after reaching the first destination")
         command(5, 103, "Cancel")
         assert(not next(orders.trips))
@@ -386,7 +387,7 @@ if scenario == "navigation" then
         squad[1].npc.condition, squad[2].npc.condition =
             { unavailable = true }, { unavailable = true }
         poll(55)
-        assert(orders.readySides == 2)
+        assert(orders.readySides == 2 and orders.guard == 2)
         squad[1].npc.condition, squad[2].npc.condition = nil, nil
         manager.QueuedSwatCommandMap = queue(5)
         poll(55)
@@ -486,6 +487,7 @@ if scenario == "navigation" then
         manager.ActiveCommandTeam = 1
     end
     tower()
+    session.settings.redTeam, orders.guard = 1, nil
     member.work = nil
     local function openGround(radius, indoors)
         local roomQuery, size =
@@ -581,7 +583,7 @@ if scenario == "navigation" then
     assert(not orders.sweep and not explore(71))
     session.settings.redTeam = 0
     assert(not explore(72))
-    session.settings.redTeam, session.settings.explore = 2, 0
+    session.settings.redTeam, session.settings.explore = 1, 0
     assert(not explore(72.5))
     session.settings.explore = 1
     opportunity(seen, 0, 72.5, player)
@@ -1387,6 +1389,7 @@ if scenario == "navigation" then
             return result
         end
         api.sight = function() return {} end
+        session.settings.redTeam, session.settings.blueTeam = 1, 1
         manager.ActiveCommandTeam = 5
         at, destination, member.nextApproach, member.work = { X = 0, Y = 0, Z = 90 }, nil, nil, nil
         system:start({
@@ -1423,7 +1426,14 @@ if scenario == "navigation" then
                 settings = session.settings,
                 automatic = true,
             }, session.previous, 0, 290)
-            return approach.choose({ manager = manager }, team, player, 290)
+            local ranges = {}
+            for _, officer in pairs(team) do
+                if not (officer.npc.condition and officer.npc.condition.injured) then
+                    ranges[officer.side] = player:GetDistanceTo(officer.pawn)
+                end
+            end
+            orders.guard = loaded["swat/crew"].guard(session.settings, ranges, orders.guard)
+            return approach.choose({ manager = manager, guard = orders.guard }, team, player, 290)
         end
         for _, roles in ipairs({ { 1, 0 }, { 1, 2 }, { 1, 3 }, { 2, 1 }, { 0, 1 } }) do
             local side = roles[1] == 1 and 1 or 2
@@ -1431,8 +1441,18 @@ if scenario == "navigation" then
             assert(orders.trips[side] and not orders.trips[3 - side])
             routing.cancel()
         end
+        assert(not scout(0, 0) and not scout(3, 3))
+        assert(scout(2, 2) and orders.guard and not orders.trips[orders.guard])
+        routing.cancel()
+        local velocity = player.GetVelocity
+        player.GetVelocity = returns({ X = 210, Y = 0 })
+        assert(scout(0, 1) and orders.trips[2])
+        update(290.5)
+        assert(orders.trips[2] and not orders.trips[1])
+        routing.cancel()
+        player.GetVelocity = velocity
         member.condition = { injured = true }
-        assert(scout(1, 2) and orders.trips[2] and not orders.trips[1])
+        assert(scout(1, 1) and orders.trips[2] and not orders.trips[1])
         bc.GetTeam = returns(1)
         update(290.5)
         assert(not next(orders.trips))
@@ -1815,7 +1835,7 @@ do
     assert(traces == 1 and reply == "access 1 1 2 0 0")
 end
 do
-    local orders = { orderHooks = true, trips = {}, intents = {}, commandAt = {}, inMenu = no }
+    local orders = { orderHooks = true, trips = {}, intents = {}, commandAt = {}, returning = {}, inMenu = no }
     local channel = { adaptive = true, connected = true, incoming = {} }
     local idle = assert(package.searchpath("bindings/idle", package.path))
     local env = setmetatable({ HFWork = none }, { __index = _G })
@@ -1840,11 +1860,37 @@ do
     free.pawn.bIsPairedInteractionPlaying, free.pawn.IsFullBodyMontagePlaying = false, no
     busy.npc.work = "working"
     busy.npc.directive = { intent = intent, purpose = "restrain" }
-    opportunity({ free, busy }, 1, 60, person)
+    local leader = { IsDeadOrUnconscious = no, GetDistanceTo = function() return 100 end }
+    opportunity({ free, busy }, 1, 60, leader)
     assert(orders.readySides == 0)
     busy.npc.directive.ended = true
-    opportunity({ busy, free }, 1, 61, person)
+    opportunity({ busy, free }, 1, 61, leader)
     assert(orders.readySides == 1)
+    orders.intents[1] = nil
+    free.controller.GetTeam = function() return 2 end
+    local distance, speed = 700, 0
+    leader.GetDistanceTo = function() return distance end
+    helpers.groundSpeed = function() return speed end
+    local function poll(now, mask)
+        opportunity({ free }, 1, now, leader)
+        assert(orders.readySides == mask and orders.guard == 2)
+    end
+    poll(62, 0)
+    distance = 450
+    poll(64, 0)
+    distance = 250
+    poll(64.5, 2)
+    speed = 200
+    poll(65, 0)
+    speed = 0
+    poll(65.5, 0)
+    poll(66.5, 2)
+    local settings = { redTeam = 2, blueTeam = 2 }
+    assert(Crew.guard(settings, { 200, 150 }) == 2)
+    assert(Crew.guard(settings, { 100, 150 }, 2) == 2)
+    assert(Crew.guard(settings, { 100, 675 }, 2) == 1)
+    settings.blueTeam = 0
+    assert(Crew.guard(settings, { 100, 400 }, 1) == 2)
 end
 local function start(system)
     return system:start({

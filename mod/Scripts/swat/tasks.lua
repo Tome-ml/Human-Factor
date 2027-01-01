@@ -1,4 +1,5 @@
 local Access = require("swat/access")
+local Crew = require("swat/crew")
 
 local Tasks = {}
 Tasks.__index = Tasks
@@ -306,7 +307,7 @@ function Tasks:select(job, options, preference, now)
             if not job.automatic then return pair, both, learned end
             task.partial = task.partial or {}
             task.partial[pair.officer.id] = now + 4
-        elseif type(length) == "number" and (not job.automatic or length <= 650) then
+        elseif type(length) == "number" and (not job.automatic or length <= (pair.limit or Crew.localRange)) then
             --@debug
             if HFHealth and not task.opportunity then
                 task.opportunity = now
@@ -319,6 +320,7 @@ function Tasks:select(job, options, preference, now)
         else
             if
                 job.automatic
+                and not pair.officer.support
                 and not job.detour
                 and (length == "partial" or length == "busy approach" or length == "no path")
             then

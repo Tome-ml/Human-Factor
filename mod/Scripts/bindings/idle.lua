@@ -2,7 +2,7 @@
 local Crew = require("swat/crew")
 local channel, orders, metrics, helpers, telemetry, life, commandState, teams, startWork = ...
 --@end
-local function idleOfficer(entry, side, manager, address, player, moving)
+local function idleOfficer(entry, side, manager, address, player)
     local c, p, npc = entry.controller, entry.pawn, entry.npc
     if
         not helpers.inWorld(c, address)
@@ -46,7 +46,6 @@ local function idleOfficer(entry, side, manager, address, player, moving)
     end
     local idle = c:IsActivelyMovingOnPath() == false
     if not idle and (not formation or npc.work ~= "travel") then return "formation adjusting" end
-    if moving and p:GetDistanceTo(player) > 350 then return "following player" end
     if pending and not formation then return "regrouping" end
     if formation and intent and npc.formedAfter ~= intent.frame then
         local radius = activity.MoveAcceptanceRadius
@@ -61,6 +60,10 @@ local function idleOfficer(entry, side, manager, address, player, moving)
         npc.formedAfter = intent.frame
     end
     if manager:CanGiveActivityToSWAT(p, side) ~= true then return "officer unavailable" end
+    entry.formationRange = player:GetDistanceTo(p)
+    if not (entry.formationRange >= 0 and entry.formationRange < math.huge) then
+        return "position unavailable"
+    end
 end
 
 local function idleTeam(seen, address, player, now)
@@ -81,7 +84,8 @@ local function idleTeam(seen, address, player, now)
     local _, _, manager = commandState(address)
     if not manager then return nil, "waiting for SWAT manager" end
     local free, reason = {}, "no eligible officers"
-    local moving = helpers.groundSpeed(player) > 180
+    local moving = helpers.groundSpeed(player) > Crew.moving
+    local ranges = {}
     for side = 1, 2 do
         local trip = orders.trips[side]
         if
@@ -100,12 +104,15 @@ local function idleTeam(seen, address, player, now)
         if entry.npc.officerKind == "squad" then
             if entry.stage == "combat" or entry.contact then return nil, "active enemy contact" end
             local side = helpers.attempt(function() return entry.controller:GetTeam() end)
-            entry.idle = false
+            entry.idle, entry.formationRange = false, nil
             if (side == 1 or side == 2) and free[side] ~= false then
                 local ok, why, shared =
-                    pcall(idleOfficer, entry, side, manager, address, player, moving)
+                    pcall(idleOfficer, entry, side, manager, address, player)
                 if ok and not why then
                     entry.idle, free[side] = true, true
+                    if not (entry.npc.condition and entry.npc.condition.injured) then
+                        ranges[side] = math.min(ranges[side] or math.huge, entry.formationRange)
+                    end
                 else
                     if shared then free[side] = false end
                     reason = (ok and why or "officer binding unavailable")
@@ -114,6 +121,24 @@ local function idleTeam(seen, address, player, now)
                         .. " "
                         .. id
                 end
+            end
+        end
+    end
+    for side = 1, 2 do
+        if not free[side] then ranges[side] = nil end
+    end
+    orders.guard = Crew.guard(life.settings, ranges, orders.guard)
+    for side = 1, 2 do
+        if free[side] and Crew.supports(life.settings, side, orders.guard) then
+            local range = ranges[side]
+            local untilTime = orders.returning[side]
+            if moving or not range or range > Crew.localRange then
+                orders.returning[side] = now + Crew.settle
+                reason, free[side] = "following player", false
+            elseif untilTime and (now < untilTime or range > Crew.near) then
+                reason, free[side] = "regrouping", false
+            else
+                orders.returning[side] = nil
             end
         end
     end
@@ -150,6 +175,7 @@ local function opportunity(seen, address, now, player)
         --@end
         startWork(team, manager, nil, false)
         orders.sweep.automatic, orders.sweep.free, orders.sweep.checked = true, free, now
+        orders.sweep.guard = orders.guard
         orders.sweep.opportunity, orders.sweep.command = orders.readyAt, orders.lastCommand
         orders.readyTeam = nil
     end
@@ -168,6 +194,8 @@ local function availableSides(job, seen, address, now, player)
         if not job.task and not wing then return false end
         free = {}
     end
+    job.guard = orders.guard
+    if wing then wing.guard = orders.guard end
     if not wing then
         if job.task then free[job.task.side] = true end
         job.free = free

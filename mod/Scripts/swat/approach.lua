@@ -101,6 +101,11 @@ local function move(t, point, now, action)
         telemetry.route(t, radius, now, action) --@debug
         return false, radius
     end
+    local peer = orders.trips[3 - t.side]
+    if peer and peer.goal and math.abs(goal.Z - peer.goal.Z) < half
+        and range(goal, peer.goal) < radius + peer.radius then
+        return false, "occupied"
+    end
     local paths = StaticFindObject("/Script/AIModule.Default__AIBlueprintHelperLibrary")
     if
         not paths
@@ -204,6 +209,7 @@ local function scout(t, entry, now, player)
         return true
     end
     if orders.trips[t.side] ~= t then return false end
+    if reason == "occupied" then return finish(t, "destination reserved") end
     telemetry.autonomy(
         "navigation rejected / officer " .. t.id,
         true,
@@ -221,6 +227,7 @@ local function start(entry, manager, point, now, purpose, episode, player)
     local side = controller:GetTeam()
     if
         orders.trips[side]
+        or purpose == "explore" and side == orders.guard
         or not Crew.permits(life.settings, side, purpose)
         or not live(entry, manager, side)
         or controller:GetMoveStatus() ~= 0
@@ -307,12 +314,14 @@ local function choose(job, team, player, now)
     then
         return true
     end
-    if helpers.groundSpeed(player) > 180 then return end
-    local selected, available = {}, {}
+    local moving = helpers.groundSpeed(player) > Crew.moving
+    local selected = {}
     for _, officer in pairs(team) do
         local side = officer.side or officer.controller:GetTeam()
         if
             Crew.permits(life.settings, side, "explore")
+            and side ~= job.guard
+            and (not moving or Crew.role(life.settings, side) == "Search")
             and not orders.trips[side]
             and officer.state == "available"
             and not officer.kind
@@ -323,7 +332,6 @@ local function choose(job, team, player, now)
             and player:GetDistanceTo(officer.pawn) <= Access.explorationRange
             and not (officer.npc.condition and officer.npc.condition.injured)
         then
-            available[side] = (available[side] or 0) + 1
             local other = selected[side]
             local load = officer.duty and officer.duty.load or 0
             local otherLoad = other and other.duty and other.duty.load or 0
@@ -338,16 +346,9 @@ local function choose(job, team, player, now)
         end
     end
     local active = false
-    local first = Crew.role(life.settings, 2) == "Search" and 2 or 1
-    for _, side in ipairs({ first, 3 - first }) do
+    for side = 1, 2 do
         local officer = selected[side]
-        local other = 3 - side
-        local cover = available[side] == 1
-            and Crew.role(life.settings, side) == "Flexible"
-            and Crew.role(life.settings, other) == "Search"
-            and orders.trips[other]
-            and orders.trips[other].purpose == "explore"
-        if officer and not cover then
+        if officer then
             if life.measuring then pcall(HFSettings, "exploration") end
             local entry = life.previous[officer.id]
             local ok, started = pcall(start, entry, job.manager, nil, now, "explore", nil, player)
@@ -445,7 +446,8 @@ local function advance(t, seen, manager, now, player, scanError, engaged)
     if
         t.purpose == "explore"
         and (
-            helpers.groundSpeed(player) > 180
+            t.side == orders.guard
+            or helpers.groundSpeed(player) > Crew.moving and Crew.role(life.settings, t.side) ~= "Search"
             or player:GetDistanceTo(t.pawn) > Access.explorationRange
         )
     then

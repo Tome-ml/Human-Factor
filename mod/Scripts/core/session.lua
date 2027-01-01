@@ -51,7 +51,7 @@ function life.resetOrders()
     end
     orders.orderHooks, orders.inMenu = hooks, menu
     orders.trips, orders.intents, orders.appliedStacks, orders.lastExplicit = {}, {}, {}, {}
-    orders.commandAt = {}
+    orders.commandAt, orders.returning = {}, {}
 end
 life.resetOrders()
 function life.orders.inMenu(side)

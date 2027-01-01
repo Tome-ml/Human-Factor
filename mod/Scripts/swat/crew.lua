@@ -1,6 +1,12 @@
 local Access = require("swat/access")
 local Crew = { roles = { "Support", "Search", "Flexible", "Directed" } }
 
+-- Centimeters and game seconds, sampled on the existing squad poll
+Crew.near = 350
+Crew.localRange = 650
+Crew.moving = 180
+Crew.settle = 1.5
+
 function Crew.role(settings, side)
     if not settings or settings.enabled == 0 then return "Directed" end
     local value = side == 1 and settings.redTeam or side == 2 and settings.blueTeam
@@ -12,14 +18,38 @@ function Crew.canSearch(settings, side)
     return role == "Search" or role == "Flexible"
 end
 
-function Crew.permits(settings, side, kind, player, target)
+-- Keep the same companion while both teams remain in range
+function Crew.guard(settings, ranges, current)
+    local best, priority
+    for side = 1, 2 do
+        local role, range = Crew.role(settings, side), ranges[side]
+        if range and (role == "Support" or role == "Flexible") then
+            local rank = (range <= Crew.localRange and 0 or 2) + (role == "Support" and 0 or 1)
+            if not best or rank < priority
+                or rank == priority and (side == current or best ~= current and range < ranges[best])
+            then
+                best, priority = side, rank
+            end
+        end
+    end
+    return best
+end
+
+function Crew.supports(settings, side, guard)
+    local role = Crew.role(settings, side)
+    return role == "Support" or role == "Flexible" and guard == side
+end
+
+function Crew.permits(settings, side, kind, player, target, guard)
     if kind == "explore" then
         return Crew.canSearch(settings, side) and settings.explore == 1
     end
     local role = Crew.role(settings, side)
     if role == "Directed" then return false end
     if not target then return true end
-    return settings[kind] ~= 0 and (role ~= "Support" or player:GetDistanceTo(target) <= 650)
+    if settings[kind] == 0 then return false end
+    if side == guard then return player:GetDistanceTo(target) <= Crew.near end
+    return role ~= "Support" or player:GetDistanceTo(target) <= Crew.localRange
 end
 
 local function read(pawn, method)
@@ -280,6 +310,9 @@ function Crew.scan(api, job, seen, address, now)
                 reserved[key] = type(reserved[key]) == "table" or officer
             end
             if selected then
+                local support = job.automatic and Crew.supports(job.settings, membership, job.guard)
+                officer.support = support
+                local separated = support and entry.formationRange and entry.formationRange > Crew.localRange
                 -- Player commands can arrive between polls and need a fresh position
                 officer.point = job.automatic and entry.routePoint
                 if not officer.point then
@@ -287,10 +320,12 @@ function Crew.scan(api, job, seen, address, now)
                     job.map:visit(id, officer.point, now, npc.passage and npc.passage.at == now)
                 end
                 team[id] = officer
-                officer.state = job.automatic and entry.idle == false and "unavailable"
+                officer.state = (separated or job.automatic and entry.idle == false) and "unavailable"
                     or api.attempt(Crew.available, api, entry, job.manager, membership)
                     or "unavailable"
-                if officer.state == "available" and not kind then ready = true end
+                if not officer.disabled and officer.state == "available" and not kind then
+                    ready = true
+                end
                 --@debug
                 duty.state = officer.disabled and "unavailable" or kind or officer.state
                 duty.specialty = nil
