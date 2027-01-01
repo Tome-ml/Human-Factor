@@ -67,11 +67,7 @@ def suspect_timing(mind, now, emotion, decision=None, *, combat=False):
     decision = decision or mind.current(now, emotion)
     task = task_performance(mind, now, emotion, appraisal=decision.appraisal)
     proficiency = mind.weapon_skill if mind.weapon_skill >= 0 else mind.practice
-    reserve = (
-        (proficiency - 0.5) * 0.15
-        + (mind.character.personality.agency - 0.5) * 0.06
-        + (0.35 - decision.hesitation) * 0.10
-    )
+    reserve = (proficiency - 0.5) * 0.15 + (decision.initiative - 0.52) * 0.16
     commitment = resistance(mind, decision.self_preservation) if mind.stage == "combat" else 0
     turn = 100 * (reserve + commitment) - COMBAT["motor"] * (1 - task.motor_stability)
     delay = task.latency_cost + (1 - task.latency_cost) * mind.injury

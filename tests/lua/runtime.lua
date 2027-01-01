@@ -1374,6 +1374,7 @@ if scenario == "diagnostics" then
             assert(response(0.2, 500) > 0)
             assert(response(0.2, 500) < response(0.5, 500))
             local oldSight, oldTarget = session.sightCache, controller.TargetingComponent
+            local getWorld, distance = actor.GetWorld, actor.GetDistanceTo
             local world, first, second, target = object(71), object(72), object(73), object(74)
             first.GetWorld = function() return world end
             second.GetWorld, actor.GetWorld = first.GetWorld, first.GetWorld
@@ -1392,6 +1393,8 @@ if scenario == "diagnostics" then
             target.GetKnownFriendlyCount = function() return 1 end
             assert(response(0.5, 500) < alone)
             controller.TargetingComponent, session.sightCache = oldTarget, oldSight
+            actor.GetWorld, actor.GetDistanceTo = getWorld, distance
+            actor.SuppressionAmount, actor.bAimingAtTarget = nil, nil
             patient.role, state.role = "civilian", "civilian"
             response(0.8, 500)
             for t = 42, 72, 6 do

@@ -82,8 +82,7 @@ Proposal Mind::propose(const Emotion &emotion, double now) const {
                             reaction = scale["reaction"];
         auto performance = task(assessment, emotion);
         double proficiency = weapon_skill >= 0 ? weapon_skill : practice;
-        double reserve = (proficiency - .5) * .15 + (traits.agency - .5) * .06 +
-                         (.35 - decision.hesitation) * .10;
+        double reserve = (proficiency - .5) * .15 + (decision.initiative - .52) * .16;
         double commitment = stage == "combat" ? resistance : 0;
         proposal.turn = std::clamp(
             100 * (reserve + commitment) - motor * (1 - performance.motor_stability), -20., 17.);
@@ -146,8 +145,8 @@ Proposal Mind::propose(const Emotion &emotion, double now) const {
         auto choices = character.evaluate_actions(decision, role == "suspect" ? suspect : civilian);
         double margin = choices.scores[0].score - choices.scores[1].score;
         if (role == "suspect") {
-            margin += .18 * injury + .16 * std::max(0., -social) + .09 * tuning.surrender -
-                      resistance;
+            margin +=
+                .18 * injury + .16 * std::max(0., -social) + .09 * tuning.surrender - resistance;
             margin *= 1 - .20 * tuning.morale;
             factor = unit(factor * (1 + .20 * tuning.morale));
         } else

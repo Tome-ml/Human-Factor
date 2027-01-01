@@ -173,7 +173,8 @@ local function express(controller, pawn, npc, component, morale, recent, transit
             and (challenge or pawn:IsHesitating() == true)
             and helpers.attempt(currentMorale, controller, pawn, component) == morale
         then
-            amount = moraleAdjustment(controller, pawn, npc, state, morale, pressure, challenge, age)
+            amount =
+                moraleAdjustment(controller, pawn, npc, state, morale, pressure, challenge, age)
         end
     end
     local lowerMorale = amount >= 0.0001
