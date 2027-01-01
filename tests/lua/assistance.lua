@@ -1416,19 +1416,13 @@ if scenario == "navigation" then
             session.settings.redTeam, session.settings.blueTeam = red, blueRole
             destination, nextBlue = nil, nil
             HFWork("reset 0")
-            local team = loaded["swat/crew"].scan(
-                api,
-                {
-                    team = 5,
-                    manager = manager,
-                    map = system.map,
-                    settings = session.settings,
-                    automatic = true,
-                },
-                session.previous,
-                0,
-                290
-            )
+            local team = loaded["swat/crew"].scan(api, {
+                team = 5,
+                manager = manager,
+                map = system.map,
+                settings = session.settings,
+                automatic = true,
+            }, session.previous, 0, 290)
             return approach.choose({ manager = manager }, team, player, 290)
         end
         for _, roles in ipairs({ { 1, 0 }, { 1, 2 }, { 1, 3 }, { 2, 1 }, { 0, 1 } }) do
@@ -1559,7 +1553,7 @@ if scenario == "navigation" then
     c.GetFallinActivity, c.GetMoveActivity, c.GetMoveToActivity = none, none, none
     c.StackUpActivity, a.bIsSwapping, a.TimeNotMoving = a, true, 0
     a.IsA = function(_, name) return name == "/Script/ReadyOrNot.TeamStackUpActivity" end
-    orders.intents[1] = { team = 1, time = 281, command = 20 }
+    orders.intents[1] = { team = 1, time = 200, command = 20, name = "StackUpSplit" }
     at, destination, input =
         { X = 140, Y = 0, Z = 90 }, { X = 750, Y = 0, Z = 0 }, { X = 0, Y = 0, Z = 0 }
     for i = 281, 287 do
@@ -1626,7 +1620,19 @@ if scenario == "navigation" then
             entry.stage = "combat"
             step(t + 14)
             assert(not member.recovery and not a.bRecalculatePathOnBlocked and moves == prior)
-            entry.stage, c[field] = "calm", previous
+            entry.stage, a.IsActivityComplete = "calm", yes
+            step(t + 70)
+            if
+                purpose == "collect"
+                or purpose == "restrain"
+                or purpose == "report"
+                or purpose == "door"
+            then
+                assert(not orders.intents[1], name)
+            else
+                assert(member.directive.ended, name)
+            end
+            a.IsActivityComplete, c[field] = no, previous
             routing.cancel()
         end
         c.GetFallinActivity, a.IsA = returns(a), no

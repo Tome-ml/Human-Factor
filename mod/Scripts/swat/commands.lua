@@ -219,7 +219,6 @@ local function taskChoice(widget, controller, address, team, frame, code, kind, 
     end
 end
 
--- DoCommand can precede menu selection
 local function dispatch(context, command, queued, activeTeam)
     orders.stackIntent = nil
     local value = command:get()
@@ -228,14 +227,26 @@ local function dispatch(context, command, queued, activeTeam)
     local controller, address = commandOwner(widget)
     if not controller or not coordination.teams[team] then return end
     local frame, code = frameNumber(), value.CommandType
-    -- DoCommand names the recipients even if the widget selection has changed
-    if code == 0 or code == 146 then return end
+    -- Acknowledgements and PC_ submenu entries do not issue officer orders
+    if code == 0 or code >= 111 and code <= 135 or code == 146 then return end
     local pending = queued:get() ~= false
+    -- DoCommand supplies the recipients even when the widget selection has changed
     local prior = interrupt(team, frame, code, pending)
     if pending or code == 103 or code == 9 then return end
     local pressed = helpers.attempt(localPress, controller, value)
     if not prior and life.gameSeconds then
         local name = helpers.attempt(commandName, code)
+        if
+            name
+            and (
+                name:match("^SwapWith")
+                or name == "UnFocus_Individual"
+                or name == "CancelEscort"
+                or name == "MoveTo_Stop_Individual"
+            )
+        then
+            return
+        end
         local intent = {
             team = team,
             time = life.gameSeconds,

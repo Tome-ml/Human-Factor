@@ -626,9 +626,14 @@ command(1, 103, "Cancel")
 assert(not orders.sweep)
 command(5, 19, "StackUp")
 local stack = orders.intents[1]
+command(1, 111, "Roger")
+command(1, 131, "FallIn")
+assert(orders.intents[1] == stack and orders.intents[2] == stack)
 command(2, 8, "Hold", nil, { selected = 1 })
 assert(stack and orders.intents[1] == stack and orders.intents[2].name == "Hold")
 command(2, 9, "Resume")
+assert(orders.intents[1] == stack and not orders.intents[2])
+command(2, 79, "SwapWithAlpha")
 assert(orders.intents[1] == stack and not orders.intents[2])
 command(5, 103, "Cancel", nil, { selected = 1 })
 assert(not next(orders.intents))
@@ -1043,6 +1048,21 @@ do
     loops[2]()
     loops[2]()
     assert(session.settings.enabled == 1 and session.channel.adaptive)
+    orders.intents[1], orders.trips[2] = { name = "Hold" }, { side = 2, id = 99 }
+    env.HFSettings = function(request)
+        if request:match("^begin ") then
+            return "enabled=0 redTeam=3 blueTeam=2 explore=0 metrics=0 studying=0"
+        end
+        return settings(request)
+    end
+    session.restoreGameplay = true
+    loops[2]()
+    assert(session.settings.enabled == 0 and not session.channel.adaptive)
+    assert(not next(orders.intents) and not next(orders.trips) and not orders.cachedManager)
+    env.HFSettings, session.restoreGameplay = settings, true
+    loops[2]()
+    loops[2]()
+    assert(session.settings.redTeam == 1 and session.settings.blueTeam == 0)
 end
 assert((#health > 0) == (arg[2] == "1"))
 scenario("runtime", "diagnostics", {

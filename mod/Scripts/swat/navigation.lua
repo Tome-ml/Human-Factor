@@ -348,7 +348,7 @@ local commandRoles = {
 }
 
 local function matches(name, purpose)
-    if not name or name == "Resume" or name == "Execute" then return true end
+    if not name or name == "Execute" then return true end
     if name:match("^FallIn") then return purpose == "formation" end
     if name:match("^StackUp") then return purpose == "stack" or purpose == "move" end
     if name:find("Clear") then
@@ -357,8 +357,9 @@ local function matches(name, purpose)
     if name:match("^SearchAndSecure") then
         return purpose == "search" or purpose == "landmark" or purpose == "move"
     end
-    if name:match("^MoveTo") then return purpose == "move" and name ~= "MoveTo_Stop_Individual" end
-    return commandRoles[name] == purpose
+    if name:match("^MoveTo") then return purpose == "move" end
+    if name == "Hold" or name == "Cover" or name:match("^Focus") then return false end
+    return (commandRoles[name] or "native") == purpose
 end
 
 local function bind(entry, manager, now)
@@ -386,8 +387,21 @@ local function bind(entry, manager, now)
             return
         end
         if b.activity:IsActivityComplete() == true then
-            -- A targeted order is carried out by one officer on behalf of the team
-            if commandRoles[intent.name] then
+            -- A staging move can finish before the team stacks or enters
+            local name = intent.name or ""
+            if
+                b.purpose == "move" and (name:match("^StackUp") or name:find("Clear"))
+                or b.purpose == "stack" and name:find("Clear")
+            then
+                npc.directive, npc.obstruction = nil, nil
+                return
+            end
+            if
+                commandRoles[name]
+                or b.purpose == "native"
+                or name:find("_Individual")
+                or name:match("^MoveTo%u")
+            then
                 for team, pending in pairs(orders.intents) do
                     if pending == intent then orders.intents[team] = nil end
                 end
@@ -401,7 +415,7 @@ local function bind(entry, manager, now)
             npc.directive, npc.obstruction = nil, nil
             return
         end
-        return current
+        return current and b.purpose ~= "native"
     end
     if
         now < intent.time
@@ -418,6 +432,8 @@ local function bind(entry, manager, now)
     if not purpose and npc.watch and helpers.same(a, c:GetFallinActivity()) then
         purpose = "formation"
     end
+    -- Track completion of nonmovement activities without modifying their paths
+    if not purpose and entry.stage == "calm" then purpose = "native" end
     if not purpose or not matches(intent.name, purpose) then return end
     local target
     if targets[purpose] or purpose == "report" then
@@ -441,7 +457,7 @@ local function bind(entry, manager, now)
         purpose = purpose,
         target = target,
     }
-    return true
+    return purpose ~= "native"
 end
 
 local function recover(entry, manager, now, bound)
