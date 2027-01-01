@@ -94,7 +94,7 @@ end
 
 local function interrupted(npc)
     npc.passage, npc.activity, npc.watch, npc.obstruction, npc.directive = nil, nil, nil, nil, nil
-    npc.helpAction, npc.trackingOwner, npc.pendingDecision = nil, nil, nil
+    npc.helpAction, npc.pendingDecision = nil, nil
     npc.responseReady, npc.hesitating, npc.inSight, npc.absentSince = nil, nil, nil, nil
     npc.exposed, npc.cleanSince, npc.considered, npc.cues, npc.contactSeen = nil, nil, nil, nil, nil
     npc.pending, npc.response, npc.shadow, npc.runs, npc.recent = nil, nil, nil, nil, nil

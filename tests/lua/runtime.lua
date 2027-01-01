@@ -1639,6 +1639,31 @@ end
 local c, p, s = combatant(4)
 local c2, p2, s2 = combatant(5)
 do
+    local controller, pawn, suspect = combatant(55)
+    local target = controller.TargetingComponent
+    suspect.helpAction = { IsValid = yes, OwningController = controller }
+    controller.CallForHelpCoolDownDuration, suspect.shadow.help = 10, 10
+    assert(edits.responsiveness(controller, pawn, suspect))
+    assert(
+        target.RequiredTimeTrackingTarget > 0.1352 and controller.CallForHelpCoolDownDuration == 11
+    )
+    pawn.Controller, controller.Pawn = nil, nil
+    target.LastKnownTrackingTime = 19
+    clear(suspect)
+    assert(
+        target.RequiredTimeTrackingTarget == 0.1352 and controller.CallForHelpCoolDownDuration == 10
+    )
+    assert(pawn.FocusTurnSpeed == 10 and target.LastKnownTrackingTime == 19)
+
+    pawn.Controller, controller.Pawn = controller, pawn
+    assert(edits.responsiveness(controller, pawn, suspect))
+    local held = target.RequiredTimeTrackingTarget
+    controller.Pawn = actor(90)
+    clear(suspect)
+    assert(held > 0.1352 and target.RequiredTimeTrackingTarget == held)
+    assert(controller.CallForHelpCoolDownDuration == 11)
+end
+do
     local actorController, pawn, civilian = combatant(6)
     actorController.CurrentActivity, actorController.GetEscortedCharacterActivity = nil, noop
     pawn.bPreArrested, pawn.bMovementLocked, pawn.bIsMoving = false, false, false

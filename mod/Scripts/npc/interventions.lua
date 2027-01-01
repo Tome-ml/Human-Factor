@@ -78,7 +78,7 @@ local function restoreResponse(field, change)
     if responseKey(helpers.pawnKey(object), field) ~= change.key then return "expired" end
     if ModRef:GetSharedVariable(change.key) ~= change.marker then return "owner changed" end
     -- The pawn retains its own turn settings across a controller handoff
-    if field ~= "FocusTurnSpeed" and field ~= "TurnDegreesPerSecond" and not change.owned() then
+    if field ~= "FocusTurnSpeed" and field ~= "TurnDegreesPerSecond" and not change.owned(true) then
         return "owner changed"
     end
     local current = object[field]
@@ -133,7 +133,12 @@ end
 
 local function targeting(controller)
     local target = controller.TargetingComponent
-    if target and target:IsValid() and helpers.same(target:GetOwner(), controller) then
+    if
+        target
+        and target:IsValid()
+        and not target:HasAnyFlags(helpers.templates)
+        and helpers.same(target:GetOwner(), controller)
+    then
         return target
     end
 end
@@ -389,9 +394,11 @@ local function aim(controller, pawn, npc, percent)
     if not prior and combat[cone] ~= 1 then return "nonstandard baseline" end
     -- Combat activities can outlast weapon drops and unpossession
     local function owned()
+        if not controller:IsValid() then return false end
+        local current = controller.Pawn
+        if current and current:IsValid() and not helpers.same(current, pawn) then return false end
         local character = combat:GetCharacter()
-        return controller:IsValid()
-            and controller:IsSuspect() == true
+        return controller:IsSuspect() == true
             and controller:IsSWAT() == false
             and helpers.same(combat:GetOwningController(), controller)
             and (not character or not character:IsValid() or helpers.same(character, pawn))
@@ -454,8 +461,14 @@ local function responsiveness(controller, pawn, npc)
         return false
     end
     npc.retired = npc.retired or {}
-    local function owned()
-        return controller:IsValid() and pawn:IsValid() and helpers.possesses(controller, pawn)
+    local function owned(restoring)
+        if not controller:IsValid() then return false end
+        -- An unpossessed controller can still own its original targeting component
+        if restoring then
+            local current = controller.Pawn
+            if not current or not current:IsValid() then return true end
+        end
+        return pawn:IsValid() and helpers.possesses(controller, pawn)
     end
     if not owned() then return false end
     if not npc.key then npc.key = helpers.pawnKey(pawn) end
@@ -516,16 +529,15 @@ local function responsiveness(controller, pawn, npc)
     responseField(npc, pawn, "FocusTurnSpeed", state.turn, owned)
     responseField(npc, pawn, "TurnDegreesPerSecond", state.turn, owned)
     local target = helpers.attempt(targeting, controller)
-    local function tracking()
-        return owned()
+    local function tracking(restoring)
+        return owned(restoring)
             and target:IsValid()
             and helpers.same(target:GetOwner(), controller)
             and helpers.same(controller.TargetingComponent, target)
     end
-    local valid = target and not target:HasAnyFlags(helpers.templates)
     local changes = edits.responses[npc]
     if state.settle ~= 0 or (changes and changes.RequiredTimeTrackingTarget) then
-        if valid and helpers.attempt(settleMatches, target) then
+        if target and helpers.attempt(settleMatches, target) then
             local prior = changes and changes.RequiredTimeTrackingTarget
             responseField(npc, target, "RequiredTimeTrackingTarget", state.settle, tracking)
             local change = edits.responses[npc] and edits.responses[npc].RequiredTimeTrackingTarget
@@ -542,7 +554,7 @@ local function responsiveness(controller, pawn, npc)
         and not npc.retired.LastKnownTrackingTime
         and (state.tracking < 0 or prior)
     then
-        if valid and helpers.attempt(trackingMatches, target, prior) then
+        if target and helpers.attempt(trackingMatches, target, prior) then
             responseField(npc, target, "LastKnownTrackingTime", state.tracking, tracking)
         else
             unavailable(npc, "LastKnownTrackingTime")

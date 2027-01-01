@@ -90,7 +90,12 @@ local function cowerDuration(controller, pawn, npc, now)
     then
         return false
     end
-    local base = pawn.CivilianCowerActivityDuration
+    local base = telemetry.readField(
+        "cower seconds",
+        restoration.readFloat,
+        pawn,
+        "CivilianCowerActivityDuration"
+    )
     local active = edits.cowers[npc]
     if active then
         if not restoration.held(active, base) then
@@ -257,7 +262,7 @@ local function modulate(controller, pawn, npc, yielding, now)
     local mode = move.MovementMode
     if mode ~= 1 and mode ~= 2 then return paceNote(npc.role, "outside walking modes") end
     local field = "MaxWalkSpeed"
-    local base = move[field]
+    local base = telemetry.readField("walking speed", restoration.readFloat, move, field)
     if not helpers.finite(base) or base < 1 or base > 10000 then return false end
     local limit = edits.limits[npc]
     if not helpers.same(controller.CurrentActivity, npc.activity) then return false end
