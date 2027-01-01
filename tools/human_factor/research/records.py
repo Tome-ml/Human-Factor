@@ -71,11 +71,17 @@ def validate(row: dict, *, archived=False) -> None:
     require(row["build"] == RESEARCH["build"] and type(row["build"]) is int)
     require(row["outcome"] in RESEARCH["outcomes"] and type(row["surveyDue"]) is bool)
     require(row["outcome"] != "interrupted" or not row["surveyDue"])
-    exact(row["gameplay"], DEFAULTS)
-    values = effective(row["gameplay"])
+    gameplay = row["gameplay"]
+    values = effective(gameplay)
+    expected = DEFAULTS
+    if "mode" in gameplay:
+        exact(gameplay, (DEFAULTS.keys() - {"redTeam", "blueTeam"}) | {"mode"})
+        expected = DEFAULTS | {"redTeam": 2, "blueTeam": 2}
+    else:
+        exact(gameplay, DEFAULTS)
     require(values["enabled"] == 1)
     if position:
-        require(values == DEFAULTS | {"learning": int(row["condition"] == "B")})
+        require(values == expected | {"learning": int(row["condition"] == "B")})
     validate_measurements(row)
 
 

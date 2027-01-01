@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 from human_factor.data.missions import BY_KEY
 
 from human_factor.reference.settings import DEFAULTS, RESEARCH
-from human_factor.research.__main__ import cell, run
+from human_factor.research.__main__ import cell, columns, fields, run
 from human_factor.research.analysis import analyze
 from human_factor.research.records import (
     canonical,
@@ -178,6 +178,20 @@ class Research(unittest.TestCase):
                 validate(row | bad)
         self.assertEqual(cell(" =cmd"), "' =cmd")
         self.assertEqual(cell(None), "MISSING")
+
+    def test_old_missions_keep_their_recorded_settings(self):
+        row = synthetic("a", 1, arm="A")
+        gameplay = row["gameplay"]
+        del gameplay["redTeam"], gameplay["blueTeam"]
+        gameplay["mode"] = 0
+        validate(row)
+        record = dict(ingested="date", sha256="hash", record=row)
+        exported = dict(zip(columns("mission"), fields(record, "mission"), strict=True))
+        self.assertEqual(exported["gameplay.mode"], 0)
+        self.assertEqual(exported["gameplay.redTeam"], "MISSING")
+        for change in ({"mode": 2}, {"blueTeam": 0}, {"mode": True}):
+            with self.assertRaises(ValueError):
+                validate(row | {"gameplay": gameplay | change})
 
     def test_missing_measurements_require_a_gap(self):
         row = synthetic("a", 1)

@@ -1,3 +1,10 @@
+local Crew = require("swat/crew")
+local responsibilities = {
+    "Stay with you and help with nearby tasks.",
+    "Handle mission tasks and scout ahead when exploration is on.",
+    "Handle tasks or scout ahead. Stay with you if the other team is searching and no teammate can stay.",
+    "Wait for your orders. Officers still respond to threats.",
+}
 local levels = { "Very low", "Low", "Normal", "High", "Very high" }
 local presets = { "Recommended", "Realistic", "Unpredictable", "Aggressive", "Custom" }
 local pages = {
@@ -119,16 +126,8 @@ local pages = {
         },
     },
     SWAT = {
-        {
-            "mode",
-            "Autonomy",
-            { "Autonomous", "Assisted", "Player-directed" },
-            {
-                "Idle officers can scout ahead and handle local tasks. Your orders come first.",
-                "Officers help with nearby tasks without scouting ahead.",
-                "Officers wait for your orders before taking on tasks.",
-            },
-        },
+        { "redTeam", "Red Team", Crew.roles, responsibilities },
+        { "blueTeam", "Blue Team", Crew.roles, responsibilities },
         { "explore", "Independent exploration", false, "Let idle officers scout ahead." },
         {
             "restrain",
@@ -168,9 +167,15 @@ local function reason(values, key)
     if key == "influence" and values.social == 0 then
         return "Turn on Social influence in General."
     end
-    if key == "explore" and values.mode ~= 0 then return "Requires Autonomous mode." end
-    if values.mode == 2 and (key == "collect" or key == "restrain" or key == "initiative") then
-        return "In Player-directed mode, officers wait for your orders."
+    if key == "explore" and not Crew.canSearch(values, 1) and not Crew.canSearch(values, 2) then
+        return "Set a team to Search or Flexible first."
+    end
+    if
+        (key == "collect" or key == "restrain" or key == "initiative")
+        and not Crew.permits(values, 1)
+        and not Crew.permits(values, 2)
+    then
+        return "Both teams are waiting for your orders."
     end
 end
 

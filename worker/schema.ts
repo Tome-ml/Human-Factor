@@ -10,6 +10,10 @@ export type Submission = ObjectData & {
 }
 
 const controls = game.controls as Record<string, (string | number)[]>
+const legacyControls = { ...controls }
+delete legacyControls.redTeam
+delete legacyControls.blueTeam
+legacyControls.mode = [0, 2, "SWAT"]
 
 const integer = (value: unknown, max = 1_000_000): value is number =>
     typeof value === "number" && Number.isSafeInteger(value) && value >= 0 && value <= max
@@ -151,6 +155,8 @@ export function valid(
         if (record.condition !== (record.position % 2 ? record.first : other)) return false
     } else if (record.first !== "" || record.condition !== "observational") return false
     if (kind === "survey") return validSurvey(record)
+    const rules =
+        object(record.gameplay) && Object.hasOwn(record.gameplay, "mode") ? legacyControls : controls
     if (
         record.id !== record.mission ||
         record.build !== schema.build ||
@@ -160,12 +166,12 @@ export function valid(
         !schema.outcomes.includes(record.outcome) ||
         typeof record.surveyDue !== "boolean" ||
         (record.outcome === "interrupted" && record.surveyDue) ||
-        !exact(record.gameplay, Object.keys(controls)) ||
+        !exact(record.gameplay, Object.keys(rules)) ||
         record.gameplay.enabled !== 1
     )
         return false
     for (const [key, value] of Object.entries(record.gameplay)) {
-        const [normal, max] = controls[key]
+        const [normal, max] = rules[key]
         if (!integer(value, Number(max))) return false
         if (trial && value !== (key === "learning" ? Number(record.condition === "B") : normal))
             return false

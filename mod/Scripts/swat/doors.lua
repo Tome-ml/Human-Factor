@@ -39,7 +39,7 @@ end
 
 local function request(t, door, now, live)
     local a, p, m = door.actor, t.pawn, t.manager
-    if not valid(a, p) or orders.mode ~= "autonomous" or not door.hit then
+    if not valid(a, p) or not Crew.permits(life.settings, t.side, "explore") or not door.hit then
         return "door unavailable"
     end
     local watched = orders.doors or {}
@@ -143,7 +143,6 @@ local function observe(t, seen, now)
         or orders.inMenu(t.side)
         or not life.channel.adaptive
         or not life.channel.connected
-        or orders.mode ~= "autonomous"
         or Crew.busy(m, t.side)
     then
         return "door interrupted"
@@ -203,7 +202,7 @@ local function observe(t, seen, now)
 end
 
 local function doorChanged(pawn, center, now)
-    if not HFWork or not center or orders.mode ~= "autonomous" then return end
+    if not HFWork or not center then return end
     local radius = helpers.attempt(Access.dimensions, pawn)
     if radius then reportDoor(now, center.x, center.y, center.z, radius) end
 end

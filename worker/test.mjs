@@ -5,7 +5,7 @@ import { test } from "node:test"
 import { unstable_dev } from "wrangler"
 
 import worker, { cleanup } from "./index.ts"
-import { canonical, digest, schema } from "./schema.ts"
+import { canonical, digest, schema, valid } from "./schema.ts"
 import { migrate } from "./migrate.ts"
 import { legacyKey } from "./storage.ts"
 import game from "../data/gameplay.json" with { type: "json" }
@@ -85,6 +85,17 @@ const gameRecord = {
     intervals: Object.fromEntries(schema.intervals.map(k => [k, [0, null]])),
     calibration: Array.from({ length: 5 }, () => [0, 0, 0, 0]),
 }
+test("mission settings must match one complete gameplay schema", () => {
+    const { redTeam, blueTeam, ...common } = gameRecord.gameplay
+    const check = gameplay => valid({ ...gameRecord, gameplay }, "mission")
+    assert.ok(check({ ...common, mode: 2 }))
+    assert.ok(check({ ...common, redTeam: 3, blueTeam: 2 }))
+    assert.ok(!check({ ...common, mode: 0, redTeam }))
+    assert.ok(!check({ ...common, blueTeam }))
+    assert.ok(!check({ ...common, mode: 3 }))
+    assert.ok(!check({ ...common, redTeam: 4, blueTeam }))
+})
+
 const survey = {
     ...common,
     id: "s-" + mission,

@@ -258,7 +258,6 @@ end
 
 function Assistance:options(job, team, reserved, people, address, player, now, observeOnly)
     local api, tasks, choices, observed = self.api, self.tasks, {}, {}
-    local assisted = job.automatic and not job.autonomous
     local surveyed, playerPoint = false, nil
     for _, o in pairs(team) do
         if not o.disabled and (o.state == "available" or o.activity) then
@@ -289,10 +288,6 @@ function Assistance:options(job, team, reserved, people, address, player, now, o
                 local range = api.attempt(distanceTo, o.pawn, actor)
                 if not (range and range > 0 and range <= 650) then goto continue end
                 if not record then
-                    if assisted and not (player:GetDistanceTo(actor) <= 650) then
-                        observed[addr] = {}
-                        goto continue
-                    end
                     record = tasks:observe(api, actor, people[addr], reserved[addr], now)
                     observed[addr] = record
                 end
@@ -300,7 +295,7 @@ function Assistance:options(job, team, reserved, people, address, player, now, o
                 local t = record.task
                 if
                     not t
-                    or job.automatic and job.settings and job.settings[t.kind] == 0
+                    or job.automatic and not Crew.permits(job.settings, o.side, t.kind, player, actor)
                     or job.unsupported[t.kind]
                     or t.kind == "report" and not job.reportsAvailable
                     or t.reserved
@@ -638,7 +633,6 @@ function Assistance:step(seen, address, now, player, frame)
             manager = job.manager,
             session = job.session,
             automatic = true,
-            autonomous = job.autonomous,
             settings = job.settings,
             split = other,
             free = { [other] = true },

@@ -1,6 +1,6 @@
 --@reference
 local Crew = require("swat/crew")
-local channel, orders, metrics, helpers, telemetry, eligibility, commandState, teams, startWork =
+local channel, orders, metrics, helpers, telemetry, life, commandState, teams, startWork =
     ...
 --@end
 local function idleOfficer(entry, side, manager, address, player, moving)
@@ -85,7 +85,11 @@ local function idleTeam(seen, address, player, now)
     local moving = helpers.groundSpeed(player) > 180
     for side = 1, 2 do
         local trip = orders.trips[side]
-        if orders.inMenu(side) or trip and trip.purpose ~= "explore" then
+        if
+            not Crew.permits(life.settings, side)
+            or orders.inMenu(side)
+            or trip and trip.purpose ~= "explore"
+        then
             free[side] = false
         elseif Crew.busy(manager, side) then
             reason, free[side] = teams[side] .. " committed", false
@@ -119,7 +123,7 @@ local function idleTeam(seen, address, player, now)
 end
 
 local function opportunity(seen, address, now, player)
-    if not now or orders.sweep or orders.mode == "player-directed" then return end
+    if not now or orders.sweep then return end
     local ok, team, manager, free = pcall(idleTeam, seen, address, player, now)
     local eligible = ok and team or 0
     if not ok then telemetry.readField("idle team", error, team) end
@@ -147,7 +151,6 @@ local function opportunity(seen, address, now, player)
         --@end
         startWork(team, manager, nil, false)
         orders.sweep.automatic, orders.sweep.free, orders.sweep.checked = true, free, now
-        orders.sweep.autonomous = orders.mode == "autonomous"
         orders.sweep.opportunity, orders.sweep.command = orders.readyAt, orders.lastCommand
         orders.readyTeam = nil
     end

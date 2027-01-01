@@ -219,7 +219,12 @@ local function start(entry, manager, point, now, purpose, episode, player)
     if not entry or now < (entry.npc.nextApproach or 0) then return end
     local controller, pawn = entry.controller, entry.pawn
     local side = controller:GetTeam()
-    if orders.trips[side] or not live(entry, manager, side) or controller:GetMoveStatus() ~= 0 then
+    if
+        orders.trips[side]
+        or not Crew.permits(life.settings, side, purpose)
+        or not live(entry, manager, side)
+        or controller:GetMoveStatus() ~= 0
+    then
         return
     end
     local origin = pawn:K2_GetActorLocation()
@@ -294,7 +299,7 @@ local function detour(job, pair, now)
 end
 
 local function choose(job, team, player, now)
-    if not HFWork or orders.mode == "player-directed" then return end
+    if not HFWork then return end
     if
         job.detour
         and (not life.settings or life.settings.navigation ~= 0)
@@ -302,13 +307,13 @@ local function choose(job, team, player, now)
     then
         return true
     end
-    if orders.mode ~= "autonomous" or life.settings and life.settings.explore == 0 then return end
     if helpers.groundSpeed(player) > 180 then return end
-    local selected = {}
+    local selected, available = {}, {}
     for _, officer in pairs(team) do
         local side = officer.side or officer.controller:GetTeam()
         if
-            not orders.trips[side]
+            Crew.permits(life.settings, side, "explore")
+            and not orders.trips[side]
             and officer.state == "available"
             and not officer.kind
             and not officer.disabled
@@ -318,6 +323,7 @@ local function choose(job, team, player, now)
             and player:GetDistanceTo(officer.pawn) <= Access.explorationRange
             and not (officer.npc.condition and officer.npc.condition.injured)
         then
+            available[side] = (available[side] or 0) + 1
             local other = selected[side]
             local load = officer.duty and officer.duty.load or 0
             local otherLoad = other and other.duty and other.duty.load or 0
@@ -332,9 +338,15 @@ local function choose(job, team, player, now)
         end
     end
     local active = false
-    for side = 1, 2 do
+    local first = Crew.role(life.settings, 2) == "Search" and 2 or 1
+    for _, side in ipairs({ first, 3 - first }) do
         local officer = selected[side]
-        if officer then
+        local other = 3 - side
+        local cover = available[side] == 1
+            and Crew.role(life.settings, side) == "Flexible"
+            and Crew.role(life.settings, other) == "Search"
+            and orders.trips[other] and orders.trips[other].purpose == "explore"
+        if officer and not cover then
             if life.measuring then pcall(HFSettings, "exploration") end
             local entry = life.previous[officer.id]
             local ok, started = pcall(start, entry, job.manager, nil, now, "explore", nil, player)
@@ -418,6 +430,8 @@ local function advance(t, seen, manager, now, player, scanError, engaged)
         or not now
         or t.session ~= life.session
         or not helpers.same(manager, t.manager)
+        or not Crew.permits(life.settings, t.side, t.door and "explore" or t.purpose)
+        or entry.controller:GetTeam() ~= t.side
         or not helpers.same(entry.controller, t.controller)
         or not helpers.same(entry.pawn, t.pawn)
         or (not t.door and not helpers.same(t.controller.CurrentActivity, t.activity))

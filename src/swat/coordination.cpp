@@ -1,54 +1,12 @@
 #include "coordination.hpp"
 #include <algorithm>
 #include <cmath>
-#include <fstream>
 #include <optional>
 #include <spanstream>
 #include <tuple>
 #include <utility>
 
 namespace hf {
-void Coordination::load_mode(const std::filesystem::path &directory) {
-    mode = "autonomous";
-    config = "directory unavailable";
-    if (directory.empty())
-        return;
-    std::error_code ec;
-    std::filesystem::create_directories(directory, ec);
-    auto path = directory / "autonomy.txt";
-    if (!std::filesystem::exists(path, ec) && !ec) {
-        if (std::filesystem::is_directory(directory, ec))
-            config = "missing";
-        return;
-    }
-    std::ifstream file(path, std::ios::binary);
-    char settings[32];
-    file.read(settings, sizeof settings);
-    if (file.bad() || (!file && !file.eof())) {
-        mode = "player-directed";
-        config = "unreadable";
-    } else if (!file.eof()) {
-        mode = "player-directed";
-        config = "invalid";
-    } else {
-        configure(std::string(settings, static_cast<size_t>(file.gcount())));
-    }
-}
-
-bool Coordination::configure(std::string value) {
-    if (value.starts_with("\xef\xbb\xbf"))
-        value.erase(0, 3);
-    value.erase(value.find_last_not_of(" \t\r\n") + 1);
-    if (value == "player-directed" || value == "assisted" || value == "autonomous") {
-        mode = std::move(value);
-        config = "valid";
-        return true;
-    }
-    mode = "player-directed";
-    config = value.empty() ? "empty" : "invalid";
-    return false;
-}
-
 std::string Coordination::evaluate(std::string_view request) {
     std::ispanstream in(request);
     std::string op;
@@ -58,24 +16,18 @@ std::string Coordination::evaluate(std::string_view request) {
     if (op == "reset") {
         Coordination fresh;
         fresh.initiative = initiative;
-        fresh.mode = std::move(mode);
-        fresh.config = std::move(config);
         *this = std::move(fresh);
         return {};
     }
-    if (op == "mode")
-        return mode;
-    if (op == "config")
-        return config;
     if (op == "survey" || op == "observe" || op == "obstruct" || op == "vacate" ||
         op == "recheck" || op == "door" || op == "access"
 #ifdef HF_DEVELOPMENT
         || op == "coverage"
 #endif
     )
-        return mode == "autonomous" ? exploration.survey(op, now, in, routes) : std::string{};
+        return exploration.survey(op, now, in, routes);
     if (op == "idle")
-        return mode == "player-directed" ? std::string{} : idle(now, in);
+        return idle(now, in);
     if (op == "choose")
         return choose(now, in);
     return routes.update(op, now, in);

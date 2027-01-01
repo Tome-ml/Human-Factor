@@ -137,9 +137,10 @@ bool Runtime::observe(const Json &row, const Json *live) {
         if (!live) {
             replay = defaults();
             if (row.contains("gameplay")) {
-                if (!row["gameplay"].is_object())
+                auto values = row["gameplay"];
+                if (!values.is_object() || (values.contains("mode") && !migrate_mode(values)))
                     return false;
-                replay.update(row["gameplay"]);
+                replay.update(values);
                 if (!valid_controls(replay))
                     return false;
             }

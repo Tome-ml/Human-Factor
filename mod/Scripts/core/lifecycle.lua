@@ -224,7 +224,8 @@ local function poll(snapshot)
         local config = helpers.attempt(HFSettings, "begin " .. name) or ""
         local values = {}
         for key, value in config:gmatch("(%w+)=(%d+)") do values[key] = tonumber(value) end
-        if not values.enabled or not values.mode or not values.metrics or not values.studying then
+        if not values.enabled or not values.redTeam or not values.blueTeam
+            or not values.metrics or not values.studying then
             helpers.attempt(HFSettings, "end")
             values = { enabled = 0 }
             print("[Human Factor] Settings unavailable. Skipping this mission.\n")
@@ -232,10 +233,6 @@ local function poll(snapshot)
         life.settings = values
         life.measuring, life.studying = values.metrics == 1, values.studying == 1
         if life.mission == 0 then HFWork("reset 0") end
-        local mode = values.enabled == 1 and helpers.attempt(HFWork, "mode 0")
-        orders.mode = (mode == "autonomous" or mode == "assisted") and mode or "player-directed"
-        print("[Human Factor] SWAT " .. orders.mode .. " / gameplay settings " ..
-            (helpers.attempt(HFWork, "config 0") or "unavailable") .. "\n")
         --]]
         life.mission = life.mission + 1
         life.current, life.session, life.sequence = key, life.run .. "-" .. life.mission, 0
@@ -264,7 +261,8 @@ local function poll(snapshot)
             .. helpers.quote(mode)
         --@debug
         if HFHealth then
-            details = details .. ",\"autonomy\":" .. helpers.quote(orders.mode or "unknown")
+            local roles = "Red " .. Crew.role(life.settings, 1) .. " / Blue " .. Crew.role(life.settings, 2)
+            details = details .. ",\"autonomy\":" .. helpers.quote(roles)
         end
         --@end
         telemetry.emit("snapshot", details)

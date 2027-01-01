@@ -45,11 +45,11 @@ life.display = {} --@debug
 life.orders = {}
 function life.resetOrders()
     local orders = life.orders
-    local mode, hooks, menu = orders.mode, orders.orderHooks, orders.inMenu
+    local hooks, menu = orders.orderHooks, orders.inMenu
     for key in pairs(orders) do
         orders[key] = nil
     end
-    orders.mode, orders.orderHooks, orders.inMenu = mode or "autonomous", hooks, menu
+    orders.orderHooks, orders.inMenu = hooks, menu
     orders.trips, orders.intents, orders.appliedStacks, orders.lastExplicit = {}, {}, {}, {}
     orders.commandAt = {}
 end

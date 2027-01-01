@@ -226,24 +226,25 @@ def check_autonomy(executable):
             actual = subprocess.check_output([executable, "--config-test", root], text=True)
             assert actual == expected, (actual, expected)
 
-        check("autonomous/missing")
-        assert path.parent.is_dir() and not path.exists()
-        check("autonomous/missing")
+        check("1/0")
+        assert not path.exists()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        check("1/0")
         for value, expected in (
-            (b"autonomous", "autonomous/valid"),
-            (b"\xef\xbb\xbfassisted\r\n", "assisted/valid"),
-            (b"player-directed", "player-directed/valid"),
-            (b" \n", "player-directed/empty"),
-            (b"", "player-directed/empty"),
-            (b"wrong", "player-directed/invalid"),
-            (b"x" * 32, "player-directed/invalid"),
+            (b"autonomous", "2/2"),
+            (b"\xef\xbb\xbfassisted\r\n", "0/0"),
+            (b"player-directed", "3/3"),
+            (b" \n", "3/3"),
+            (b"", "3/3"),
+            (b"wrong", "3/3"),
+            (b"x" * 32, "3/3"),
         ):
             path.write_bytes(value)
             check(expected)
             assert path.read_bytes() == value
         path.unlink()
         path.mkdir()
-        check("player-directed/unreadable")
+        check("3/3")
 
 
 def compare_settings(executable):
@@ -255,7 +256,7 @@ def compare_settings(executable):
     for key, (_, maximum, _) in GAMEPLAY["controls"].items():
         if key != "preset":
             settings.extend(DEFAULTS | {"preset": 4, key: value} for value in (0, maximum))
-    settings.extend([{"enabled": 0}, None])
+    settings.extend([{"enabled": 0}, {"mode": 0}, {"mode": 1, "explore": 0}, {"mode": 2}, None])
     rows = []
     for index, values in enumerate(settings):
         template = scenarios[index % len(scenarios)]

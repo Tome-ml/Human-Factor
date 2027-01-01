@@ -115,7 +115,6 @@ class Mod final : public RC::CppUserModBase {
             auto &runtime = active();
             runtime.clear_actors();
             runtime.metrics = study.measuring ? &study.metrics : nullptr;
-            work.configure(tables()["gameplay"]["modes"][effective["mode"].get<int>()]);
             work.set_initiative(effective["initiative"]);
             return controls(effective) + (study.measuring ? "metrics=1 " : "metrics=0 ") +
                    (study.controlled ? "controlled=1 " : "controlled=0 ") +

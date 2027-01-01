@@ -60,10 +60,13 @@ folder. If another mod needs a different loader, check its requirements before
 replacing anything.
 
 Keep `%LOCALAPPDATA%\Tome.ml\HumanFactor` for saved settings and learned preferences.
-If `gameplay.json` is missing, Human Factor imports the SWAT mode from `autonomy.txt`.
-A missing `autonomy.txt` selects Autonomous. An invalid or unreadable one selects
-Player-directed. Named presets use the new tuning. Your Custom values and SWAT
-settings carry over.
+Earlier settings apply to both teams. Autonomous becomes Flexible, Assisted becomes
+Support and Player-directed becomes Directed. If you disabled exploration, it stays
+off. Named presets use the new tuning. Your Custom values and other SWAT settings
+carry over.
+
+When `gameplay.json` is missing, Human Factor imports `autonomy.txt` if present.
+An invalid or unreadable file sets both teams to Directed.
 
 **Research participants** upgrading from a build with Semblance 0.9.1 keep their
 choices and pending submissions, including those from the original 0.3.0 release.
@@ -113,18 +116,21 @@ settings and assigns learning without changing your saved preferences.
 | Custom | Restores your last individual settings |
 
 Editing character settings selects Custom. Presets leave **SWAT** settings alone.
-Use **SWAT → Autonomy** to choose when officers take the initiative.
+Under **SWAT**, choose a responsibility for each fireteam. On a fresh install,
+Red Team starts on Search and Blue Team on Support.
 
-| SWAT mode | What idle officers do |
+| Responsibility | What idle officers do |
 | --- | --- |
-| Autonomous (default) | Scout ahead and handle tasks independently |
-| Assisted | Help nearby without scouting |
-| Player-directed | Wait for your orders |
+| Support | Stay with you and help with nearby tasks |
+| Search | Scout ahead and handle mission tasks |
+| Flexible | Handle tasks or scout ahead. If the other team is searching, the last available officer stays with you |
+| Directed | Wait for your orders while still responding to threats |
 
-In Autonomous and Assisted, **Initiative** sets how soon officers look for work.
-You can turn automatic restraints and evidence collection on or off separately.
-**Independent exploration** requires Autonomous mode. **Navigation recovery** and
-**Formation spacing** work in every mode. Spacing slows trailing officers
+Orders take priority for the team you command. Gold orders apply to both teams.
+**Initiative** sets how soon idle officers look for work. You can turn automatic
+restraints and evidence collection on or off separately. **Independent exploration**
+allows Search and Flexible teams to scout ahead. **Navigation recovery** and
+**Formation spacing** work with any responsibility. Spacing slows trailing officers
 outside combat.
 
 **Suspects** controls reaction speed and willingness to surrender. Under **Civilians**,

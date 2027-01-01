@@ -214,12 +214,14 @@ static string condition(const string &first, int position) {
 static bool valid_checkpoint(const Json &row, const Json &profile) {
     const auto &schema = tables()["research"];
     const auto &id = text(row, "id");
+    auto gameplay = field(row, "gameplay");
+    bool legacy = gameplay.contains("mode");
     if (!permitted(profile, row) || text(row, "kind") != "mission" ||
         row.size() != versions().size() + schema["common"].size() + schema["mission"].size() ||
         !identifier(id) || text(row, "mission") != id || field(row, "surveyDue") != false ||
         text(row, "outcome") != "interrupted" || field(row, "build") != schema["build"] ||
-        !has(schema["missions"], text(row, "map")) || !valid_controls(field(row, "gameplay")) ||
-        row["gameplay"]["enabled"] != 1)
+        !has(schema["missions"], text(row, "map")) ||
+        (legacy && !migrate_mode(gameplay)) || !valid_controls(gameplay) || gameplay["enabled"] != 1)
         return false;
     for (const auto *group : {"common", "mission"})
         for (const auto &key : schema[group])
@@ -235,9 +237,11 @@ static bool valid_checkpoint(const Json &row, const Json &profile) {
     const auto &first = text(row, "first");
     if (position) {
         auto expected = defaults();
+        if (legacy)
+            expected["redTeam"] = expected["blueTeam"] = 2;
         expected["learning"] = int(row["condition"] == "B");
         if ((first != "A" && first != "B") || first != text(profile, "first") ||
-            row["condition"] != condition(first, position) || row["gameplay"] != expected)
+            row["condition"] != condition(first, position) || gameplay != expected)
             return false;
     } else if (!first.empty() || row["condition"] != "observational")
         return false;

@@ -71,16 +71,16 @@ static void wait_for(Research &study, std::string_view flag) {
 static Json check_settings(const fs::path &root) {
     Settings temporary;
     temporary.load({});
-    temporary.edit("set mode 2");
+    temporary.edit("set redTeam 3");
     require(temporary.edit("apply").contains("Changes last until you quit"));
-    require(temporary.values()["mode"] == 2 && !temporary.dirty);
+    require(temporary.values()["redTeam"] == 3 && !temporary.dirty);
     require(tables()["research"]["version"]["mod"] == HF_VERSION);
     require(tables()["research"]["version"]["semblance"] == HF_SEMBLANCE_VERSION);
     auto source = root / "autonomy.txt";
     atomic_write(source, "assisted\r\n");
     Settings settings;
     settings.load(root);
-    require(settings.values()["mode"] == 1);
+    require(settings.values()["redTeam"] == 0 && settings.values()["blueTeam"] == 0);
     settings.edit("set variation 4");
     require(settings.edit("reset General").contains("preset=0"));
     settings.edit("set aggression 4");
@@ -88,7 +88,7 @@ static Json check_settings(const fs::path &root) {
     require(settings.edit("get").contains("preset=4"));
     auto preset = settings.edit("set preset 1");
     require(preset.contains("aggression=2") && preset.contains("stress=3"));
-    require(preset.contains("mode=1"));
+    require(preset.contains("redTeam=0") && preset.contains("blueTeam=0"));
     settings.edit("set preset 4");
     require(settings.edit("apply").contains("aggression=4"));
     atomic_write(root / "gameplay.json", settings.document().dump());
@@ -97,14 +97,58 @@ static Json check_settings(const fs::path &root) {
     restored.load(root);
     require(restored.document() == settings.document());
     auto saved = restored.document();
+    for (int red = 0; red <= 3; ++red) {
+        for (int blue = 0; blue <= 3; ++blue) {
+            restored.edit("set redTeam " + std::to_string(red));
+            restored.edit("set blueTeam " + std::to_string(blue));
+            restored.edit("set preset 2");
+            restored.edit("set preset 4");
+            restored.edit("apply");
+            atomic_write(root / "gameplay.json", restored.document().dump());
+            restored.load(root);
+            require(restored.values()["redTeam"] == red && restored.values()["blueTeam"] == blue);
+            require(restored.values()["aggression"] == 4 &&
+                    restored.document()["custom"] == saved["custom"]);
+            restored.edit("reset SWAT");
+            restored.edit("cancel");
+            require(restored.edit("get").contains("dirty=0"));
+        }
+    }
+    for (auto [mode, role] : {std::pair{0, 2}, {1, 0}, {2, 3}}) {
+        auto legacy = saved;
+        legacy["version"] = 1;
+        for (auto key : {"values", "custom"}) {
+            auto &values = legacy[key];
+            values.erase("redTeam");
+            values.erase("blueTeam");
+            values.update({{"mode", mode}, {"explore", 0}, {"restrain", 0}, {"collect", 0},
+                           {"navigation", 0}, {"spacing", 4}, {"initiative", 1}});
+        }
+        atomic_write(root / "gameplay.json", legacy.dump());
+        restored.load(root);
+        require(restored.dirty && restored.document()["version"] == 2);
+        for (auto key : {"values", "custom"}) {
+            auto expected = legacy[key];
+            expected.erase("mode");
+            expected["redTeam"] = expected["blueTeam"] = role;
+            require(restored.document()[key] == expected);
+        }
+        atomic_write(root / "gameplay.json", restored.document().dump());
+        restored.load(root);
+        require(!restored.dirty && restored.values()["explore"] == 0);
+        legacy["values"]["redTeam"] = 1;
+        atomic_write(root / "gameplay.json", legacy.dump());
+        restored.load(root);
+        require(!restored.dirty && !restored.notice.empty());
+    }
     auto previous = saved;
     previous["values"] = defaults();
-    previous["values"].update({{"preset", 1}, {"enabled", 0}, {"mode", 1}, {"collect", 0}});
+    previous["values"].update({{"preset", 1}, {"enabled", 0}, {"redTeam", 0}, {"collect", 0}});
     atomic_write(root / "gameplay.json", previous.dump());
     restored.load(root);
     require(restored.dirty && restored.values()["reaction"] == 3 &&
             restored.values()["panic"] == 3);
-    require(restored.values()["enabled"] == 0 && restored.values()["mode"] == 1 &&
+    require(restored.values()["enabled"] == 0 && restored.values()["redTeam"] == 0 &&
             restored.values()["collect"] == 0 && restored.document()["custom"] == saved["custom"]);
     restored.edit("set preset 4");
     restored.edit("apply");
@@ -135,13 +179,13 @@ static Json check_settings(const fs::path &root) {
         atomic_write(root / "gameplay.json", saved.dump());
         restored.load(root);
     }
-    require(restored.edit("reset SWAT").contains("mode=0"));
+    require(restored.edit("reset SWAT").contains("redTeam=1"));
     restored.edit("cancel");
-    require(restored.values()["mode"] == 1);
+    require(restored.values()["redTeam"] == 0);
     restored.edit("reset all");
     restored.edit("apply");
     require(restored.values() == defaults());
-    restored.edit("set mode 2");
+    restored.edit("set redTeam 3");
     restored.edit("apply");
     atomic_write(root / "gameplay.json", "{");
     restored.load(root);
@@ -598,7 +642,7 @@ static void exercise(const fs::path &root, const char *program) {
         wait_for(study, "busy=0");
         require(!study.running());
         auto a = study.begin(world, ordinary, true);
-        require(study.controlled && study.measuring && a["mode"] == 0);
+        require(study.controlled && study.measuring && a["redTeam"] == 1 && a["blueTeam"] == 0);
         study.command("scored unknown");
         require(study.running() && study.measuring);
         Json actor = {{"role", "suspect"}, {"id", 1}};

@@ -1,5 +1,4 @@
 #include "settings.hpp"
-#include "swat/coordination.hpp"
 #include <fstream>
 #include <spanstream>
 #ifdef _WIN32
@@ -79,6 +78,18 @@ Json defaults() {
     return result;
 }
 
+bool migrate_mode(Json &values) {
+    const auto &mode = field(values, "mode");
+    if (!mode.is_number_integer() || mode < 0 || mode > 2 || values.contains("redTeam") ||
+        values.contains("blueTeam"))
+        return false;
+    // Schema 1 stored one index for the whole squad
+    constexpr int roles[] = {2, 0, 3};
+    values["redTeam"] = values["blueTeam"] = roles[mode.get<int>()];
+    values.erase("mode");
+    return true;
+}
+
 bool valid_controls(const Json &values) {
     const auto &rules = schema()["controls"];
     if (!values.is_object() || values.size() != rules.size())
@@ -110,6 +121,25 @@ static Json default_document() {
 Settings::Settings() : saved(default_document()), draft(saved) {
 }
 
+static void import_autonomy(const fs::path &path, Json &doc) {
+    std::error_code error;
+    if (!fs::exists(path, error) && !error)
+        return;
+    std::ifstream input(path, std::ios::binary);
+    char bytes[32];
+    input.read(bytes, sizeof bytes);
+    string name;
+    if (input.eof() && !input.bad()) {
+        name.assign(bytes, input.gcount());
+        if (name.starts_with("\xef\xbb\xbf"))
+            name.erase(0, 3);
+        name.erase(name.find_last_not_of(" \t\r\n") + 1);
+    }
+    int role = name == "autonomous" ? 2 : name == "assisted" ? 0 : 3;
+    for (auto key : {"values", "custom"})
+        doc[key]["redTeam"] = doc[key]["blueTeam"] = role;
+}
+
 void Settings::load(const fs::path &root) {
     saved = draft = default_document();
     notice.clear();
@@ -121,11 +151,7 @@ void Settings::load(const fs::path &root) {
     }
     auto path = root / "gameplay.json";
     if (!fs::exists(path)) {
-        Coordination legacy;
-        legacy.load_mode(root);
-        string mode = legacy.evaluate("mode 0");
-        auto &modes = schema()["modes"];
-        saved["values"]["mode"] = std::find(modes.begin(), modes.end(), mode) - modes.begin();
+        import_autonomy(root / "autonomy.txt", saved);
         dirty = true;
     } else {
         try {
@@ -135,11 +161,16 @@ void Settings::load(const fs::path &root) {
                 notice = "Newer settings found. Update Human Factor to edit them.";
                 return;
             }
-            if (!field(doc, "version").is_number_integer() ||
-                doc["version"] != schema()["version"] || !valid_controls(doc.at("values")) ||
+            if (!field(doc, "version").is_number_integer())
+                throw std::invalid_argument("Invalid settings version");
+            bool legacy = doc["version"] == 1;
+            if (legacy && migrate_mode(doc.at("values")) && migrate_mode(doc.at("custom")))
+                doc["version"] = schema()["version"];
+            if (doc["version"] != schema()["version"] || !valid_controls(doc.at("values")) ||
                 !valid_controls(doc.at("custom")))
                 throw std::invalid_argument("Invalid saved settings");
             saved = std::move(doc);
+            dirty = legacy;
         } catch (...) {
             notice = "Could not read settings. Using defaults until you apply changes.";
         }

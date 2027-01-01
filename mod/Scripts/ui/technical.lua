@@ -19,6 +19,7 @@ local titles = {
     "RUNTIME",
 }
 local teams = require("swat/coordination").teams
+local Crew = require("swat/crew")
 
 local function text(value)
     if value == nil then return "-" end
@@ -640,7 +641,7 @@ end
 local function squad(left, right, entry)
     local job = life.enabled and orders.sweep or nil
     local task = job and job.task
-    section(left, "COMMANDS", orders.mode)
+    section(left, "COMMANDS", Crew.role(life.settings, 1) .. " / " .. Crew.role(life.settings, 2))
     row(left, "COMMAND HOOKS", orders.orderHooks)
     row(left, "MENU OPEN", teams[orders.menuOpen] or "NO")
     row(left, "LAST COMMAND", elapsed(orders.lastCommand))

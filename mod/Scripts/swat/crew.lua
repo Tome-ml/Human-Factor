@@ -1,5 +1,26 @@
 local Access = require("swat/access")
-local Crew = {}
+local Crew = { roles = { "Support", "Search", "Flexible", "Directed" } }
+
+function Crew.role(settings, side)
+    if not settings or settings.enabled == 0 then return "Directed" end
+    local value = side == 1 and settings.redTeam or side == 2 and settings.blueTeam
+    return value and Crew.roles[value + 1] or "Directed"
+end
+
+function Crew.canSearch(settings, side)
+    local role = Crew.role(settings, side)
+    return role == "Search" or role == "Flexible"
+end
+
+function Crew.permits(settings, side, kind, player, target)
+    if kind == "explore" then
+        return Crew.canSearch(settings, side) and settings.explore == 1
+    end
+    local role = Crew.role(settings, side)
+    if role == "Directed" then return false end
+    if not target then return true end
+    return settings[kind] ~= 0 and (role ~= "Support" or player:GetDistanceTo(target) <= 650)
+end
 
 local function read(pawn, method)
     return pawn[method](pawn)
@@ -216,6 +237,7 @@ function Crew.scan(api, job, seen, address, now)
             if membership ~= 1 and membership ~= 2 then goto continue end
             local selected = (membership == job.team or job.team == 5)
                 and (not job.free or job.free[membership] == true)
+                and (not job.automatic or Crew.permits(job.settings, membership))
             if selected and job.team == 5 and not job.free then
                 selected = job.manager:IsSWATTeamHoldingPosition(membership) == false
             end

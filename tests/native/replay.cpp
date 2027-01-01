@@ -7,10 +7,9 @@
 
 int main(int argc, char **argv) {
     if (argc == 3 && std::string_view(argv[1]) == "--config-test") {
-        hf::Coordination work;
-        work.load_mode(std::filesystem::path(argv[2]) / L"Test \u6771\u4eac" / "HumanFactor");
-        work.evaluate("reset 0");
-        std::cout << work.evaluate("mode 0") << "/" << work.evaluate("config 0");
+        hf::Settings settings;
+        settings.load(std::filesystem::path(argv[2]) / L"Test \u6771\u4eac" / "HumanFactor");
+        std::cout << settings.values()["redTeam"] << "/" << settings.values()["blueTeam"];
         return 0;
     }
 #ifdef HF_DEVELOPMENT
@@ -93,10 +92,6 @@ int main(int argc, char **argv) {
             if ((reply == "start") != (i == first))
                 return 19;
         }
-        idle.configure("player-directed");
-        for (int i = 0; i < 12; ++i)
-            if (!idle.evaluate("idle " + std::to_string(5 + i * .5) + " 1").empty())
-                return 20;
     }
     if (!work.evaluate("idle 0 2").empty() || !work.evaluate("idle 0.5 2").empty() ||
         !work.evaluate("idle 1 0").empty() || !work.evaluate("idle 1.5 5").empty() ||
@@ -130,16 +125,8 @@ int main(int argc, char **argv) {
                       "0 0 0 0 0 0 "
                       "0 - - -") != "2 1 1")
         return 8;
-    if (work.evaluate("mode 0") != "autonomous" || work.configure("invalid") ||
-        work.evaluate("mode 0") != "player-directed" || !work.configure("assisted\r\n"))
-        return 9;
     work.evaluate("reset 0");
-    if (work.evaluate("mode 0") != "assisted" || !work.evaluate("survey 1 1 0 0 0 35").empty() ||
-        !work.configure("autonomous"))
-        return 9;
-    work.evaluate("reset 0");
-    if (work.evaluate("mode 0") != "autonomous" ||
-        work.evaluate("survey 1 1 0 0 0 35") != "probe 0 0 140 0 0")
+    if (work.evaluate("survey 1 1 0 0 0 35") != "probe 0 0 140 0 0")
         return 9;
     if (work.evaluate("route 2 a b") != "0")
         return 9;

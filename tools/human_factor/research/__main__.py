@@ -23,7 +23,7 @@ def columns(kind):
         "outcome",
         "surveyDue",
         "deviation",
-        *("gameplay." + key for key in sorted(DEFAULTS)),
+        *("gameplay." + key for key in sorted(DEFAULTS.keys() | {"mode"})),
         *("counts." + key for key in RESEARCH["counts"]),
         *(f"intervals.{key}.{i}" for key in RESEARCH["intervals"] for i in range(2)),
         *(f"calibration.{i}.{j}" for i in range(5) for j in range(4)),
@@ -49,7 +49,10 @@ def fields(doc, kind):
             for part in name.split("."):
                 if value is None:
                     break
-                value = value[int(part)] if isinstance(value, list) else value[part]
+                if part in ("mode", "redTeam", "blueTeam"):
+                    value = value.get(part)
+                else:
+                    value = value[int(part)] if isinstance(value, list) else value[part]
         yield cell(value)
 
 

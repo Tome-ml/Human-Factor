@@ -357,6 +357,14 @@ if scenario == "navigation" then
             squad[id].controller:GetPathFollowingComponent().PendingDoor = nil
         end
         reset()
+        for red = 0, 3 do
+            for blue = 0, 3 do
+                session.settings.redTeam, session.settings.blueTeam = red, blue
+                poll(55)
+                assert(orders.readySides == (red == 3 and 0 or 1) + (blue == 3 and 0 or 2))
+            end
+        end
+        session.settings.redTeam, session.settings.blueTeam = 2, 2
         local function queue(side)
             return { true, ForEach = function(_, visit) visit({ get = returns(side) }) end }
         end
@@ -375,6 +383,10 @@ if scenario == "navigation" then
             orders.menuOpen = nil
         end
         manager.ActiveCommandTeam = 5
+        squad[1].npc.condition, squad[2].npc.condition = { unavailable = true }, { unavailable = true }
+        poll(55)
+        assert(orders.readySides == 2)
+        squad[1].npc.condition, squad[2].npc.condition = nil, nil
         manager.QueuedSwatCommandMap = queue(5)
         poll(55)
         assert(orders.readySides == 0)
@@ -560,20 +572,19 @@ if scenario == "navigation" then
         nav.FindPathToLocationSynchronously, at, moves = query, origin, count
     end
     HFWork("reset 0")
-    orders.mode = "player-directed"
+    session.settings.redTeam = 3
     for i = 69, 71 do
         opportunity(seen, 0, i, player)
     end
     assert(not orders.sweep and not explore(71))
-    orders.mode = "assisted"
+    session.settings.redTeam = 0
     assert(not explore(72))
-    orders.mode = "autonomous"
-    session.settings = { explore = 0 }
+    session.settings.redTeam, session.settings.explore = 2, 0
     assert(not explore(72.5))
-    session.settings = nil
+    session.settings.explore = 1
     do
         local before, stopped = moves, stops
-        session.settings = { navigation = 0 }
+        session.settings.navigation = 0
         assert(explore(73))
         for i = 1, 4 do
             update(73 + i / 2)
@@ -582,7 +593,7 @@ if scenario == "navigation" then
         update(81)
         assert(moves == before + 1 and not orders.trips[1] and stops == stopped + 1)
         moves, stops, member.nextApproach = before, stopped, nil
-        session.settings = nil
+        session.settings.navigation = 1
         HFWork("reset 0")
     end
     blocked = true
@@ -1305,7 +1316,7 @@ if scenario == "navigation" then
         manager = manager,
         persistent = true,
         automatic = true,
-        autonomous = true,
+        settings = session.settings,
     })
     local before = stops
     for i = 0, 119 do
@@ -1322,10 +1333,10 @@ if scenario == "navigation" then
     end
     assert(at.X > 500 and queries == 15, at.X .. "/" .. queries)
     partial = false
-    job.settings = { collect = 0 }
+    job.settings.collect = 0
     system:step({ [2] = entry }, 0, 279.5, player, { assistance = {}, seq = 1 })
     assert(handed == 0 and not job.task)
-    job.settings = nil
+    job.settings.collect = 1
     system:step({ [2] = entry }, 0, 281, player, { assistance = {}, seq = 1 })
     assert(handed == 1 and job.task and not orders.trips[1])
     item.EvidenceComponent.IsEvidenceCollected = yes
@@ -1380,7 +1391,7 @@ if scenario == "navigation" then
             persistent = false,
             free = { true, true },
             automatic = true,
-            autonomous = true,
+            settings = session.settings,
         })
         assert(
             system:step({ [2] = entry, [51] = session.previous[51] }, 0, 282, player, frame)
@@ -1397,6 +1408,27 @@ if scenario == "navigation" then
         assert(orders.trips[1] and destination)
         command(5, 103, "Cancel")
         assert(not next(orders.trips) and not next(orders.intents))
+        local function scout(red, blueRole)
+            session.settings.redTeam, session.settings.blueTeam = red, blueRole
+            destination, nextBlue = nil, nil
+            HFWork("reset 0")
+            local team = loaded["swat/crew"].scan(api, { team = 5, manager = manager, map = system.map,
+                settings = session.settings, automatic = true }, session.previous, 0, 290)
+            return approach.choose({ manager = manager }, team, player, 290)
+        end
+        for _, roles in ipairs({ { 1, 0 }, { 1, 2 }, { 1, 3 }, { 2, 1 }, { 0, 1 } }) do
+            local side = roles[1] == 1 and 1 or 2
+            assert(scout(roles[1], roles[2]))
+            assert(orders.trips[side] and not orders.trips[3 - side])
+            routing.cancel()
+        end
+        member.condition = { injured = true }
+        assert(scout(1, 2) and orders.trips[2] and not orders.trips[1])
+        bc.GetTeam = returns(1)
+        update(290.5)
+        assert(not next(orders.trips))
+        bc.GetTeam, member.condition = returns(2), nil
+        session.settings.redTeam, session.settings.blueTeam = 2, 2
         session.gameSeconds = 300
         for _, side in ipairs({ 1, 2 }) do
             local officer = side == 1 and entry or session.previous[51]
@@ -1428,11 +1460,11 @@ if scenario == "navigation" then
             command(5, 1, "FallIn")
             assert(not officer.npc.recovery and not actor.bRecalculatePathOnBlocked)
             assert(orders.intents[1] == orders.intents[2] and orders.intents[side].team == 5)
-            session.settings = { navigation = 0 }
+            session.settings.navigation = 0
             poll(307)
             assert(officer.npc.directive.intent == orders.intents[side])
             assert(not officer.npc.recovery and not actor.bRecalculatePathOnBlocked)
-            session.settings = nil
+            session.settings.navigation = 1
             actor.bRecalculatePathOnBlocked = true
         end
         routing.cancel()
@@ -1584,7 +1616,7 @@ if scenario == "navigation" then
         end
         c.GetFallinActivity, a.IsA = returns(a), no
     end
-    orders.mode, env.StaticFindObject = HFWork("mode 0"), find
+    env.StaticFindObject = find
     return
 end
 
@@ -1730,7 +1762,7 @@ do
     local visits, point = 0, { x = 12, y = 0, z = 0, cell = "0/0/0" }
     entry.routePoint = point
     local map = { visit = function() visits = visits + 1 end }
-    local selection = { team = 1, manager = manager, map = map, automatic = true }
+    local selection = { team = 1, manager = manager, map = map, automatic = true, settings = { redTeam = 1 } }
     local team = Crew.scan(api, selection, { entry }, 0, 1)
     assert(team[1].point == point and visits == 0)
     selection.automatic = nil
@@ -1774,7 +1806,7 @@ do
         { ready = true },
         helpers,
         { autonomy = none },
-        {},
+        { settings = { redTeam = 1, blueTeam = 0 } },
         commandState,
         api.teams
     )
@@ -1802,6 +1834,20 @@ local function start(system)
     })
 end
 do
+    local player = { GetDistanceTo = function() return 651 end }
+    for red = 0, 3 do
+        for blue = 0, 3 do
+            local settings = { redTeam = red, blueTeam = blue, explore = 1 }
+            for side, role in ipairs({ red, blue }) do
+                local search = role == 1 or role == 2
+                assert(Crew.permits(settings, side, "explore") == search)
+                for _, kind in ipairs({ "report", "collect", "restrain" }) do
+                    assert(Crew.permits(settings, side, kind, player, person) == search)
+                    assert(Crew.permits(settings, side, kind, a.pawn, person) == (role ~= 3))
+                end
+            end
+        end
+    end
     local auto = Assistance.new(setmetatable({ emit = function() return 1 end }, { __index = api }))
     local route = Access.route
     Access.route = function(officer, target) return officer.pawn:GetDistanceTo(target) end
@@ -1809,8 +1855,7 @@ do
         team = 1,
         manager = manager,
         automatic = true,
-        autonomous = true,
-        settings = { restrain = 0, collect = 0 },
+        settings = { redTeam = 2, blueTeam = 2, restrain = 0, collect = 0 },
     })
     auto:step(seen, 1, 0, {}, { assistance = {}, seq = seq })
     assert(not job.task and #calls == 0)
@@ -2053,6 +2098,7 @@ local function startGold()
         team = 5,
         manager = manager,
         automatic = true,
+        settings = { redTeam = 0, blueTeam = 0 },
         free = { true, true },
         persistent = false,
         priority = "people",

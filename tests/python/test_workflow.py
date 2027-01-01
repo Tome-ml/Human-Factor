@@ -653,7 +653,7 @@ class RuntimeArtifacts(Fixture):
             b" Accept All Save Preferences View Research Notice consent 1 %d %d %d"
             b" Common/W_Popup_Base RichTextStyles/TutorialTextStyle.TutorialTextStyle"
             b" FindPathToLocationSynchronously bRecalculatePathOnBlocked"
-            b" MoveToLocation NavigationRaycast GetCurrentPath autonomous"
+            b" MoveToLocation NavigationRaycast GetCurrentPath redTeam blueTeam"
             b" SWAT command hooks GiveCollectEvidenceCommand GiveRestrainCommand"
             b" GiveReportTargetCommand adminVerified survey idle "
             b" AddMovementInput K2_ProjectPointToNavigation SphereTraceSingle"

@@ -63,7 +63,7 @@ local env = setmetatable({
     RegisterLoadMapPostHook = function(fn) post = fn end,
     RegisterEndPlayPreHook = function(fn) endPlay = fn end,
     HFSettings = function(request)
-        if request:match("^begin ") then return "enabled=1 mode=0 metrics=0 studying=0" end
+        if request:match("^begin ") then return "enabled=1 redTeam=1 blueTeam=0 explore=1 metrics=0 studying=0" end
         return ""
     end,
     HFHealth = function(value) health[#health + 1] = value end,
@@ -508,6 +508,7 @@ local seen = {
     },
     { stage = "combat", npc = { role = "swat", officerKind = "trailer" } },
 }
+session.settings = { enabled = 1, redTeam = 2, blueTeam = 2, explore = 1 }
 local opportunity = loaded["swat/coordination"].opportunity
 manager.ActiveCommandTeam = 5
 do
@@ -687,7 +688,7 @@ local transitions, settingsRequest = {}, env.HFSettings
 env.HFSettings = function(request)
     if request:match("^begin ") then
         transitions[#transitions + 1] = "begin"
-        return "enabled=1 mode=0 metrics=1 studying=1"
+        return "enabled=1 redTeam=1 blueTeam=0 explore=1 metrics=1 studying=1"
     end
     if request == "end" or request == "travel" then
         transitions[#transitions + 1] = request
@@ -1033,7 +1034,7 @@ do
     loops[2]()
     loops[2]()
     assert(attempts == 1 and session.settings.enabled == 0)
-    assert(not session.channel.adaptive and orders.mode == "player-directed")
+    assert(not session.channel.adaptive and not orders.sweep and not next(orders.trips))
     env.HFSettings = settings
     pre()
     post()
