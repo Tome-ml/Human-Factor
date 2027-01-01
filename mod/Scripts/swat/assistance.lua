@@ -215,7 +215,6 @@ function Assistance:observe(job, team, reserved, now, address)
             if observed.point and t.cell then self.map:served(observed.point.cell, t.cell, now) end
             local duty = observed.duty
             duty.completed = duty.completed + 1
-            duty.experience[t.kind] = (duty.experience[t.kind] or 0) + 1
         end
         self.tasks:complete(t, now, observed and observed.id)
         job.completed = job.completed + 1

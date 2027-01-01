@@ -103,14 +103,15 @@ local function readShadow()
             end
             omitted = total - sent
         elseif prefix == "J " then
-            local id, r, p, c = line:match("^J (%d+) (%-?%d+) (%-?%d+) (%-?%d+)$")
+            local id, r, p, c, extra = line:match("^J (%d+) (%-?%d+) (%-?%d+) (%-?%d+)(.*)$")
             local state = states[tonumber(id)]
             r, p, c = tonumber(r), tonumber(p), tonumber(c)
             if state and state.role == "swat" then
-                if state.duties ~= nil or math.min(r, p, c) < -20 or math.max(r, p, c) > 20 then
+                local scout = extra == "" and 0 or tonumber(extra:match("^ (%-?%d+)$"))
+                if not scout or state.duties ~= nil or math.min(r, p, c, scout) < -20 or math.max(r, p, c, scout) > 20 then
                     state.duties = false
                 else
-                    state.duties = { restrain = r, report = p, collect = c }
+                    state.duties = { restrain = r, report = p, collect = c, scout = scout }
                 end
             end
         elseif prefix == "H " then

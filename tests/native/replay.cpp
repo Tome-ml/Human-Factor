@@ -121,9 +121,8 @@ int main(int argc, char **argv) {
     work.evaluate("block 4 a b");
     if (work.evaluate("route 5 a b") != "-70" || work.evaluate("route 25 a b") != "26")
         return 7;
-    if (work.evaluate("choose 1 evidence - - 1 report 7 2 20 0 0 0 0 0 0 0 - - - 2 collect 8 2 105 "
-                      "0 0 0 0 0 0 "
-                      "0 - - -") != "2 1 1")
+    if (work.evaluate("choose 1 evidence - - 1 report 7 2 20 0 0 0 0 - - - 2 collect 8 2 105 "
+                      "0 0 0 0 - - -") != "2 1 1")
         return 8;
     work.evaluate("reset 0");
     if (work.evaluate("survey 1 1 0 0 0 35") != "probe 0 0 140 0 0")

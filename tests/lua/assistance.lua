@@ -370,6 +370,20 @@ if scenario == "navigation" then
                 assert(orders.readySides == (red == 3 and 0 or 1) + (blue == 3 and 0 or 2))
             end
         end
+        session.settings.redTeam, session.settings.blueTeam = 1, 3
+        for _, preferred in ipairs({ 2, 1 }) do
+            reset()
+            for i=1,2 do
+                squad[i].npc.shadow = {duties = {scout = i == preferred and 5 or -5}}
+            end
+            for step=0,16 do
+                poll(56 + step/2)
+                if orders.trips[1] then break end
+            end
+            assert(orders.trips[1].id == preferred and not orders.trips[2])
+            squad[1].npc.shadow, squad[2].npc.shadow = nil,nil
+        end
+        reset()
         session.settings.redTeam, session.settings.blueTeam = 2, 2
         local function queue(side)
             return { true, ForEach = function(_, visit) visit({ get = returns(side) }) end }

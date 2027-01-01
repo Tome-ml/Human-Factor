@@ -88,18 +88,15 @@ std::string Coordination::choose(double now, std::istream &in) const {
         return {};
     using Candidate = std::tuple<double, int, int, int>;
     std::optional<Candidate> evidence, people;
-    double cost, created, load;
-    int task, officer, dependency, id, specialty, experience, last_owner, nearby;
+    double cost, created;
+    int task, officer, dependency, id, last_owner, nearby;
     std::string cell, failed_from;
     RoutePosition goal{};
     while (in >> std::ws && !in.eof()) {
-        if (!(in >> id >> kind >> task >> officer >> cost >> created >> dependency >> load >>
-              specialty >> experience >> last_owner >> nearby >> cell >> failed_from) ||
-            !point(goal) || !std::isfinite(cost) || !std::isfinite(created) || !std::isfinite(load))
+        if (!(in >> id >> kind >> task >> officer >> cost >> created >> dependency >>
+              last_owner >> nearby >> cell >> failed_from) ||
+            !point(goal) || !std::isfinite(cost) || !std::isfinite(created))
             return {};
-        cost += load * 58;
-        cost -= specialty * 3.;
-        cost -= std::min(4, experience) * 7.;
         if (last_owner == officer)
             cost += 110;
         if (auto from = routes.current(officer, now)) {

@@ -321,7 +321,7 @@ FRAME_FIELDS = {
     "H": ("hesitationMs", "help", "orientation"),
     "R": ("turn", "settle", "tracking"),
     "K": ("turn", "settle", "tracking", "cone"),
-    "J": obs.DUTIES,
+    "J": (*obs.DUTIES, "scout"),
 }
 THRESHOLDS = dict(stress=0.05, blend=0.05, duration=0.05, cooperation=0.05, hesitationMs=50)
 

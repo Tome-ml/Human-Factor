@@ -61,10 +61,10 @@ def combat_timing(mind, now, emotion, decision=None):
     return responsiveness(mind, now, emotion, decision, combat=True)
 
 
-def responsiveness(mind, now, emotion, decision=None, *, combat=False):
+def responsiveness(mind, now, emotion, decision=None, *, combat=False, task=None):
     officer = mind.role == "swat"
     if officer:
-        task = task_performance(mind, now, emotion)
+        task = task or task_performance(mind, now, emotion)
         reserve = (mind.practice - 0.5) * 0.10 + (mind.character.personality.agency - 0.5) * 0.06
         commitment = 0
     else:
@@ -210,17 +210,13 @@ def proposal(mind, now, state, timing=None):
     return result
 
 
-def duties(mind, now, state=None):
-    traits = mind.character.personality
-    if state is None:
-        state = mind.character.emotion_at(now)
-    focus = mind.practice * state.composure
-    interests = (
-        traits.affiliation - state.distress * (1 - mind.resilience),
-        traits.agency,
-        traits.caution,
-    )
-    return {
+def duties(mind, now, state=None, decision=None, task=None):
+    state = state or mind.character.emotion_at(now)
+    decision = decision or mind.current(now, state)
+    task = task or task_performance(mind, now, state, appraisal=decision.appraisal)
+    focus = mind.practice * task.attention_stability
+    interests = decision.cooperation, decision.initiative, mind.character.personality.caution
+    scores = {
         kind: round(
             12 * (value - 0.5)
             + 4 * focus
@@ -228,3 +224,5 @@ def duties(mind, now, state=None):
         )
         for kind, value in zip(DUTIES, interests)
     }
+    scores["scout"] = round(12 * (decision.initiative - 0.5) + 4 * focus)
+    return scores

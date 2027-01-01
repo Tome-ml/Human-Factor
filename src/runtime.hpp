@@ -97,7 +97,7 @@ struct Proposal {
     double recovery = 0, blend = 0, duration = 0, willingness = 0;
     // Percent changes from native values, with -1 reserved for an unavailable cone
     double cone = -1, hold = 0, help = 0, orient = 0, turn = 0, settle = 0, tracking = 0;
-    int seq = 0, face = 0, pause = 320, pace = 0;
+    int seq = 0, face = 0, pause = 320, pace = 0, scout = 0;
     std::array<int, 3> duties{};
     bool active = false, combat_timing = false;
 };

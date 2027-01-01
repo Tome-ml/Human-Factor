@@ -162,7 +162,11 @@ assert(swat.shadow and swat.shadow.turn and swat.shadow.settle and swat.shadow.t
 do
     local name = arg[2] == "1" and "HFDevelopmentFrame" or "HFFrame"
     local native, data = env[name], env[name]()
-    for _, replacement in ipairs({ "", "J 2 21 0 0\n", "J 2 invalid\n" }) do
+    assert(swat.shadow.duties.scout)
+    env[name] = returns((data:gsub("J 2 [^\n]+\n", "J 2 2 3 4\n")))
+    bridge.shadowPoll()
+    assert(swat.shadow.duties.collect == 4 and swat.shadow.duties.scout == 0)
+    for _, replacement in ipairs({ "", "J 2 21 0 0\n", "J 2 0 0 0 -21\n", "J 2 invalid\n" }) do
         env[name] = returns((data:gsub("J 2 [^\n]+\n", replacement)))
         bridge.shadowPoll()
         assert(session.channel.adaptive and swat.shadow.turn and not swat.shadow.duties)
@@ -212,7 +216,7 @@ map:obstruction({ cell = "B", failures = 0 }, "A", 3)
 assert(HFWork("route 4 A B") == "-70")
 local function pair(id, kind, cost)
     return {
-        officer = { id = id, duty = { load = 0, experience = {} } },
+        officer = { id = id, duty = { load = 0 } },
         cost = cost,
         task = { id = id, kind = kind, created = 0, ready = 0, failures = 0 },
     }

@@ -3,7 +3,7 @@ import time
 
 from human_factor.data.psychology import CONTEXT
 
-from .behavior import combat_timing, duties, proposal, responsiveness
+from .behavior import combat_timing, duties, proposal, responsiveness, task_performance
 from .learning import EXPRESSION, WITNESS
 from .observations import UNAVAILABLE
 from .preferences import recommendations
@@ -57,8 +57,10 @@ def frame(mind, actor, now):
         )
         if strength:
             yield_pct += round(4 * mind.decision[2].hesitation * state.composure * strength)
-        timing = responsiveness(mind, now, state)
-        scores = " ".join(map(str, duties(mind, now, state).values()))
+        decision = mind.current(now, state)
+        task = task_performance(mind, now, state, appraisal=decision.appraisal)
+        timing = responsiveness(mind, now, state, task=task)
+        scores = " ".join(map(str, duties(mind, now, state, decision, task).values()))
         return (
             line
             + f"\nM {actor} swat 0 {min(19, yield_pct)} 0\nJ {actor} {scores}"

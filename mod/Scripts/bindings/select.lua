@@ -1,5 +1,6 @@
 local Tasks = ... --@reference
 local Access = require("swat/access") --@reference
+local Crew = require("swat/crew") --@reference
 
 function Tasks:choose(options, preference, explicit, now, checkedOnly)
     if #options == 0 then return end
@@ -25,17 +26,14 @@ function Tasks:choose(options, preference, explicit, now, checkedOnly)
                 end
             end
             records[#records + 1] = string.format(
-                "%d %s %d %d %.17g %.17g %d %.17g %d %d %d %d %s %s %s",
+                "%d %s %d %d %.17g %.17g %d %d %d %s %s %s",
                 index,
                 t.kind,
                 t.id,
                 o.id,
-                pair.cost,
+                pair.cost + Crew.effort(o, t.kind),
                 t.created,
                 t.dependency and 1 or 0,
-                o.duty.load,
-                o.scores and o.scores[t.kind] or 0,
-                o.duty.experience[t.kind] or 0,
                 t.lastOwner or 0,
                 nearby,
                 t.cell or "-",

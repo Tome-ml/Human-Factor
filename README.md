@@ -143,6 +143,10 @@ the team can fall back in once it has a clear route. The pickup stays open
 until the game confirms it.
 
 Orders take priority for the team you command. Gold orders apply to both teams.
+When officers are equally available, their disposition and current attention
+help decide who scouts or which nearby task to request. These differences
+remain with adaptive learning off. The game assigns the officer who acts.
+
 **Initiative** sets how soon idle officers look for work. You can turn automatic
 restraints and evidence collection on or off separately. **Independent exploration**
 allows Search and Flexible teams to scout ahead. **Navigation recovery** and

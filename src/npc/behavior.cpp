@@ -72,15 +72,17 @@ Proposal Mind::propose(const Emotion &emotion, double now) const {
     if (!proposal.active && !proposal.combat_timing)
         return proposal;
     const double calm = emotion.composure();
-    const auto decision = officer ? Decision{} : current(now, emotion);
-    const auto assessment = officer ? appraisal(now, emotion) : decision.appraisal;
+    const auto decision = current(now, emotion);
+    const auto &assessment = decision.appraisal;
     double resistance = .065 * tuning.aggression * (1 - .6 * decision.self_preservation);
+    double focus = 0;
     if (officer || role == "suspect") {
         static const auto &scale = tables()["combat"];
         static const double motor = scale["motor"], latency = scale["latency"],
                             attention = scale["attention"], cone = scale["cone"],
                             reaction = scale["reaction"];
         auto performance = task(assessment, emotion);
+        focus = practice * performance.attention_stability;
         double proficiency = weapon_skill >= 0 ? weapon_skill : practice;
         double reserve = officer ? (practice - .5) * .10 + (traits.agency - .5) * .06
                                  : (proficiency - .5) * .15 + (decision.initiative - .52) * .16;
@@ -106,13 +108,13 @@ Proposal Mind::propose(const Emotion &emotion, double now) const {
         if (strength)
             yield += nearest(4 * intent->decision.hesitation * calm * strength);
         proposal.pace = std::clamp(yield + 3 * tuning.spacing, 1, 19);
-        double values[] = {traits.affiliation - emotion.distress * (1 - resilience), traits.agency,
-                           traits.caution};
+        const double values[] = {decision.cooperation, decision.initiative, traits.caution};
+        proposal.scout = nearest(12 * (decision.initiative - .5) + 4 * focus);
         int i = 0;
         for (auto &duty : tables()["duties"]) {
             auto prior = character.expectation("interruption " + duty.get_ref<const string &>());
             proposal.duties.at(i) =
-                nearest(12 * (values[i] - .5) + 4 * (practice * calm) - 8 * prior.influence());
+                nearest(12 * (values[i] - .5) + 4 * focus - 8 * prior.influence());
             ++i;
         }
     } else {
@@ -204,8 +206,8 @@ void Mind::append_frame(string &out, int actor, double now, const Emotion &emoti
     if (!proposal.active && !proposal.combat_timing)
         return;
     if (role == "swat") {
-        std::format_to(line, "\nM {} swat 0 {} 0\nJ {} {} {} {}", actor, proposal.pace, actor,
-                       proposal.duties[0], proposal.duties[1], proposal.duties[2]);
+        std::format_to(line, "\nM {} swat 0 {} 0\nJ {} {} {} {} {}", actor, proposal.pace, actor,
+                       proposal.duties[0], proposal.duties[1], proposal.duties[2], proposal.scout);
     } else if (proposal.active) {
         std::format_to(line, " {} {} {:.8f} {} {:.6f} {:.6f} {:.6f}", role, proposal.seq,
                        proposal.recovery, proposal.face, proposal.blend, proposal.duration,

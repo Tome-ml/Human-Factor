@@ -125,6 +125,33 @@ class Gameplay(unittest.TestCase):
         self.assertLess(speeds[1], speeds[2])
 
 
+    def test_officer_suitability_uses_current_attention_without_requiring_learning(self):
+        def scores(mind, time):
+            data = frame_values(frame(mind, 1, time))
+            return {kind: data[kind] for kind in ("restrain", "report", "collect", "scout")}
+
+        for learning in (0, 1):
+            officers = [Mind(str(i), "swat", "default", DEFAULTS | {"learning": learning}) for i in range(8)]
+            for m in officers:
+                m.process(event("character", 1, stage="calm", eligible=True), 1, 1)
+            baseline = [scores(m, 1) for m in officers]
+            self.assertGreater(len({s["scout"] for s in baseline}), 1)
+            self.assertEqual(baseline, [scores(m, 1) for m in officers])
+            for m in officers:
+                m.process(event("encounter", 2, eligible=True, stage="combat"), 2, 1)
+            stressed = [scores(m, 2) for m in officers]
+            for m in officers:
+                m.process(event("change", 3, eligible=True, stage="calm"), 3, 1)
+                m.integrate(183)
+            rested = [scores(m, 183) for m in officers]
+            self.assertLess(sum(s["scout"] for s in stressed), sum(s["scout"] for s in baseline))
+            self.assertGreater(sum(s["scout"] for s in rested), sum(s["scout"] for s in stressed))
+            for s in baseline + stressed + rested:
+                self.assertTrue(all(-20 <= value <= 20 for value in s.values()))
+        legacy = frame_values("1 default 0 0\nJ 1 2 3 4")
+        self.assertEqual(legacy, dict(restrain=2, report=3, collect=4))
+
+
 class SessionReplay(unittest.TestCase):
     def test_invalid_headers_cannot_advance_the_session(self):
         from human_factor.reference.session import Session

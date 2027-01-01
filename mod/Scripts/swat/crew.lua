@@ -310,7 +310,7 @@ function Crew.scan(api, job, seen, address, now)
             end
             local duty = npc.duty
             if not duty then
-                duty = { experience = {}, completed = 0, load = 0 }
+                duty = { completed = 0, load = 0 }
                 duty.interrupted = 0 --@debug
                 npc.duty = duty
             elseif duty.time ~= now then
@@ -330,7 +330,7 @@ function Crew.scan(api, job, seen, address, now)
                 work = npc.work,
                 activity = activity,
                 kind = kind,
-                scores = npc.shadow and npc.shadow.duties,
+                scores = job.automatic and not npc.expired and npc.shadow and npc.shadow.duties,
             }
             if target and api.attempt(api.inWorld, target, address) then
                 local key = target:GetAddress()
@@ -377,12 +377,15 @@ function Crew.scan(api, job, seen, address, now)
     return team, reserved, hold or (not ready and "unavailable"), people
 end
 
+function Crew.effort(officer, kind)
+    local load = officer.duty and officer.duty.load or 0
+    local score = officer.scores and officer.scores[kind] or 0
+    return load * 58 - score * 3
+end
+
 --@reference
 function Crew.cost(officer, task, range, team)
-    local duty, kind = officer.duty, task.kind
-    local specialty = officer.scores and officer.scores[kind] or 0
-    local familiarity = math.min(4, duty.experience[kind] or 0)
-    local cost = range + duty.load * 58 - specialty * 3 - familiarity * 7
+    local cost = range + Crew.effort(officer, task.kind)
     if task.lastOwner == officer.id then cost = cost + 110 end
     if officer.point then
         for _, other in pairs(team) do

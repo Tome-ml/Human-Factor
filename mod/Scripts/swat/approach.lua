@@ -400,7 +400,7 @@ local function choose(job, team, player, now)
         return true
     end
     local moving = helpers.groundSpeed(player) > Crew.moving
-    local selected = {}
+    local selected, costs = {}, {}
     for _, officer in pairs(team) do
         local side = officer.side or officer.controller:GetTeam()
         if
@@ -418,16 +418,10 @@ local function choose(job, team, player, now)
             and not (officer.npc.condition and officer.npc.condition.injured)
         then
             local other = selected[side]
-            local load = officer.duty and officer.duty.load or 0
-            local otherLoad = other and other.duty and other.duty.load or 0
-            local preferred = not other or load < otherLoad
-            if other and load == otherLoad then
-                local completed = officer.duty and officer.duty.completed or 0
-                local otherCompleted = other.duty and other.duty.completed or 0
-                preferred = completed > otherCompleted
-                    or completed == otherCompleted and officer.id < other.id
+            local cost = Crew.effort(officer, "scout")
+            if not other or cost < costs[side] or cost == costs[side] and officer.id < other.id then
+                selected[side], costs[side] = officer, cost
             end
-            if preferred then selected[side] = officer end
         end
     end
     local active = false
