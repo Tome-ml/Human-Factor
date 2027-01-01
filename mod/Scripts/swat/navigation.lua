@@ -1,6 +1,7 @@
 local life = require("core/session")
 local helpers = require("core/helpers")
 local telemetry = require("core/telemetry")
+local Crew = require("swat/crew")
 local Access = require("swat/access")
 local orders = life.orders
 local UEHelpers = require("UEHelpers")
@@ -53,7 +54,8 @@ end
 
 local function cancel(reason, team)
     local all = not team or team == 5
-    if reason ~= "menu" then
+    local preserve = reason == "menu" or reason == "queued" or reason == "command unavailable"
+    if not preserve then
         if all then
             orders.intents = {}
         else
@@ -72,7 +74,8 @@ local function cancel(reason, team)
             )
         if all or team == side then
             if HFHealth then npc.finishWatch = nil end --@debug
-            if reason ~= "menu" then
+            if not preserve then
+                npc.formedAfter = nil
                 npc.obstruction, npc.directive, npc.nextRoute = nil, nil, nil
             end
             release(npc, reason)
@@ -85,13 +88,13 @@ local function permitted(manager, side)
     return manager
         and manager:IsValid()
         and not manager:HasAnyFlags(helpers.templates)
-        and #manager.QueuedSwatCommandMap == 0
+        and not Crew.queued(manager.QueuedSwatCommandMap, side)
         and manager:IsSWATTeamHoldingPosition(side) == false
 end
 
 local function assignment(npc)
     local job = orders.sweep
-    if not job or job.suspended or job.menu or job.cancel then return end
+    if not job or job.suspended or job.cancel then return end
     if job.wing and job.wing.task and job.wing.task.owner == npc.id then job = job.wing end
     local task = job.task
     if
@@ -362,36 +365,44 @@ local function bind(entry, manager, now)
     local npc, c, pawn = entry.npc, entry.controller, entry.pawn
     local a, side = c.CurrentActivity, c:GetTeam()
     local intent, b = orders.intents[side], npc.directive
+    if b and (b.intent ~= intent or b.side ~= side) then
+        npc.directive, npc.formedAfter, npc.obstruction = nil, nil, nil
+        b = nil
+    end
     if not intent then return end
-    if b and b.intent == intent then
+    if b then
         if b.ended then return end
         local current = helpers.same(a, b.activity)
         if
             not helpers.same(b.manager, manager)
             or not helpers.same(b.controller, c)
             or not helpers.same(b.pawn, pawn)
-            or b.side ~= side
             or not helpers.same(b.path, c:GetPathFollowingComponent())
             or not helpers.possesses(c, pawn)
             or not b.activity:IsValid()
-            or b.activity:IsActivityComplete() ~= false
             or not helpers.ownsActivity(b.activity, c, pawn)
-            or b.target and not helpers.same(
-                b.target,
-                subject(b.activity, b.purpose, manager, pawn)
-            )
-            or not current and b.activity:IsActivityPaused() ~= true
         then
-            npc.directive = { intent = intent, ended = true }
-            npc.obstruction = nil
+            npc.directive, npc.obstruction = nil, nil
+            return
+        end
+        if b.activity:IsActivityComplete() == true then
+            -- A targeted order is carried out by one officer on behalf of the team
+            if commandRoles[intent.name] then
+                for team, pending in pairs(orders.intents) do
+                    if pending == intent then orders.intents[team] = nil end
+                end
+            end
+            npc.directive, npc.obstruction = { intent = intent, side = side, ended = true }, nil
+            return
+        end
+        if b.target and not helpers.same(b.target, subject(b.activity, b.purpose, manager, pawn)) then
+            npc.directive, npc.obstruction = nil, nil
             return
         end
         return current
     end
-    -- Bound activities can outlast the acquisition timeout
     if
         now < intent.time
-        or now - intent.time > 45
         or not helpers.same(a, npc.activity)
         or not helpers.ownsActivity(a, c, pawn)
         or a:IsActivityComplete() ~= false
@@ -531,7 +542,8 @@ local function recover(entry, manager, now, bound)
             if watch.since < intent.time then return end
             if purpose == "move" then
                 local stack = intent.command and intent.command >= 19 and intent.command <= 22
-                purpose = #manager.ClearingQueue > 0 and "clearing" or stack and "stack" or "move"
+                purpose = Crew.queued(manager.ClearingQueue, side) and "clearing"
+                    or stack and "stack" or "move"
             end
         end
         local objective = door or task and task.order or intent
@@ -703,7 +715,7 @@ local function step(entry, manager, now)
     --@end
     if not npc.recovery and npc.routeEdit then undo(npc) end
     if not now then return release(npc) end
-    local bound = next(orders.intents) and helpers.attempt(bind, entry, manager, now)
+    local bound = (npc.directive or next(orders.intents)) and helpers.attempt(bind, entry, manager, now)
     if life.settings and life.settings.navigation == 0 then return release(npc) end
     if npc.recovery or npc.work == "stalled" then
         local ok, reason = pcall(recover, entry, manager, now, bound)

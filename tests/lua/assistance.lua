@@ -357,6 +357,27 @@ if scenario == "navigation" then
             squad[id].controller:GetPathFollowingComponent().PendingDoor = nil
         end
         reset()
+        local function queue(side)
+            return { true, ForEach = function(_, visit) visit({ get = returns(side) }) end }
+        end
+        for side = 1, 2 do
+            manager.ActiveCommandTeam = side
+            manager.QueuedSwatCommandMap = queue(side)
+            poll(55)
+            assert(orders.readySides == 3 - side)
+            manager.QueuedSwatCommandMap, manager.ClearingQueue = {}, queue(3 - side)
+            poll(55)
+            assert(orders.readySides == side)
+            manager.ClearingQueue = {}
+            orders.menuOpen = side
+            poll(55)
+            assert(orders.readySides == 3 - side)
+            orders.menuOpen = nil
+        end
+        manager.ActiveCommandTeam = 5
+        manager.QueuedSwatCommandMap = queue(5)
+        poll(55)
+        assert(orders.readySides == 0)
         manager.QueuedSwatCommandMap = { true }
         poll(56)
         assert(orders.readySides == 0)
@@ -381,7 +402,7 @@ if scenario == "navigation" then
         first.controller.CurrentActivity = { IsValid = no }
         poll(60.1)
         assert(first.idle)
-        orders.intents[1] = { time = clock + 58, frame = 7, name = "MoveTo" }
+        orders.intents[1] = { time = clock, frame = 7, name = "MoveTo" }
         poll(60.2)
         assert(orders.readySides == 2)
         orders.intents[1] = nil
@@ -1382,6 +1403,11 @@ if scenario == "navigation" then
             local actor = officer.controller.CurrentActivity
             actor.bRecalculatePathOnBlocked = false
             destination, nextBlue = { X = 750, Y = 0, Z = 0 }, { X = 750, Y = 0, Z = 0 }
+            command(side, 8, "Hold")
+            local hold = orders.intents[side]
+            command(side, 146, "Ping")
+            command(side, 19, "StackUp", nil, { queued = true })
+            assert(hold and orders.intents[side] == hold)
             command(side, 1, "FallIn", nil, { reverse = true })
             local intent = orders.intents[side]
             assert(intent and intent.name == "FallIn" and intent.manager == manager)
@@ -1735,7 +1761,7 @@ do
     assert(traces == 1 and reply == "access 1 1 2 0 0")
 end
 do
-    local orders = { orderHooks = true, trips = {}, intents = {}, commandAt = {} }
+    local orders = { orderHooks = true, trips = {}, intents = {}, commandAt = {}, inMenu = no }
     local channel = { adaptive = true, connected = true, incoming = {} }
     local idle = assert(package.searchpath("bindings/idle", package.path))
     local env = setmetatable({ HFWork = none }, { __index = _G })
@@ -1754,7 +1780,7 @@ do
     )
     local free, busy = officer(6, 5), officer(7, 10)
     local intent = { name = "DoArrestTarget", time = 0, frame = 1 }
-    orders.intents[1], manager.ClearingQueue = intent, {}
+    orders.intents[1], manager.ClearingQueue, manager.QueuedSwatCommandMap = intent, {}, {}
     free.controller.CurrentActivity, free.controller.IsActivelyMovingOnPath = "formation", no
     free.controller.bStopDecisionMaking, free.npc.formedAfter = false, intent.frame
     free.pawn.bIsPairedInteractionPlaying, free.pawn.IsFullBodyMontagePlaying = false, no

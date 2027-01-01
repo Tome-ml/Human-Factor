@@ -1,5 +1,6 @@
 local life = require("core/session")
 local helpers = require("core/helpers")
+local Crew = require("swat/crew")
 local Access = require("swat/access")
 local telemetry = require("core/telemetry") --@debug
 local orders = life.orders
@@ -143,9 +144,7 @@ local function observe(t, seen, now)
         or not life.channel.adaptive
         or not life.channel.connected
         or orders.mode ~= "autonomous"
-        or #m.QueuedSwatCommandMap ~= 0
-        or #m.ClearingQueue ~= 0
-        or m:IsSWATTeamHoldingPosition(t.side) ~= false
+        or Crew.busy(m, t.side)
     then
         return "door interrupted"
     end

@@ -105,6 +105,25 @@ function Crew.observe(entry, now, snapshot, sources, emit)
     end
 end
 
+-- Both SWAT queues are keyed by ETeamType. Unknown keys can include our side.
+function Crew.queued(queue, side)
+    if #queue == 0 then return false end
+    local count, blocked = 0, false
+    if not queue.ForEach then return true end
+    queue:ForEach(function(key)
+        count = count + 1
+        local team = key:get()
+        if team ~= 3 - side then blocked = true end
+    end)
+    return blocked or count ~= #queue
+end
+
+function Crew.busy(manager, side)
+    return manager:IsSWATTeamHoldingPosition(side) ~= false
+        or Crew.queued(manager.QueuedSwatCommandMap, side)
+        or Crew.queued(manager.ClearingQueue, side)
+end
+
 function Crew.available(api, entry, manager, team)
     local controller, pawn, npc = entry.controller, entry.pawn, entry.npc
     if entry.stage == "inactive" or (npc.condition and npc.condition.unavailable) then

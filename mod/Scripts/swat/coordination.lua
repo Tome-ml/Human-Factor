@@ -1,6 +1,7 @@
 local life = require("core/session")
 local channel = life.channel
 local orders = life.orders
+local Crew = require("swat/crew")
 local Assistance = require("swat/assistance")
 local approach = require("swat/approach")
 local helpers = require("core/helpers")
@@ -72,24 +73,18 @@ local function adminActive(job, frame)
 end
 
 local function adminReady(job, address, side)
-    if job.cancel or job.menu or not adminActive(job, channel.incoming) then
-        return false, "cancelled"
-    end
-    if
-        side and (orders.inMenu(side) or life.gameSeconds - (orders.commandAt[side] or -100) < 2)
-    then
-        return false, "player command"
-    end
-    local team, queued, manager = commandState(address, job.manager)
-    if not manager or not teams[team] or queued ~= 0 or not helpers.same(manager, job.manager) then
-        return false, "player command"
-    end
-    if
-        #manager.ClearingQueue ~= 0
-        or (job.team ~= 5 and manager:IsSWATTeamHoldingPosition(job.team) ~= false)
-        or (side and side ~= job.team and manager:IsSWATTeamHoldingPosition(side) ~= false)
-    then
-        return false, job.automatic and "player command" or "waiting"
+    if job.cancel or not adminActive(job, channel.incoming) then return false, "cancelled" end
+    local manager = findManager(address, job.manager)
+    if not manager then return false, "player command" end
+    side = side or job.split or job.team
+    if orders.inMenu(side) then return false, "waiting" end
+    if side ~= 5 then
+        if life.gameSeconds - (orders.commandAt[side] or -100) < 2 then
+            return false, "player command"
+        end
+        if Crew.busy(manager, side) then
+            return false, job.automatic and "player command" or "waiting"
+        end
     end
     return true
 end
@@ -150,14 +145,12 @@ local function startWork(team, manager, priority, persistent)
 end
 
 local function choice(team, address, player, target, kind)
-    local active, queued, manager = commandState(address)
+    local active, _, manager = commandState(address)
     if
         not manager
         or team == 5
         or team ~= active
-        or queued ~= 0
-        or #manager.ClearingQueue ~= 0
-        or manager:IsSWATTeamHoldingPosition(team) ~= false
+        or Crew.busy(manager, team)
         or not helpers.inWorld(target, address)
     then
         return

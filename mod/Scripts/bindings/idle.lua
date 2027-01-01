@@ -1,8 +1,9 @@
 --@reference
+local Crew = require("swat/crew")
 local channel, orders, metrics, helpers, telemetry, eligibility, commandState, teams, startWork =
     ...
 --@end
-local function idleOfficer(entry, side, manager, address, player, moving, now)
+local function idleOfficer(entry, side, manager, address, player, moving)
     local c, p, npc = entry.controller, entry.pawn, entry.npc
     if
         not helpers.inWorld(c, address)
@@ -11,13 +12,13 @@ local function idleOfficer(entry, side, manager, address, player, moving, now)
     then
         return "officer unavailable"
     end
+    if not entry.eligible or npc.condition and npc.condition.unavailable then
+        return "officer unavailable"
+    end
     if c:GetActivityQueueCount() ~= 0 then return "queued command", true end
     local activity, intent = c.CurrentActivity, orders.intents[side]
     local bound = intent and npc.directive and npc.directive.intent == intent
-    local pending = intent
-        and not bound
-        and npc.formedAfter ~= intent.frame
-        and now - intent.time <= 45
+    local pending = intent and not bound and npc.formedAfter ~= intent.frame
     if
         bound and not npc.directive.ended and npc.directive.purpose ~= "formation"
         or pending and not (intent.name or ""):match("^FallIn")
@@ -32,9 +33,6 @@ local function idleOfficer(entry, side, manager, address, player, moving, now)
     end
     if entry.stage == "unknown" then return "targeting unavailable" end
     if entry.stage ~= "calm" or entry.recentEnemy then return "officer engaged" end
-    if not entry.eligible or npc.condition and npc.condition.unavailable then
-        return "officer unavailable"
-    end
     if
         c.bStopDecisionMaking ~= false
         or p.bIsWaiting ~= false
@@ -70,7 +68,6 @@ local function idleTeam(seen, address, player, now)
     if not orders.orderHooks or orders.callbackFault then
         return nil, "command hooks unavailable"
     end
-    if orders.menuOpen then return nil, "command menu open" end
     if
         not channel.adaptive
         or not channel.connected
@@ -82,18 +79,16 @@ local function idleTeam(seen, address, player, now)
     if not helpers.inWorld(player, address) or player:IsDeadOrUnconscious() ~= false then
         return nil, "waiting for player"
     end
-    local team, queued, manager = commandState(address)
-    if not teams[team] then return nil, "waiting for SWAT manager" end
-    if queued ~= 0 then return nil, "queued player command" end
-    if #manager.ClearingQueue ~= 0 then return nil, "clearing operation" end
+    local _, _, manager = commandState(address)
+    if not manager then return nil, "waiting for SWAT manager" end
     local free, reason = {}, "no eligible officers"
     local moving = helpers.groundSpeed(player) > 180
     for side = 1, 2 do
         local trip = orders.trips[side]
-        if team ~= 5 and team ~= side or trip and trip.purpose ~= "explore" then
+        if orders.inMenu(side) or trip and trip.purpose ~= "explore" then
             free[side] = false
-        elseif manager:IsSWATTeamHoldingPosition(side) ~= false then
-            reason, free[side] = teams[side] .. " holding position", false
+        elseif Crew.busy(manager, side) then
+            reason, free[side] = teams[side] .. " committed", false
         elseif now - (orders.commandAt[side] or -100) < 2 then
             reason, free[side] = teams[side] .. " player command", false
         end
@@ -105,7 +100,7 @@ local function idleTeam(seen, address, player, now)
             entry.idle = false
             if (side == 1 or side == 2) and free[side] ~= false then
                 local ok, why, shared =
-                    pcall(idleOfficer, entry, side, manager, address, player, moving, now)
+                    pcall(idleOfficer, entry, side, manager, address, player, moving)
                 if ok and not why then
                     entry.idle, free[side] = true, true
                 else
@@ -119,7 +114,7 @@ local function idleTeam(seen, address, player, now)
             end
         end
     end
-    if free[1] or free[2] then return team, manager, free end
+    if free[1] or free[2] then return 5, manager, free end
     return nil, reason
 end
 
@@ -159,15 +154,15 @@ local function opportunity(seen, address, now, player)
 end
 
 local function availableSides(job, seen, address, now, player)
-    if not job.automatic or job.menu or job.checked == now then return true end
+    if not job.automatic or job.checked == now then return true end
     if not now then return false end
     local wing = job.wing
     if job.task then
         if wing and wing.task then return true end
         if not wing and (job.team ~= 5 or now < job.nextSearch) then return true end
     end
-    local team, manager, free = idleTeam(seen, address, player, now)
-    if not free or team ~= job.team or not helpers.same(manager, job.manager) then
+    local _, manager, free = idleTeam(seen, address, player, now)
+    if not free or not helpers.same(manager, job.manager) then
         if not job.task and not wing then return false end
         free = {}
     end

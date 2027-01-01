@@ -150,7 +150,7 @@ local function commandName(code)
     end
 end
 
-local function interrupt(team, frame, code)
+local function interrupt(team, frame, code, queued)
     local intent = orders.intents[team == 5 and 1 or team]
     if intent and intent.frame == frame and intent.team == team and intent.command == code then
         return intent
@@ -160,7 +160,7 @@ local function interrupt(team, frame, code)
     else
         orders.commandAt[team] = life.gameSeconds
     end
-    navigation.cancel("player interruption", team)
+    navigation.cancel(queued and "queued" or "player interruption", team)
     if orders.sweep then
         orders.coordinator:interrupt(team)
         orders.sweep = orders.coordinator.job
@@ -226,14 +226,15 @@ local function dispatch(context, command, queued, activeTeam)
     if value.bEnabled ~= true then return end
     local widget, team = context:get(), activeTeam:get()
     local controller, address = commandOwner(widget)
-    if not controller or not coordination.teams[team] or widget:GetActiveTeam() ~= team then
-        return
-    end
+    if not controller or not coordination.teams[team] then return end
     local frame, code = frameNumber(), value.CommandType
-    local prior = interrupt(team, frame, code)
-    if queued:get() ~= false or code == 103 then return end
+    -- DoCommand names the recipients even if the widget selection has changed
+    if code == 0 or code == 146 then return end
+    local pending = queued:get() ~= false
+    local prior = interrupt(team, frame, code, pending)
+    if pending or code == 103 or code == 9 then return end
     local pressed = helpers.attempt(localPress, controller, value)
-    if not prior and life.gameSeconds and hasSquad(team, address) then
+    if not prior and life.gameSeconds then
         local name = helpers.attempt(commandName, code)
         local intent = {
             team = team,
@@ -277,7 +278,6 @@ local function commandIssued(context, index, command, fromDefault)
     end
 
     local frame = frameNumber()
-    interrupt(team, frame, code)
     if not style and code ~= 19 and code ~= 103 then
         local kind = tasks[helpers.attempt(commandName, code)]
         if kind and not default and helpers.attempt(localPress, controller, value) then
@@ -359,15 +359,11 @@ local function open(context)
     orders.menuWidget, orders.selection = widget, nil
     orders.menuOpen = coordination.teams[team] and team or 5
     navigation.cancel("menu", orders.menuOpen)
-    if orders.sweep and (orders.sweep.team == 5 or orders.inMenu(orders.sweep.team)) then
-        orders.sweep.menu = life.gameSeconds or orders.sweep.started or 0
-    end
 end
 
 local function close(context)
     if context and not helpers.same(context:get(), orders.menuWidget) then return end
     orders.menuOpen, orders.menuWidget = nil, nil
-    if orders.sweep then orders.sweep.menu = nil end
 end
 
 local pending = {

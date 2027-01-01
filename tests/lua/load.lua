@@ -565,7 +565,7 @@ local function command(side, code, name, target, flags)
     player.HasAnyFlags, widget.HasAnyFlags, controller.HasAnyFlags = no, no, no
     controller.IsLocalPlayerController = yes
     widget.GetOwningPlayer, widget.GetActiveTeam =
-        function() return controller end, function() return side end
+        function() return controller end, function() return flags.selected or side end
     widget.LastContextActor, widget.bHoldingQueueCommandKey = target, flags.queued or false
     local binding = { KeyName = label("One") }
     controller.WasInputKeyJustPressed = function(_, key)
@@ -621,6 +621,14 @@ end
 seen[1].npc.id, session.previous[2] = 2, seen[1]
 command(1, 103, "Cancel")
 assert(not orders.sweep)
+command(5, 19, "StackUp")
+local stack = orders.intents[1]
+command(2, 8, "Hold", nil, { selected = 1 })
+assert(stack and orders.intents[1] == stack and orders.intents[2].name == "Hold")
+command(2, 9, "Resume")
+assert(orders.intents[1] == stack and not orders.intents[2])
+command(5, 103, "Cancel")
+assert(not next(orders.intents))
 do
     local prefix = "/Script/ReadyOrNot.SwatCommandWidget:"
     local widget = player.SwatCommandWidget

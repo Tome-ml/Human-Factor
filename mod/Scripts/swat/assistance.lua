@@ -49,7 +49,7 @@ end
 local function assigned(job, side)
     if job.task then return job.task.side == side end
     if job.team ~= 5 then return job.team == side end
-    return job.free and (job.free[side] or not job.free[3 - side])
+    return job.free and not job.free[3 - side]
 end
 
 function Assistance:interrupt(side)
@@ -65,7 +65,7 @@ function Assistance:interrupt(side)
         self.job = job.wing
     end
     if self.job then
-        self.job.team, self.job.free, self.job.menu = 3 - side, { [3 - side] = true }, nil
+        self.job.team, self.job.free = 3 - side, { [3 - side] = true }
     end
 end
 
@@ -485,12 +485,6 @@ function Assistance:advance(job, seen, address, now, player, frame)
     if not player or not now or not api.active(job, frame) then return "unavailable" end
     if job.last and now < job.last then return "clock reset" end
     job.last = now
-    if job.menu then
-        job.suspended = job.suspended or now
-        phase(api, job, "menu")
-        if now - job.menu > 30 then return "menu timeout" end
-        return
-    end
     local valid, reason = api.ready(job, address, job.task and job.task.side)
     if not valid then
         if reason == "waiting" then
@@ -598,7 +592,7 @@ function Assistance:step(seen, address, now, player, frame)
     if not job then return end
     local wing = job.wing
     if wing then
-        wing.menu, wing.cancel = job.menu, job.cancel
+        wing.cancel = job.cancel
         local reason = self:advance(wing, seen, address, now, player, frame)
         if self.job ~= job then return end
         if reason and job.wing == wing then

@@ -33,9 +33,7 @@ local function live(entry, manager, side)
         or not orders.orderHooks
         or orders.callbackFault
         or controller.bStopDecisionMaking ~= false
-        or #manager.QueuedSwatCommandMap ~= 0
-        or #manager.ClearingQueue ~= 0
-        or manager:IsSWATTeamHoldingPosition(side) ~= false
+        or Crew.busy(manager, side)
         or Crew.available(checks, entry, manager, side) ~= "available"
     then
         return false
@@ -224,8 +222,6 @@ local function start(entry, manager, point, now, purpose, episode, player)
     if orders.trips[side] or not live(entry, manager, side) or controller:GetMoveStatus() ~= 0 then
         return
     end
-    local team = manager.ActiveCommandTeam
-    if team ~= 5 and team ~= side then return end
     local origin = pawn:K2_GetActorLocation()
     local trip = {
         id = entry.npc.id,
@@ -375,8 +371,7 @@ local function yield(entry, manager, now, episode)
         local canYield = peer and not orders.trips[peer]
         if canYield and peer ~= side then
             local intent = orders.intents[peer]
-            canYield = manager.ActiveCommandTeam == 5
-                and not job
+            canYield = not job
                 and now - (orders.commandAt[peer] or -100) >= 2
                 and (not intent or other.npc.formedAfter == intent.frame)
         end
