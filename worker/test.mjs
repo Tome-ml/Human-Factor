@@ -231,6 +231,14 @@ for (const mod of ["0.2.0", "0.2.1", "0.3.0"]) {
     })
 }
 
+test("an older survey cannot attach to a replacement build's mission", async () => {
+    const { post } = fixture()
+    await post("enroll", enrollment, 200)
+    await post("mission", gameRecord, 200)
+    await post("survey", { ...survey, semblance: "0.9.1" }, 409)
+    await post("survey", survey, 200)
+})
+
 test("stored consent must still authorize collection", async () => {
     const { post, env } = fixture()
     await post("enroll", enrollment, 200)

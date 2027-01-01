@@ -10,6 +10,7 @@ import {
     type Submission,
     schema,
     valid,
+    versionKeys,
 } from "./schema.ts"
 import {
     create,
@@ -196,7 +197,7 @@ async function storeRecord(bucket: R2Bucket, body: Submission, at: number, etag:
                 ingested: number
             }>()
             if (
-                !compatible(record) || record.mod !== body.mod ||
+                versionKeys.some(key => record[key] !== body[key]) ||
                 record.participant !== id || record.mission !== mission || !record.surveyDue ||
                 ["condition", "first", "position", "revision"].some(k => body[k] !== record[k])
             )
