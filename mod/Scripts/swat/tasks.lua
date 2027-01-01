@@ -162,6 +162,14 @@ end
 
 local kinds = { "restrain", "report", "collect" }
 
+local function reportable(actor)
+    return actor:IsPlayerControlled() == false
+        and (
+            actor:IsA("/Script/ReadyOrNot.SuspectCharacter")
+            or actor:IsA("/Script/ReadyOrNot.CivilianCharacter")
+        )
+end
+
 function Tasks:observe(api, actor, person, reserved, now)
     local key = api.key(actor)
     local restraint
@@ -178,7 +186,13 @@ function Tasks:observe(api, actor, person, reserved, now)
         end
     end
     local kind = api.attempt(Tasks.available, api, actor)
-    if not kind or (kind ~= "collect" and not person) then return {} end
+    if not kind or kind == "restrain" and not person or kind == "report" and person == false then
+        return {}
+    end
+    -- A reportable casualty can outlive its AI controller
+    if kind == "report" and not person and not api.attempt(reportable, actor) then
+        return {}
+    end
     local point = Access.position(actor)
     local t = self:discover(kind, key, point and point.cell, now, reserved)
     if kind == "report" and restraint then

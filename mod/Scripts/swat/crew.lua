@@ -230,7 +230,7 @@ function Crew.scan(api, job, seen, address, now)
     for id, entry in pairs(seen) do
         local npc, pawn = entry.npc, entry.pawn
         if npc.role ~= "swat" then
-            if npc.protected == false then people[pawn:GetAddress()] = npc end
+            people[pawn:GetAddress()] = npc.protected == false and npc or false
         elseif npc.officerKind == "squad" then
             if entry.stage == "combat" or entry.contact then hold = "occupied" end
             local membership = api.attempt(sideOf, entry)

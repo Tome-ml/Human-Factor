@@ -258,6 +258,9 @@ end
 
 function Assistance:options(job, team, reserved, people, address, player, now, observeOnly)
     local api, tasks, choices, observed = self.api, self.tasks, {}, {}
+    local other = self.job
+    if other == job then other = job.wing end
+    local assigned = other and other.task
     local surveyed, playerPoint = false, nil
     for _, o in pairs(team) do
         if not o.disabled and (o.state == "available" or o.activity) then
@@ -305,6 +308,7 @@ function Assistance:options(job, team, reserved, people, address, player, now, o
                     or job.unsupported[t.kind]
                     or t.kind == "report" and not job.reportsAvailable
                     or t.reserved
+                    or assigned and assigned.cell and assigned.cell == t.cell and t.kind ~= "restrain"
                     or o.state ~= "available"
                     or o.kind
                     or not Tasks.ready(t, o, now)
@@ -620,12 +624,12 @@ function Assistance:step(seen, address, now, player, frame)
         end
         return reason
     end
-    -- Both teams share reservations and retry limits
+    -- The order reserves its target before the game selects an officer
     if
         job.automatic
         and job.team == 5
         and job.task
-        and job.task.owner
+        and job.task.dispatched
         and not job.task.external
         and not job.wing
         and now >= (job.nextSplit or 0)

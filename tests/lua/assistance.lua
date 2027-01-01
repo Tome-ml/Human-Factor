@@ -2132,6 +2132,8 @@ end
 startGold()
 gold(520)
 assert(assigned[1] == person and not assigned[2])
+gold(520.5)
+assert(not job.task.owner and assigned[2] == item and job.wing.task.side == 2)
 own(a, person)
 gold(521)
 gold(522)
@@ -2245,6 +2247,12 @@ do
     gold(770)
     assert(not job.task and not assigned[2])
     owner = { lost = true }
+    local tracked, original = seen[3], person.IsA
+    seen[3] = nil
+    person.IsA = function(_, cls)
+        return original(nil, cls) or cls == "/Script/ReadyOrNot.CivilianCharacter"
+    end
+    person.IsPlayerControlled = no
     gold(772)
     assert(assigned[2] == person and job.task.kind == "report")
     local report = own(b, person)
@@ -2255,6 +2263,7 @@ do
     assert(job.task.owner == 2)
     person.HasBeenReported = yes
     assert(gold(774) == "verified" and system.tasks.remaining == 0)
+    seen[3], person.IsA = tracked, original
     b.controller.CurrentActivity = nil
     assigned, visible, item.EvidenceComponent.IsEvidenceCollected = {}, { item }, no
     manager.GiveCollectEvidenceCommand = assign(item, 2)
