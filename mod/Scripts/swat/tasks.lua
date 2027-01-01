@@ -307,7 +307,10 @@ function Tasks:select(job, options, preference, now)
             if not job.automatic then return pair, both, learned end
             task.partial = task.partial or {}
             task.partial[pair.officer.id] = now + 4
-        elseif type(length) == "number" and (not job.automatic or length <= (pair.limit or Crew.localRange)) then
+        elseif
+            type(length) == "number"
+            and (not job.automatic or length <= (pair.limit or Crew.localRange))
+        then
             --@debug
             if HFHealth and not task.opportunity then
                 task.opportunity = now

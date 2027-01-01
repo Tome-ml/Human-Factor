@@ -136,8 +136,10 @@ end
 
 function Access.route(officer, target, goal, now)
     local destination = target:K2_GetActorLocation()
-    if target:IsA("/Script/ReadyOrNot.CyberneticCharacter")
-        or target:IsA("/Script/ReadyOrNot.ReadyOrNotCharacter") then
+    if
+        target:IsA("/Script/ReadyOrNot.CyberneticCharacter")
+        or target:IsA("/Script/ReadyOrNot.ReadyOrNotCharacter")
+    then
         destination = feet(target, destination)
     end
     return Access.path(officer, destination, goal, now)

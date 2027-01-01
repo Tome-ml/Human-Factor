@@ -240,10 +240,19 @@ local function teammate(controller, pawn, npc, now, entry, player)
             and controller.IsFindingAnyPath
             and controller:IsFindingAnyPath() == true
     local move = controller:GetMoveStatus()
-    if entry and player and purpose == "formation" and not intent and (move == 0 or stopped >= 0.5) then
+    if
+        entry
+        and player
+        and purpose == "formation"
+        and not intent
+        and (move == 0 or stopped >= 0.5)
+    then
         local side = controller:GetTeam()
-        if Crew.supports(life.settings, side, orders.guard) and not orders.trips[side]
-            and player:GetDistanceTo(pawn) > Crew.localRange then
+        if
+            Crew.supports(life.settings, side, orders.guard)
+            and not orders.trips[side]
+            and player:GetDistanceTo(pawn) > Crew.localRange
+        then
             entry.rejoin = player
         end
     end

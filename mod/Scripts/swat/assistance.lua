@@ -249,9 +249,7 @@ function Assistance:observe(job, team, reserved, now, address)
         local old = team[t.owner]
         if old then old.duty.interrupted = old.duty.interrupted + 1 end --@debug
         local reason = job.follow and job.follow.sent and "regrouping"
-            or old
-                and not old.disabled
-                and (t.obstructed and "obstructed" or "activity released")
+            or old and not old.disabled and (t.obstructed and "obstructed" or "activity released")
             or "officer unavailable"
         self:defer(job, reason, now, not t.external)
     end

@@ -39,8 +39,10 @@ local function live(entry, manager, side, collection)
         return false
     end
     local activity, path = controller.CurrentActivity, controller:GetPathFollowingComponent()
-    return (collection and helpers.same(collection, activity)
-            or not collection and helpers.fallingIn(activity, controller, pawn))
+    return (
+        collection and helpers.same(collection, activity)
+        or not collection and helpers.fallingIn(activity, controller, pawn)
+    )
         and pawn.bIsPairedInteractionPlaying == false
         and pawn:IsFullBodyMontagePlaying() == false
         and pawn:IsPlayingRootMotionFromMontage() == false
@@ -50,14 +52,16 @@ local function live(entry, manager, side, collection)
         and not (path.PendingDoor and path.PendingDoor:IsValid())
 end
 
-local patterns = { FallIn = 0, FallIn_Snake = 0, FallIn_HalfSnake = 1, FallIn_Diamond = 2, FallIn_Flock = 3 }
+local patterns =
+    { FallIn = 0, FallIn_Snake = 0, FallIn_HalfSnake = 1, FallIn_Diamond = 2, FallIn_Flock = 3 }
 
 local function recall(job, officer, player, now)
     local manager, side = job.manager, officer.side
     local intent = orders.intents[side]
     local activity, c = officer.activity, officer.controller
     if
-        not orders.sweep or orders.sweep ~= job and orders.sweep.wing ~= job
+        not orders.sweep
+        or orders.sweep ~= job and orders.sweep.wing ~= job
         or orders.trips[side]
         or intent and not patterns[intent.name]
         or not helpers.same(manager.SquadLeader, player)
@@ -88,8 +92,10 @@ local function recall(job, officer, player, now)
             local team = entry.controller:GetTeam()
             if team ~= 1 and team ~= 2 then return end
             if team == side then
-                if intent and entry.npc.formedAfter ~= intent.frame
-                    or entry.contact or entry.npc.condition and entry.npc.condition.injured
+                if
+                    intent and entry.npc.formedAfter ~= intent.frame
+                    or entry.contact
+                    or entry.npc.condition and entry.npc.condition.injured
                     or not live(entry, manager, side, id == officer.id and activity or nil)
                 then
                     return
@@ -110,11 +116,16 @@ local function recall(job, officer, player, now)
             if known[ref:get():GetAddress()] ~= 3 - side then complete = false end
         end)
     end
-    if not complete or not owner or count ~= #manager.SwatAI or known[officer.pawn:GetAddress()] ~= side
+    if
+        not complete
+        or not owner
+        or count ~= #manager.SwatAI
+        or known[officer.pawn:GetAddress()] ~= side
         or not manager.GiveFallInCommand
         or not Access.signature("SWATManager:GiveFallInCommand", "ETeamType EFallInPattern", true)
         or type(Access.route(officer, player, nil, now)) ~= "number"
-        or orders.intents[side] ~= intent or not job.follow
+        or orders.intents[side] ~= intent
+        or not job.follow
     then
         return
     end
@@ -180,8 +191,12 @@ local function move(t, point, now, action)
         return false, radius
     end
     local peer = orders.trips[3 - t.side]
-    if peer and peer.goal and math.abs(goal.Z - peer.goal.Z) < half
-        and range(goal, peer.goal) < radius + peer.radius then
+    if
+        peer
+        and peer.goal
+        and math.abs(goal.Z - peer.goal.Z) < half
+        and range(goal, peer.goal) < radius + peer.radius
+    then
         return false, "occupied"
     end
     local paths = StaticFindObject("/Script/AIModule.Default__AIBlueprintHelperLibrary")
@@ -693,4 +708,11 @@ local function update(seen, manager, now, player, scanError)
     end
 end
 
-return { choose = choose, recall = recall, dispatched = dispatched, yield = yield, update = update, cancel = cancel }
+return {
+    choose = choose,
+    recall = recall,
+    dispatched = dispatched,
+    yield = yield,
+    update = update,
+    cancel = cancel,
+}

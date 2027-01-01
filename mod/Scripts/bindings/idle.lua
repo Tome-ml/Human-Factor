@@ -106,8 +106,7 @@ local function idleTeam(seen, address, player, now)
             local side = helpers.attempt(function() return entry.controller:GetTeam() end)
             entry.idle, entry.formationRange = false, nil
             if (side == 1 or side == 2) and free[side] ~= false then
-                local ok, why, shared =
-                    pcall(idleOfficer, entry, side, manager, address, player)
+                local ok, why, shared = pcall(idleOfficer, entry, side, manager, address, player)
                 if ok and not why then
                     entry.idle, free[side] = true, true
                     if not (entry.npc.condition and entry.npc.condition.injured) then

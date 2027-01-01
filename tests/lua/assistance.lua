@@ -947,7 +947,8 @@ if scenario == "navigation" then
     checkCorner()
     do
         local peer = object(97)
-        local velocity, line, squad = pawn.GetVelocity, pawn.HasLineOfSightToCharacter, pawn.IsSameSquad
+        local velocity, line, squad =
+            pawn.GetVelocity, pawn.HasLineOfSightToCharacter, pawn.IsSameSquad
         peer.K2_GetActorLocation = function() return { X = at.X + 220, Y = at.Y, Z = at.Z } end
         peer.GetVelocity = returns({ X = 0, Y = 0 })
         pawn.GetVelocity, pawn.AvoidingCharacter = returns({ X = 180, Y = 0 }), peer
@@ -1548,7 +1549,8 @@ if scenario == "navigation" then
         local method = "/Script/ReadyOrNot.SWATManager:GiveFallInCommand"
         local distance, active = player.GetDistanceTo, c.IsActivelyMovingOnPath
         local locate, classify = player.K2_GetActorLocation, player.IsA
-        local query, pickup = nav.FindPathToLocationSynchronously, manager.GiveCollectEvidenceCommand
+        local query, pickup =
+            nav.FindPathToLocationSynchronously, manager.GiveCollectEvidenceCommand
         local leader, roster, class = manager.SquadLeader, manager.SwatAI, manager.IsA
         local separation, recalls, dispatched, routes = 100, 0, 0, 0
         local blocked, collecting = true, setmetatable(object(80), { __index = a })
@@ -1558,7 +1560,8 @@ if scenario == "navigation" then
         collecting.IsActivityComplete, collecting.HasReachedLocation = no, no
         c.GetCollectEvidenceActivity = returns(collecting)
         manager.IsA, manager.SquadLeader = yes, player
-        manager.SwatAI = { pawn, ForEach = function(_, visit) visit(1, { get = returns(pawn) }) end }
+        manager.SwatAI =
+            { pawn, ForEach = function(_, visit) visit(1, { get = returns(pawn) }) end }
         manager.GiveCollectEvidenceCommand = function(_, target, side)
             assert(target == item and side == 1)
             dispatched = dispatched + 1
@@ -1585,13 +1588,17 @@ if scenario == "navigation" then
         orders.intents[1] = { name = "FallIn_Diamond", frame = 19 }
         member.formedAfter = 19
         item.EvidenceComponent.IsEvidenceCollected = no
-        local job = system:start({
-            team = 1,
-            manager = manager,
-            automatic = true,
-            settings = session.settings,
-        })
-        orders.sweep = job
+        local function start()
+            orders.sweep = system:start({
+                team = 1,
+                manager = manager,
+                automatic = true,
+                persistent = false,
+                settings = session.settings,
+            })
+            return orders.sweep
+        end
+        local job = start()
         local function poll(now) return system:step({ [2] = entry }, 0, now, player, frame) end
         poll(310)
         local task = assert(job.task)
@@ -1620,16 +1627,24 @@ if scenario == "navigation" then
         assert(routes == 1 and recalls == 0)
         blocked = false
         following.PendingDoor = object(88)
-        for now = 323, 326 do poll(now) end
+        for now = 323, 326 do
+            poll(now)
+        end
         following.PendingDoor = nil
         pawn.IsFullBodyMontagePlaying = yes
-        for now = 327, 330 do poll(now) end
+        for now = 327, 330 do
+            poll(now)
+        end
         pawn.IsFullBodyMontagePlaying = no
         collecting.IsProgressActivity = yes
-        for now = 331, 334 do poll(now) end
+        for now = 331, 334 do
+            poll(now)
+        end
         collecting.IsProgressActivity = no
         orders.intents[1].name = "Hold"
-        for now = 335, 338 do poll(now) end
+        for now = 335, 338 do
+            poll(now)
+        end
         orders.intents[1].name = "FallIn_Diamond"
         assert(routes == 1 and recalls == 0)
         separation = 200
@@ -1640,7 +1655,9 @@ if scenario == "navigation" then
         assert(recalls == 0)
         poll(342)
         assert(recalls == 1 and routes == 2 and job.follow.sent)
-        for now = 343, 347 do poll(now) end
+        for now = 343, 347 do
+            poll(now)
+        end
         assert(recalls == 1 and dispatched == 1 and job.completed == 0 and task.order)
         c.CurrentActivity, c.IsActivelyMovingOnPath = a, active
         c.GetMoveStatus = function() return destination and 3 or 0 end
@@ -1650,8 +1667,12 @@ if scenario == "navigation" then
         assert(job.task == task and job.completed == 0)
         poll(351)
         assert(not job.task and task.reason == "regrouping" and not task.closed)
+        system:stop("no longer idle")
         separation = 100
-        for now = 352, 358 do poll(now) end
+        job = start()
+        for now = 352, 358 do
+            assert(not poll(now))
+        end
         assert(dispatched == 1)
         poll(359)
         poll(360)
@@ -1659,7 +1680,8 @@ if scenario == "navigation" then
         item.EvidenceComponent.IsEvidenceCollected = yes
         assert(poll(361) == "verified" and job.completed == 1)
         system:stop("verified")
-        orders.sweep, orders.intents[1], orders.returning[1], member.formedAfter = nil, nil, nil, nil
+        orders.sweep, orders.intents[1], orders.returning[1], member.formedAfter =
+            nil, nil, nil, nil
         session.settings.redTeam = 2
         c.GetCollectEvidenceActivity, player.GetDistanceTo, functions[method] = none, distance, nil
         player.K2_GetActorLocation, player.IsA = locate, classify
@@ -2001,7 +2023,8 @@ do
     assert(traces == 1 and reply == "access 1 1 2 0 0")
 end
 do
-    local orders = { orderHooks = true, trips = {}, intents = {}, commandAt = {}, returning = {}, inMenu = no }
+    local orders =
+        { orderHooks = true, trips = {}, intents = {}, commandAt = {}, returning = {}, inMenu = no }
     local channel = { adaptive = true, connected = true, incoming = {} }
     local idle = assert(package.searchpath("bindings/idle", package.path))
     local env = setmetatable({ HFWork = none }, { __index = _G })

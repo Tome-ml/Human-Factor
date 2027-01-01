@@ -26,8 +26,11 @@ function Crew.guard(settings, ranges, current)
         local role, range = Crew.role(settings, side), ranges[side]
         if range and (role == "Support" or role == "Flexible") then
             local rank = (range <= Crew.localRange and 0 or 2) + (role == "Support" and 0 or 1)
-            if not best or rank < priority
-                or rank == priority and (side == current or best ~= current and range < ranges[best])
+            if
+                not best
+                or rank < priority
+                or rank == priority
+                    and (side == current or best ~= current and range < ranges[best])
             then
                 best, priority = side, rank
             end
@@ -261,7 +264,9 @@ function Crew.scan(api, job, seen, address, now)
     for id, entry in pairs(seen) do
         local npc, pawn = entry.npc, entry.pawn
         if npc.role ~= "swat" then
-            people[pawn:GetAddress()] = npc.protected == false and npc or false
+            if pawn and pawn:IsValid() then
+                people[pawn:GetAddress()] = npc.protected == false and npc or false
+            end
         elseif npc.officerKind == "squad" then
             if entry.stage == "combat" or entry.contact then hold = "occupied" end
             local membership = api.attempt(sideOf, entry)
@@ -313,7 +318,9 @@ function Crew.scan(api, job, seen, address, now)
             if selected then
                 local support = job.automatic and Crew.supports(job.settings, membership, job.guard)
                 officer.support = support
-                local separated = support and entry.formationRange and entry.formationRange > Crew.localRange
+                local separated = support
+                    and entry.formationRange
+                    and entry.formationRange > Crew.localRange
                 -- Player commands can arrive between polls and need a fresh position
                 officer.point = job.automatic and entry.routePoint
                 if not officer.point then
@@ -321,7 +328,8 @@ function Crew.scan(api, job, seen, address, now)
                     job.map:visit(id, officer.point, now, npc.passage and npc.passage.at == now)
                 end
                 team[id] = officer
-                officer.state = (separated or job.automatic and entry.idle == false) and "unavailable"
+                officer.state = (separated or job.automatic and entry.idle == false)
+                        and "unavailable"
                     or api.attempt(Crew.available, api, entry, job.manager, membership)
                     or "unavailable"
                 if not officer.disabled and officer.state == "available" and not kind then

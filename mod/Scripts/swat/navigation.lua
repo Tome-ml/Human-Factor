@@ -491,7 +491,9 @@ local function recover(entry, manager, now, bound)
         return release(npc, "suspended")
     end
     local trip = orders.trips[side]
-    local rejoin = entry.rejoin and not trip and not orders.intents[side]
+    local rejoin = entry.rejoin
+        and not trip
+        and not orders.intents[side]
         and Crew.supports(life.settings, side, orders.guard)
         and helpers.same(manager.SquadLeader, entry.rejoin)
         and entry.rejoin:IsDeadOrUnconscious() == false
@@ -515,7 +517,9 @@ local function recover(entry, manager, now, bound)
             or not helpers.same(t.pawn, pawn)
             or not helpers.same(t.path, c:GetPathFollowingComponent())
             or t.order and (not task or task.order ~= t.order)
-            or not t.order and not door and (not (bound or rejoin) or orders.intents[side] ~= t.intent)
+            or not t.order
+                and not door
+                and (not (bound or rejoin) or orders.intents[side] ~= t.intent)
         then
             return release(npc, "native replacement")
         end
@@ -699,7 +703,8 @@ local function recover(entry, manager, now, bound)
         end
     end
     if now - t.started >= (t.yielded and 5 or 2) then
-        local retry = not rejoin and watch.idle
+        local retry = not rejoin
+            and watch.idle
             and t.refreshed
             and not t.moved
             and now >= (t.retryIdle or math.huge)
