@@ -121,8 +121,7 @@ void Mind::identify(const Json &row, double now) {
     if (role != "suspect" || archetype.empty() || archetype == "noncompliant")
         return;
     auto &accuracy = field(native, "Accuracy");
-    double skill =
-        .5 + .7 * (practice - .5) + .2 * scene.control + tables()["training"].value(archetype, 0.);
+    double skill = .5 + .7 * (practice - .5) + tables()["training"].value(archetype, 0.);
     if (field(native, "bAccuracyOverride") == true && accuracy.is_number() && accuracy >= 0 &&
         accuracy <= 180)
         skill += .08 * std::max(-1., 1 - accuracy.get<double>() / 3.5);
@@ -155,6 +154,25 @@ void Mind::arrive(const Json &row, double now) {
 
 double Mind::scene_weight(double now) const {
     return mission.empty() ? 0 : fade(now - arrival, 240) / (1 + character.experience_count() / 5.);
+}
+
+std::pair<double, double> Mind::starting_context(double w) const {
+    double control = 0, uncertainty = 0;
+    auto &context = field(field(tables()["contexts"], role), archetype);
+    if (context.is_array()) {
+        double weight = 1 / (1 + character.experience_count() / 4.);
+        control = context[0].get<double>() * weight;
+        uncertainty = context[1].get<double>() * weight;
+    }
+    // Specific character evidence takes precedence on mixed maps
+    double scene_bias = control || uncertainty ? .5 * w : w;
+    control += scene.control * scene_bias;
+    uncertainty += scene.uncertainty * scene_bias;
+    if (role == "civilian") {
+        control += .18 * knowledge * w + .10 * place;
+        uncertainty += .17 * occupation * w + .16 * place_pressure - .09 * place;
+    }
+    return {control, uncertainty};
 }
 
 void Mind::gap(double now) {
@@ -404,17 +422,8 @@ void Mind::respond(const Json &row, double now, const Json &effect, const string
     if (scale <= 0)
         return;
     labels[label] = now;
-    double weight = 1 / (1 + character.experience_count() / 4.);
-    double w = scene_weight(now), control = scene.control * w, uncertainty = scene.uncertainty * w;
-    auto &context = field(field(tables()["contexts"], role), archetype);
-    if (context.is_array()) {
-        control += context[0].get<double>() * weight;
-        uncertainty += context[1].get<double>() * weight;
-    }
-    if (role == "civilian") {
-        control += .18 * knowledge * w + .10 * place;
-        uncertainty += .17 * occupation * w + .16 * place_pressure - .09 * place;
-    }
+    double w = scene_weight(now);
+    auto [control, uncertainty] = starting_context(w);
     if (a > 0)
         scale =
             std::min(remaining / intensity, scale * (1 + w * scene.uncertainty * (1 - resilience)));

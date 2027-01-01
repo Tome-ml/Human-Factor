@@ -52,45 +52,52 @@ def combat_timing(mind, now, emotion, decision=None):
         or not (mind.stage == "combat" or (mind.stage == "alert" and now <= mind.contact_until))
     ):
         return None
-    appraisal = decision.appraisal if decision is not None else None
-    task = task_performance(mind, now, emotion, appraisal=appraisal)
-    if decision is None and mind.decision:
-        decision = mind.current(now, emotion)
-    preservation = decision.self_preservation if decision else 0.0
-    cone = -1
+    return suspect_timing(mind, now, emotion, decision, combat=True)
+
+
+def suspect_timing(mind, now, emotion, decision=None, *, combat=False):
+    decision = decision or mind.current(now, emotion)
+    task = task_performance(mind, now, emotion, appraisal=decision.appraisal)
+    proficiency = mind.weapon_skill if mind.weapon_skill >= 0 else mind.practice
+    reserve = (
+        (proficiency - 0.5) * 0.15
+        + (mind.character.personality.agency - 0.5) * 0.06
+        + (0.35 - decision.hesitation) * 0.10
+    )
+    commitment = resistance(mind, decision.self_preservation) if mind.stage == "combat" else 0
+    turn = 100 * (reserve + commitment) - COMBAT["motor"] * (1 - task.motor_stability)
+    delay = task.latency_cost + (1 - task.latency_cost) * mind.injury
+    settle = COMBAT["latency"] * delay - 120 * reserve
+    settle += COMBAT["reaction"] * level(mind.settings, "reaction")
+    result = dict(
+        turn=max(-20, min(17, turn)),
+        settle=max(-16, min(38, settle)),
+        tracking=-COMBAT["attention"] * (1 - task.attention_stability),
+    )
+    if not combat:
+        return result
+    result["cone"] = -1
     if mind.weapon_skill >= 0:
         load = (
             0.55 * task.load
             + 0.25 * (1 - task.attention_stability)
             + 0.20 * (1 - emotion.composure)
         )
-        load = max(0.0, min(1.0, load * (1 + 0.2 * preservation)))
-        cone = COMBAT["cone"] * load * (1 - 0.5 * mind.weapon_skill)
-    reserve = (mind.practice - 0.5) * 0.10 + (mind.character.personality.agency - 0.5) * 0.06
-    if mind.stage == "combat":
-        reserve_turn = reserve + resistance(mind, preservation)
-    else:
-        reserve_turn = reserve
-    turn = 100 * reserve_turn - COMBAT["motor"] * (1 - task.motor_stability)
-    delay = task.latency_cost + (1 - task.latency_cost) * mind.injury
-    settle = COMBAT["latency"] * delay - 120 * reserve
-    settle += COMBAT["reaction"] * level(mind.settings, "reaction")
-    return dict(
-        turn=max(-20, min(17, turn)),
-        settle=max(-16, min(38, settle)),
-        tracking=-COMBAT["attention"] * (1 - task.attention_stability),
-        cone=cone,
-    )
+        if mind.decision:
+            load = min(1.0, load * (1 + 0.2 * decision.self_preservation))
+        result["cone"] = COMBAT["cone"] * load * (1 - 0.5 * mind.weapon_skill)
+    return result
 
 
-def responsiveness(mind, now, emotion, strength=None, appraisal=None):
+def responsiveness(mind, now, emotion, strength=None):
+    if mind.role == "suspect":
+        return suspect_timing(mind, now, emotion)
     traits = mind.character.personality
     control, uncertainty, familiarity = traits.agency, 0.5, 0.0
     if strength is None:
         strength = mind.influence(now, emotion)
     if strength:
-        if appraisal is None:
-            appraisal = mind.appraisal(now, emotion)
+        appraisal = mind.appraisal(now, emotion)
         familiarity = appraisal.familiarity
         control += strength * (appraisal.control - control)
         uncertainty += strength * (appraisal.uncertainty - uncertainty)
@@ -166,7 +173,7 @@ def proposal(mind, now, state, timing=None):
         result.update(
             timing
             or combat_timing(mind, now, state, decision)
-            or responsiveness(mind, now, state, strength, decision.appraisal)
+            or suspect_timing(mind, now, state, decision)
         )
         # Native morale controls suspect surrender
         strain = mind.pressure * state.distress * (1 - decision.appraisal.control)

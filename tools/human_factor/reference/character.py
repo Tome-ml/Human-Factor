@@ -197,12 +197,7 @@ class Mind:
         if self.role == "suspect" and context and context != "noncompliant":
             native = row["nativeArchetype"]
             accuracy = native.get("Accuracy")
-            skill = (
-                0.5
-                + 0.7 * (self.practice - 0.5)
-                + 0.2 * self.scene.control
-                + TRAINING.get(context, 0.0)
-            )
+            skill = 0.5 + 0.7 * (self.practice - 0.5) + TRAINING.get(context, 0.0)
             if (
                 native.get("bAccuracyOverride") is True
                 and type(accuracy) in (float, int)
@@ -443,6 +438,19 @@ class Mind:
         history = self.character.experience_count
         return 0.5 ** ((now - self.arrival) / 240) / (1 + history / 5)
 
+    def starting_context(self, scene):
+        control, uncertainty = CONTEXT.get(self.role, {}).get(self.context, (0, 0))
+        weight = 1 / (1 + self.character.experience_count / 4)
+        scene_bias = 0.5 * scene if control or uncertainty else scene
+        control = control * weight + self.scene.control * scene_bias
+        uncertainty = uncertainty * weight + self.scene.uncertainty * scene_bias
+        if self.role == "civilian":
+            control += 0.18 * self.local_knowledge * scene + 0.10 * self.place
+            uncertainty += (
+                0.17 * self.occupation * scene + 0.16 * self.place_pressure - 0.09 * self.place
+            )
+        return control, uncertainty
+
     def integrate(self, now):
         if self.clock is None:
             self.character.advance(now)
@@ -472,17 +480,28 @@ class Mind:
         self.social *= 0.5 ** (dt / 25)
 
     def appraisal(self, now, emotion):
+        agency = self.character.personality.agency
         if not self.decision:
-            return Appraisal(self.character.personality.agency, 0.5, 0.0, 0.0, self.demand * 0.55)
+            if self.role == "swat":
+                return Appraisal(agency, 0.5, 0.0, 0.0, self.demand * 0.55)
+            control, uncertainty = self.starting_context(self.scene_weight(now))
+            return Appraisal(
+                min(1, max(0, agency + control)),
+                min(1, max(0, 0.5 + (0.5 - self.tolerance) * 0.5 + uncertainty)),
+                0.0,
+                0.0,
+                self.demand * 0.55,
+            )
         _, when, decision = self.decision
         a = decision.appraisal
         remaining = 0.5 ** ((now - when) / 30)
         danger = a.danger * remaining
         load = self.pressure * emotion.distress
+        control = a.control if self.role == "swat" else agency + (a.control - agency) * remaining
         return replace(
             a,
             danger=danger + (1 - danger) * self.demand * 0.55,
-            control=a.control * (1 - 0.45 * load),
+            control=control * (1 - 0.45 * load),
             uncertainty=0.5 + (a.uncertainty - 0.5) * remaining,
         )
 
@@ -632,16 +651,8 @@ class Mind:
         if scale <= 0:
             return None, "no emotional headroom"
         self.labels[event.label] = now
-        control, uncertainty = CONTEXT.get(self.role, {}).get(self.context, (0, 0))
-        weight = 1 / (1 + self.character.experience_count / 4)
         scene = self.scene_weight(now)
-        control = control * weight + self.scene.control * scene
-        uncertainty = uncertainty * weight + self.scene.uncertainty * scene
-        if self.role == "civilian":
-            control += 0.18 * self.local_knowledge * scene + 0.10 * self.place
-            uncertainty += (
-                0.17 * self.occupation * scene + 0.16 * self.place_pressure - 0.09 * self.place
-            )
+        control, uncertainty = self.starting_context(scene)
         if event.arousal_delta > 0:
             sensitivity = 1 + scene * self.scene.uncertainty * (1 - self.resilience)
             scale = min(available, scale * sensitivity)

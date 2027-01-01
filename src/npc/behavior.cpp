@@ -6,12 +6,20 @@
 namespace hf {
 
 Appraisal Mind::appraisal(double now, const Emotion &emotion) const {
-    if (!intent)
-        return {character.traits().agency, .5, 0., 0., demand * .55};
+    double agency = character.traits().agency;
+    if (!intent) {
+        if (role == "swat")
+            return {agency, .5, 0., 0., demand * .55};
+        auto [control, uncertainty] = starting_context(scene_weight(now));
+        return {unit(agency + control), unit(.5 + (.5 - tolerance) * .5 + uncertainty), 0., 0.,
+                demand * .55};
+    }
     auto assessment = intent->decision.appraisal;
     double decay = fade(now - intent->time, 30);
     assessment.danger *= decay;
     assessment.danger += (1 - assessment.danger) * demand * .55;
+    if (role != "swat")
+        assessment.control = agency + (assessment.control - agency) * decay;
     assessment.control *= 1 - .45 * (pressure * emotion.distress);
     assessment.uncertainty = .5 + (assessment.uncertainty - .5) * decay;
     return assessment;
@@ -63,16 +71,18 @@ Proposal Mind::propose(const Emotion &emotion, double now) const {
     if (!proposal.active && !proposal.combat_timing)
         return proposal;
     const double calm = emotion.composure();
-    const auto decision = intent && !officer ? current(now, emotion) : Decision{};
-    const auto assessment = intent && !officer ? decision.appraisal : appraisal(now, emotion);
+    const auto decision = officer ? Decision{} : current(now, emotion);
+    const auto assessment = officer ? appraisal(now, emotion) : decision.appraisal;
     double resistance = .065 * tuning.aggression * (1 - .6 * decision.self_preservation);
-    if (proposal.combat_timing) {
+    if (role == "suspect") {
         static const auto &scale = tables()["combat"];
         static const double motor = scale["motor"], latency = scale["latency"],
                             attention = scale["attention"], cone = scale["cone"],
                             reaction = scale["reaction"];
         auto performance = task(assessment, emotion);
-        double reserve = (practice - .5) * .10 + (traits.agency - .5) * .06;
+        double proficiency = weapon_skill >= 0 ? weapon_skill : practice;
+        double reserve = (proficiency - .5) * .15 + (traits.agency - .5) * .06 +
+                         (.35 - decision.hesitation) * .10;
         double commitment = stage == "combat" ? resistance : 0;
         proposal.turn = std::clamp(
             100 * (reserve + commitment) - motor * (1 - performance.motor_stability), -20., 17.);
@@ -80,10 +90,11 @@ Proposal Mind::propose(const Emotion &emotion, double now) const {
         proposal.settle =
             std::clamp(latency * delay - 120 * reserve + reaction * tuning.reaction, -16., 38.);
         proposal.tracking = -attention * (1 - performance.attention_stability);
-        if (weapon_skill >= 0) {
+        if (proposal.combat_timing && weapon_skill >= 0) {
             double load = .55 * performance.load + .25 * (1 - performance.attention_stability) +
                           .20 * (1 - calm);
-            load = unit(load * (1 + .2 * decision.self_preservation));
+            if (intent)
+                load = unit(load * (1 + .2 * decision.self_preservation));
             proposal.cone = cone * load * (1 - .5 * weapon_skill);
         }
     }
@@ -180,7 +191,7 @@ Proposal Mind::propose(const Emotion &emotion, double now) const {
         }
         proposal.pause = nearest(1000 * std::clamp(pause, .32, 2.1));
     }
-    if (role == "civilian" || proposal.combat_timing)
+    if (!officer)
         return proposal;
     double control = traits.agency + strength * (assessment.control - traits.agency);
     double uncertainty = .5 + strength * (assessment.uncertainty - .5);

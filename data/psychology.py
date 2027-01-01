@@ -51,13 +51,13 @@ COMBAT = {"motor": 20, "latency": 36, "attention": 18, "cone": 60, "reaction": 6
 # Initial control and uncertainty offsets
 CONTEXT = {
     "suspect": {
-        "common": (0, 0), "sneaky": (0, 0.04), "cowardly": (-0.06, 0.05),
-        "irrational": (0, 0.07), "professional": (0.06, -0.05), "terrorist": (0, 0),
-        "twitchy": (-0.03, 0.07), "tactical": (0.04, -0.04), "noncompliant": (0, 0),
+        "common": (0, 0), "sneaky": (0, 0.04), "cowardly": (-0.14, 0.12),
+        "irrational": (0, 0.07), "professional": (0.16, -0.12), "terrorist": (0, 0),
+        "twitchy": (-0.06, 0.10), "tactical": (0.14, -0.10), "noncompliant": (0, 0),
     },
     "civilian": {
-        "scared": (-0.03, 0.04), "noncompliant": (0, 0), "unaware": (0, 0.05),
-        "threatened": (-0.04, 0.05), "hostage": (-0.06, 0), "prisoner": (-0.04, 0),
+        "scared": (-0.09, 0.08), "noncompliant": (0, 0), "unaware": (0, 0.12),
+        "threatened": (-0.10, 0.09), "hostage": (-0.06, 0), "prisoner": (-0.04, 0),
     },
 }
 

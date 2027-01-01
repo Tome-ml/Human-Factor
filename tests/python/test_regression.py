@@ -664,6 +664,50 @@ class Recording(unittest.TestCase):
 
 
 class CharacterBehavior(unittest.TestCase):
+    @staticmethod
+    def start(seed, kind="Common", world=None, learning=0):
+        mind = Mind(str(seed), "suspect", "default", DEFAULTS | {"learning": learning})
+        leaf = f"Suspect_{kind}"
+        path = f"/Game/Blueprints/AI/Archetypes/Core/{leaf}.{leaf}"
+        row = event(
+            "character",
+            1,
+            stage="combat",
+            eligible=True,
+            world=world,
+            nativeArchetype=dict(source="Archetype", asset=path),
+        )
+        mind.process(row, 0, 1)
+        return mind
+
+    def test_mixed_suspects_before_any_experience(self):
+        gas = "ron_gas_barricadedsuspects_core"
+        tower = "ron_penthouse_barricadedsuspects_core"
+        turns = []
+        for seed in range(32):
+            ordinary = self.start(seed, world=gas)
+            prepared = self.start(seed, "Professional", gas)
+            anxious = self.start(seed, "Cowardly", gas)
+            other = self.start(seed, world=tower)
+            self.assertEqual(ordinary.weapon_skill, other.weapon_skill)
+            self.assertEqual(ordinary.character.experience_count, 0)
+            learning = self.start(seed, world=gas, learning=1)
+            self.assertEqual(frame(ordinary, 1, 0), frame(learning, 1, 0))
+            custom = self.start(seed, world="/Game/Mods/" + gas)
+            self.assertEqual(frame(custom, 1, 0), frame(self.start(seed), 1, 0))
+            for mind in (ordinary, other):
+                control, uncertainty = mind.starting_context(mind.scene_weight(7200))
+                self.assertAlmostEqual(control, 0)
+                self.assertAlmostEqual(uncertainty, 0)
+            first, trained, startled, guarded = [
+                frame_values(frame(m, 1, 0)) for m in (ordinary, prepared, anxious, other)
+            ]
+            turns.append(first["turn"])
+            self.assertGreater(trained["turn"], startled["turn"])
+            self.assertLess(trained["settle"], startled["settle"])
+            self.assertGreater(guarded["turn"], first["turn"])
+        self.assertGreater(max(turns) - min(turns), 5)
+
     def test_fractional_changes_survive_the_combat_frame(self):
         mind = Mind("contact", "suspect", "default", DEFAULTS | {"learning": 0})
         path = "/Game/Blueprints/AI/Archetypes/Core/Suspect_Common.Suspect_Common"

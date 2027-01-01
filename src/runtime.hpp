@@ -156,6 +156,7 @@ struct Mind {
     void evidence(const Json &, const string &event, double, bool attempt, const string &pause);
     void gap(double);
     double scene_weight(double) const;
+    std::pair<double, double> starting_context(double weight) const;
     Appraisal appraisal(double now, const Emotion &) const;
     Decision current(double now, const Emotion &) const;
     Performance task(const Appraisal &, const Emotion &) const;
