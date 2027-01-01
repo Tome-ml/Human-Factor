@@ -2,6 +2,11 @@
 local Crew = require("swat/crew")
 local channel, orders, metrics, helpers, telemetry, life, commandState, teams, startWork = ...
 --@end
+local function reachedFormation(activity)
+    local radius = activity.MoveAcceptanceRadius
+    return helpers.finite(radius) and radius >= 0 and activity:HasReachedLocation(radius) == true
+end
+
 local function idleOfficer(entry, side, manager, address, player)
     local c, p, npc = entry.controller, entry.pawn, entry.npc
     if
@@ -11,7 +16,7 @@ local function idleOfficer(entry, side, manager, address, player)
     then
         return "officer unavailable"
     end
-    if not entry.eligible or npc.condition and npc.condition.unavailable then
+    if not entry.eligible or Crew.unavailable(entry) then
         return "officer unavailable"
     end
     if c:GetActivityQueueCount() ~= 0 then return "queued command", true end
@@ -48,21 +53,16 @@ local function idleOfficer(entry, side, manager, address, player)
     if not idle and (not formation or npc.work ~= "travel") then return "formation adjusting" end
     if pending and not formation then return "regrouping" end
     if formation and intent and npc.formedAfter ~= intent.frame then
-        local radius = activity.MoveAcceptanceRadius
-        if
-            not idle
-            or not helpers.finite(radius)
-            or radius < 0
-            or activity:HasReachedLocation(radius) ~= true
-        then
-            return "regrouping"
-        end
+        if not idle or not reachedFormation(activity) then return "regrouping" end
         npc.formedAfter = intent.frame
     end
     if manager:CanGiveActivityToSWAT(p, side) ~= true then return "officer unavailable" end
     entry.formationRange = player:GetDistanceTo(p)
     if not (entry.formationRange >= 0 and entry.formationRange < math.huge) then
         return "position unavailable"
+    end
+    if orders.returning[side] and idle and formation and entry.formationRange > Crew.near then
+        return nil, nil, helpers.attempt(reachedFormation, activity)
     end
 end
 
@@ -85,7 +85,7 @@ local function idleTeam(seen, address, player, now)
     if not manager then return nil, "waiting for SWAT manager" end
     local free, reason = {}, "no eligible officers"
     local moving = helpers.groundSpeed(player) > Crew.moving
-    local ranges = {}
+    local ranges, formed = {}, {}
     for side = 1, 2 do
         local trip = orders.trips[side]
         if
@@ -102,14 +102,15 @@ local function idleTeam(seen, address, player, now)
     end
     for id, entry in pairs(seen) do
         if entry.npc.officerKind == "squad" then
-            if entry.stage == "combat" or entry.contact then return nil, "active enemy contact" end
+            if Crew.contact(entry) then return nil, "active enemy contact" end
             local side = helpers.attempt(function() return entry.controller:GetTeam() end)
             entry.idle, entry.formationRange = false, nil
             if (side == 1 or side == 2) and free[side] ~= false then
-                local ok, why, shared = pcall(idleOfficer, entry, side, manager, address, player)
+                local ok, why, shared, arrived = pcall(idleOfficer, entry, side, manager, address, player)
                 if ok and not why then
                     entry.idle, free[side] = true, true
                     if not (entry.npc.condition and entry.npc.condition.injured) then
+                        if arrived then formed[side] = true end
                         ranges[side] = math.min(ranges[side] or math.huge, entry.formationRange)
                     end
                 else
@@ -134,7 +135,7 @@ local function idleTeam(seen, address, player, now)
             if moving or not range or range > Crew.localRange then
                 orders.returning[side] = now + Crew.settle
                 reason, free[side] = "following player", false
-            elseif untilTime and (now < untilTime or range > Crew.near) then
+            elseif untilTime and (now < untilTime or range > Crew.near and not formed[side]) then
                 reason, free[side] = "regrouping", false
             else
                 orders.returning[side] = nil

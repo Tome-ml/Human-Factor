@@ -200,11 +200,18 @@ function Crew.busy(manager, side, clearing)
         or not clearing and Crew.queued(manager.ClearingQueue, side)
 end
 
+function Crew.unavailable(entry)
+    local condition = entry.npc.condition
+    return entry.stage == "inactive" or condition and condition.unavailable
+end
+
+function Crew.contact(entry)
+    return entry.contact or entry.stage == "combat" and not Crew.unavailable(entry)
+end
+
 function Crew.available(api, entry, manager, team)
-    local controller, pawn, npc = entry.controller, entry.pawn, entry.npc
-    if entry.stage == "inactive" or (npc.condition and npc.condition.unavailable) then
-        return "unavailable"
-    end
+    local controller, pawn = entry.controller, entry.pawn
+    if Crew.unavailable(entry) then return "unavailable" end
     if entry.stage ~= "calm" or entry.recentEnemy or api.combat(controller, pawn) ~= false then
         return "engaged"
     end
@@ -235,7 +242,7 @@ local function currentActivity(api, entry, reports, following)
     if complete == true then return end
     if complete ~= false then return "unknown" end
     if
-        api.same(activity, controller:GetFallinActivity())
+        api.same(activity, sample(controller, "GetFallinActivity"))
         and activity:IsActivityPaused() == false
         and (
             controller:IsActivelyMovingOnPath() == false
@@ -244,13 +251,13 @@ local function currentActivity(api, entry, reports, following)
     then
         return
     end
-    if api.same(activity, controller:GetArrestTargetActivity()) then
+    if api.same(activity, sample(controller, "GetArrestTargetActivity")) then
         return "restrain", activity.ArrestTarget, activity
     end
-    if api.same(activity, controller:GetCollectEvidenceActivity()) then
+    if api.same(activity, sample(controller, "GetCollectEvidenceActivity")) then
         return "collect", activity.EvidenceItem, activity
     end
-    if api.same(activity, controller:GetReportTargetActivity()) then
+    if api.same(activity, sample(controller, "GetReportTargetActivity")) then
         return "report", reports[pawn:GetAddress()], activity
     end
     return "occupied"
@@ -289,7 +296,7 @@ function Crew.scan(api, job, seen, address, now)
                 people[pawn:GetAddress()] = npc.protected == false and npc or false
             end
         elseif npc.officerKind == "squad" then
-            if entry.stage == "combat" or entry.contact then hold = "occupied" end
+            if Crew.contact(entry) then hold = "occupied" end
             local membership = api.attempt(sideOf, entry)
             if membership ~= 1 and membership ~= 2 then goto continue end
             local selected = (membership == job.team or job.team == 5)
@@ -325,8 +332,7 @@ function Crew.scan(api, job, seen, address, now)
                 pawn = pawn,
                 controller = entry.controller,
                 selected = selected,
-                disabled = entry.stage == "inactive"
-                    or (npc.condition and npc.condition.unavailable),
+                disabled = Crew.unavailable(entry),
                 work = npc.work,
                 activity = activity,
                 kind = kind,

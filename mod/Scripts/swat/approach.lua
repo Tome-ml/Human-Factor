@@ -677,7 +677,7 @@ local function update(seen, manager, now, player, scanError)
     if not next(orders.trips) then return end
     local engaged = false
     for _, entry in pairs(seen) do
-        if entry.npc.officerKind == "squad" and (entry.stage == "combat" or entry.contact) then
+        if entry.npc.officerKind == "squad" and Crew.contact(entry) then
             engaged = true
             break
         end

@@ -2411,7 +2411,14 @@ do
     local leader = { IsDeadOrUnconscious = no, GetDistanceTo = function() return 100 end }
     opportunity({ free, busy }, 1, 60, leader)
     assert(orders.readySides == 0)
+    busy.stage, busy.npc.condition = "combat", { unavailable = true }
+    opportunity({ busy, free }, 1, 60.25, leader)
+    assert(orders.readySides == 1)
+    busy.npc.condition = nil
     busy.npc.directive.ended = true
+    opportunity({ busy, free }, 1, 60.5, leader)
+    assert(orders.readySides == 0)
+    busy.stage = "calm"
     opportunity({ busy, free }, 1, 61, leader)
     assert(orders.readySides == 1)
     orders.intents[1] = nil
@@ -2433,6 +2440,16 @@ do
     speed = 0
     poll(65.5, 0)
     poll(66.5, 2)
+    local formation = { MoveAcceptanceRadius = 40, HasReachedLocation = no }
+    free.controller.CurrentActivity = formation
+    helpers.fallingIn = function(activity) return activity == formation end
+    helpers.finite = function(value) return type(value) == "number" end
+    distance = 700
+    poll(67, 0)
+    distance = 450
+    poll(72, 0)
+    formation.HasReachedLocation = yes
+    poll(73, 2)
     local settings = { redTeam = 2, blueTeam = 2 }
     assert(Crew.guard(settings, { 200, 150 }) == 2)
     assert(Crew.guard(settings, { 100, 150 }, 2) == 2)
@@ -2867,7 +2884,7 @@ do
     gold(759)
     assert(attempts == 2 and job.task.kind == "collect")
     local collect = own(b, item)
-    b.controller.GetArrestTargetActivity = none
+    b.controller.GetArrestTargetActivity = nil
     b.controller.GetCollectEvidenceActivity = function() return collect end
     collect.EvidenceItem = item
     gold(760)
