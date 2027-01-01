@@ -23,7 +23,9 @@ end
 
 local function refresh(item, amount, locked, now)
     if amount == item.amount and locked == item.locked then return end
-    if locked ~= item.locked or amount == 0 then item.retry, item.attempts = nil, 0 end
+    if locked ~= item.locked or amount == 0 then
+        item.retry, item.attempts = nil, 0
+    end
     if amount == 0 then item.crossed = nil end
     item.amount, item.locked = amount, locked
     local p = item.hit

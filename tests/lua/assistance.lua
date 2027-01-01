@@ -1305,16 +1305,15 @@ if scenario == "navigation" then
             run(0)
             assert(issued == before + 1)
             functions[key] = contract
-            reject = true
-            local rejected = run(0, 1)
+            reject, locked = true, true
+            local rejected = run(2, 6, class)
             assert(not rejected.door and not rejected.started)
             for _ = 1, 2 do
-                run(0, 1, nil, orders.doors)
+                run(2, 6, class, orders.doors)
             end
-            run(0, nil, nil, orders.doors)
-            locked = true
-            run(1, 3, nil, orders.doors)
+            run(2, nil, nil, orders.doors)
             locked = false
+            run(2, 1, nil, orders.doors)
             reject, interrupt = false, true
             assert(not run(0, 1) and orders.intents[1].name == "Hold")
             interrupt = false
@@ -1739,7 +1738,13 @@ if scenario == "navigation" then
         end
         update(now)
         if i % 4 == 0 then
-            local reason = system:step({ [2] = entry }, 0, now, player, { assistance = {}, seq = 1 })
+            local reason = system:step(
+                { [2] = entry },
+                0,
+                now,
+                player,
+                { assistance = {}, seq = 1 }
+            )
             if reason then
                 system:stop(reason)
                 job = sweep()
