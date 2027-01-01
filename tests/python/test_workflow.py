@@ -1205,6 +1205,45 @@ class RecordingWorkflow(Fixture):
         self.assertEqual(score()["accepted"], 0)
         self.assertEqual(score()["progressAfterRefresh"], 1)
 
+    def test_model_output_is_distinct_from_application_and_native_response(self):
+        from human_factor.analysis.replay import differences
+        from human_factor.analysis.validation.behavior import Behavior, effects
+        from human_factor.analysis.validation.report import Metrics
+
+        field = "FocusTurnSpeed"
+        frame = {"proposal": "1 sensitive 0 0\nK 1 0.25 0 -0.12 -1"}
+        rows = [
+            dict(event="visualContact", model=frame),
+            dict(event="shadowTick", diagnostic={"1": frame}),
+            dict(event="responseProposal", field=field, original=10, requested=10.025),
+            dict(
+                event="responseAttempt",
+                action=field,
+                proposalSeq=3,
+                callOk=True,
+                after=10,
+                unchanged=True,
+                confirmed=False,
+            ),
+            dict(event="nativeResponse", expression="flight"),
+        ]
+        game, metrics = Behavior({}), Metrics()
+        for i, row in enumerate(rows, 1):
+            row.update(session="1-1-1", seq=i, id=1, gameSeconds=i)
+            game.observe(row, "adaptive", metrics)
+        table = effects(rows, game)
+        self.assertEqual(game.opportunities, {"visualContact": 1})
+        self.assertEqual(table[field]["proposed"], 2)
+        self.assertEqual(table[field]["eligible"], 1)
+        self.assertEqual(table[field]["attempted"], 1)
+        self.assertEqual(table[field]["rejected"], 1)
+        self.assertEqual(table[field]["confirmed"], 0)
+        self.assertEqual(table["LastKnownTrackingTime"]["eligible"], 0)
+        self.assertEqual(table["RequiredTimeTrackingTarget"]["proposed"], 0)
+        self.assertEqual(table["HFShotConeScale"]["proposed"], 0)
+        self.assertEqual(game.effects, {"flight": 1})
+        self.assertEqual(differences({"turn": 0.25}, {"turn": 0.26}), {"turn": [0.25, 0.26]})
+
     def test_repeated_call_result_is_one_attempt(self):
         from human_factor.analysis.validation.behavior import Behavior, combat_psychology, effects
         from human_factor.analysis.validation.report import Metrics

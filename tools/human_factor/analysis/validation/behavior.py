@@ -23,6 +23,20 @@ ATTEMPTS = {
     "responseAttempt": ("responseProposal", RESPONSE_FIELDS),
 }
 PROPOSALS = {proposal for proposal, _ in ATTEMPTS.values()}
+CHANNELS = {
+    "face": ("face",),
+    "morale": ("cooperation", "hesitationMs"),
+    "CivilianCowerActivityDuration": ("cower",),
+    "stress": ("stress",),
+    "FocusTurnSpeed": ("turn", "orientation"),
+    "TurnDegreesPerSecond": ("turn",),
+    "RequiredTimeTrackingTarget": ("settle",),
+    "LastKnownTrackingTime": ("tracking",),
+    "HFShotConeScale": ("cone",),
+    "CallForHelpCoolDownDuration": ("help",),
+    "MaxWalkSpeed": ("pace",),
+    "MaxAcceleration": ("pace",),
+}
 
 
 def observe_presets(archetype, expected, observed, errors):
@@ -122,6 +136,7 @@ class Behavior:
         }
         self.admin = Administration()
         self.movement, self.effects = Counter(), Counter()
+        self.opportunities = Counter()
         self.systems = defaultdict(Counter)
         self.worlds = set()
         self.manual_switch = False
@@ -285,6 +300,18 @@ class Behavior:
         event, actor = row["event"], row.get("id")
         now = row.get("gameSeconds")
         counts, errors = metrics.counts, metrics.errors
+        if event in (
+            "visualContact",
+            "encounter",
+            "hesitationChoice",
+            "officerPressure",
+            "aggressiveStimulus",
+            "moraleHistory",
+            "socialSignal",
+            "playerNoise",
+            "spacingCandidate",
+        ):
+            self.opportunities[event] += 1
         if event in ("character", "change", "lost") and actor:
             if row.get("eligible") is True and now is not None:
                 self.eligible.setdefault(actor, now)
@@ -401,10 +428,12 @@ class Behavior:
         if identity in self.attempts:
             errors["duplicate attempt"] += 1
             return
-        self.attempts[identity] = row.get("callOk")
+        rejected = row.get("callOk") is False or row.get("unchanged") is True
+        self.attempts[identity] = False if rejected else row.get("callOk")
         self.systems[action]["attempted"] += 1
-        if row.get("callOk") is False:
+        if rejected:
             self.systems[action]["rejected"] += 1
+            stages["rejected"] += 1
         if event == "paceAttempt":
             self.movement["attempted"] += 1
         if not valid:
@@ -552,14 +581,34 @@ def proposals(row):
 
 def effects(rows, behavior):
     table = {name: dict.fromkeys(STEPS, 0) for name in FIELDS}
+    sampled = False
     for row in rows:
-        if row["event"] not in PROPOSALS:
-            continue
-        for name in proposals(row):
-            if name in table:
-                table[name]["proposed"] += 1
-                table[name]["eligible"] += 1
+        if row["event"] in PROPOSALS:
+            for name in proposals(row):
+                if name in table:
+                    table[name]["eligible"] += 1
+        samples = row.get("diagnostic")
+        if not isinstance(samples, dict):
+            if not row.get("model"):
+                continue
+            samples = {row.get("id"): row["model"]}
+        for sample in samples.values():
+            if not isinstance(sample, dict) or not isinstance(sample.get("proposal"), str):
+                continue
+            try:
+                values = frame_values(sample["proposal"])
+            except (ValueError, IndexError):
+                continue
+            sampled = True
+            for name, channels in CHANNELS.items():
+                # Hesitation gates morale changes but cannot request one on its own
+                if name != "MaxAcceleration" and any(
+                    values.get(k) for k in channels if k != "hesitationMs"
+                ):
+                    table[name]["proposed"] += 1
     for name, cells in table.items():
+        if not sampled or name == "MaxAcceleration":
+            cells["proposed"] = None
         counts = behavior.systems[name]
         for key in ("attempted", "confirmed", "persisted", "rejected"):
             cells[key] = counts[key]

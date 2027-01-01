@@ -8,6 +8,7 @@ from semblance import Expectation
 from human_factor.reference import learning as learn
 from human_factor.reference import observations
 
+from .behavior import CHANNELS
 from .report import finite, summary
 
 NEUTRAL = Expectation()
@@ -688,21 +689,6 @@ def combat_step(target, before, limit):
 
 
 def linked_edits(rows, behavior, differences, updates):
-    # Face IDs omit blend and duration
-    channels = {
-        "face": ("face",),
-        "morale": ("cooperation", "hesitationMs"),
-        "CivilianCowerActivityDuration": ("cower",),
-        "stress": ("stress",),
-        "FocusTurnSpeed": ("turn", "orientation"),
-        "TurnDegreesPerSecond": ("turn",),
-        "RequiredTimeTrackingTarget": ("settle",),
-        "LastKnownTrackingTime": ("tracking",),
-        "HFShotConeScale": ("cone",),
-        "CallForHelpCoolDownDuration": ("help",),
-        "MaxWalkSpeed": ("pace",),
-        "MaxAcceleration": ("pace",),
-    }
     if not behavior.confirmed_edits:
         return []
     changed = {(d["seq"], d["id"]): d["BC"] for d in differences if d["BC"]}
@@ -724,7 +710,7 @@ def linked_edits(rows, behavior, differences, updates):
         delta = changed.get((frame, actor))
         if not delta:
             continue
-        channel = next((k for k in channels.get(field, ()) if k in delta), None)
+        channel = next((k for k in CHANNELS.get(field, ()) if k in delta), None)
         if not channel:
             continue
         source = indexed.get(frame, {})

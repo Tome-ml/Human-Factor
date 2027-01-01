@@ -349,7 +349,11 @@ def frame_values(frame):
 
 
 def differences(a, b):
-    return {k: [a[k], b[k]] for k in a if k in b and abs(a[k] - b[k]) >= THRESHOLDS.get(k, 1)}
+    return {
+        k: [a[k], b[k]]
+        for k in a
+        if k in b and a[k] != b[k] and abs(a[k] - b[k]) >= THRESHOLDS.get(k, 0)
+    }
 
 
 def reconstruct(rows):

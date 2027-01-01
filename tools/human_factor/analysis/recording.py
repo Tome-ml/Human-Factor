@@ -525,6 +525,7 @@ def analyze_recording(folder, active, show_preferences):
         timing=validation.summary(),
         navigation=routes,
         gameplay=effects(rows, native),
+        opportunities=native.opportunities,
         outcomes=native.effects,
         modes=modes,
         runtimeErrors=runtime_errors,

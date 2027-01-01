@@ -662,11 +662,13 @@ def display_recording(r):
     )
     if calculated := offline.get("calculated"):
         print("Calculated outputs in matched frames", dict(calculated))
+    print("Observed opportunities by event", dict(r.get("opportunities", {})))
     print(
         "\nGAMEPLAY EFFECTS    Proposed / eligible / attempted / confirmed / persisted / overridden / rejected"
     )
     print(
-        "Lua proposals passed local eligibility checks. Rejected counts failed calls. A dash means unavailable."
+        "Proposed counts nonzero model samples. Eligible counts requests that passed Lua checks. "
+        "Rejected includes failed calls and unchanged values. A dash means unavailable."
     )
     for name, counts in r["gameplay"].items():
         print(
