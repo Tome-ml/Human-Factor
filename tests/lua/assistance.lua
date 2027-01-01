@@ -373,15 +373,22 @@ if scenario == "navigation" then
         session.settings.redTeam, session.settings.blueTeam = 1, 3
         for _, preferred in ipairs({ 2, 1 }) do
             reset()
-            for i=1,2 do
-                squad[i].npc.shadow = {duties = {scout = i == preferred and 5 or -5}}
+            for i = 1, 2 do
+                squad[i].npc.shadow = {
+                    duties = {
+                        restrain = 0,
+                        report = 0,
+                        collect = 0,
+                        scout = i == preferred and 5 or -5,
+                    },
+                }
             end
-            for step=0,16 do
-                poll(56 + step/2)
+            for step = 0, 16 do
+                poll(56 + step / 2)
                 if orders.trips[1] then break end
             end
             assert(orders.trips[1].id == preferred and not orders.trips[2])
-            squad[1].npc.shadow, squad[2].npc.shadow = nil,nil
+            squad[1].npc.shadow, squad[2].npc.shadow = nil, nil
         end
         reset()
         session.settings.redTeam, session.settings.blueTeam = 2, 2
@@ -2557,7 +2564,7 @@ do
             member.controller.CurrentActivity = nil
             poll(3)
             poll(6)
-            assert(log.adminInterrupted:find('"engaged":' .. tostring(cause == "interaction")))
+            assert(log.adminInterrupted:find("\"engaged\":" .. tostring(cause == "interaction")))
             assert(not job.task and not log.adminVerified)
         else
             active.IsActivityPaused = yes
@@ -2566,7 +2573,7 @@ do
             if cause == "other" then member.controller.CurrentActivity = nil end
             poll(4)
             person.IsArrested = yes
-            assert(poll(5) == "verified" and log.adminVerified:find('"observedOwner":null'))
+            assert(poll(5) == "verified" and log.adminVerified:find("\"observedOwner\":null"))
             assert(not job.task and member.npc.duty.completed == 0)
             person.IsArrested = no
         end
@@ -2750,9 +2757,12 @@ reason = nil
 tick(300)
 for i = 0, 2 do
     local t = 301 + 30 * i
-    own(a, person)
+    own(a, person).IsProgressActivity = yes
+    a.npc.work = "working"
     tick(t)
-    a.controller.CurrentActivity = nil
+    tick(t + 0.5)
+    assert(job.phase == "engaged")
+    a.controller.CurrentActivity, a.npc.work = nil, nil
     tick(t + 1)
     tick(t + 5)
     tick(t + 25)

@@ -124,14 +124,15 @@ class Gameplay(unittest.TestCase):
         self.assertLess(speeds[0], speeds[1])
         self.assertLess(speeds[1], speeds[2])
 
-
     def test_officer_suitability_uses_current_attention_without_requiring_learning(self):
         def scores(mind, time):
             data = frame_values(frame(mind, 1, time))
             return {kind: data[kind] for kind in ("restrain", "report", "collect", "scout")}
 
         for learning in (0, 1):
-            officers = [Mind(str(i), "swat", "default", DEFAULTS | {"learning": learning}) for i in range(8)]
+            officers = [
+                Mind(str(i), "swat", "default", DEFAULTS | {"learning": learning}) for i in range(8)
+            ]
             for m in officers:
                 m.process(event("character", 1, stage="calm", eligible=True), 1, 1)
             baseline = [scores(m, 1) for m in officers]
@@ -502,7 +503,10 @@ class Recording(unittest.TestCase):
             json.loads(line) for line in (self.home / validation.LOGS[1]).read_text().splitlines()
         ]
         forecasts = [s for s in steps if s["source"] == "adminForecast"]
-        self.assertGreater(forecasts[-1]["probability"], forecasts[0]["probability"])
+        officer = [s for s in forecasts if s["id"] == 1]
+        self.assertEqual(len(officer), 4)
+        self.assertEqual(officer[1]["probability"], officer[0]["probability"])
+        self.assertGreater(officer[-1]["probability"], officer[0]["probability"])
         self.assertEqual(admin["linked officer outcomes"], 4)
 
     def test_frame_linkage(self):
@@ -697,11 +701,19 @@ class Recording(unittest.TestCase):
             cases = [
                 ("adminInterrupted", dict(reason="obstructed", engaged=True), None),
                 ("adminInterrupted", dict(reason="activity released"), None),
-                ("adminInterrupted", dict(reason="activity released", engaged=True, intervened=True), None),
+                (
+                    "adminInterrupted",
+                    dict(reason="activity released", engaged=True, intervened=True),
+                    None,
+                ),
                 ("adminVerified", dict(observedOwner=None), None),
                 ("adminVerified", dict(observedOwner=1, intervened=True), None),
                 ("adminVerified", dict(observedOwner=1), "workResolved"),
-                ("adminInterrupted", dict(reason="activity released", engaged=True), "workInterrupted"),
+                (
+                    "adminInterrupted",
+                    dict(reason="activity released", engaged=True),
+                    "workInterrupted",
+                ),
             ]
             count = 0
             for last, fields, expected in cases:
