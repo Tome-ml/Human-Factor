@@ -496,8 +496,14 @@ local function checkSeparation(api, job, officer, player, now)
         follow.since = nil
         return
     end
-    if not follow.since or now - follow.last > Crew.settle or range < follow.range - 18 then
-        follow.since, follow.range = now, range
+    if
+        not follow.since
+        or now - follow.last > Crew.settle
+        or range < follow.farthest - Access.progressDistance
+    then
+        follow.since, follow.farthest = now, range
+    else
+        follow.farthest = math.max(follow.farthest, range)
     end
     follow.last = now
     if now - follow.since < Crew.separation or now < (follow.retry or 0) then return end

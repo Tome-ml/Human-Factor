@@ -722,6 +722,8 @@ function Access:obstruction(task, from, now)
     if from and task.cell then self:block(from, task.cell, now) end
 end
 
+Access.progressDistance = 18
+
 function Access.progress(task, officer, now, range)
     local activity = officer.activity
     local paused = activity:IsActivityPaused()
@@ -741,7 +743,7 @@ function Access.progress(task, officer, now, range)
         or now - prior.at > 1.5
         or phase ~= prior.phase
         or progress ~= prior.progress
-        or (range and prior.range and range < prior.range - 18)
+        or (range and prior.range and range < prior.range - Access.progressDistance)
     then
         task.sample = {
             activity = activity,

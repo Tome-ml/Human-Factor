@@ -1611,9 +1611,9 @@ if scenario == "navigation" then
         separation = 300
         poll(313)
         assert(task.owner == 2 and routes == 0)
-        for now = 314, 317 do
-            separation = 1100 - (now - 314) * 50
-            poll(now)
+        for i, gap in ipairs({ 700, 1050, 1000, 950 }) do
+            separation = gap
+            poll(313 + i)
         end
         assert(routes == 0)
         entry.stage = "combat"
