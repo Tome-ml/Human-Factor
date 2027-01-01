@@ -61,6 +61,21 @@ local function officerRoster(manager, address, player)
     return members
 end
 
+-- Unreal can reuse both the address and the object name between scans
+local function endPlay(context)
+    if not next(life.ids) or not helpers.active() then return end
+    local actor = context:get()
+    if not actor or not actor:IsValid() then return end
+    local npc = life.ids[helpers.pawnKey(actor)]
+    if not npc then return end
+    navigation.release(npc)
+    motion.release(npc, true)
+    npc.expired = true
+    life.ids[npc.key] = nil
+end
+
+if RegisterEndPlayPreHook then RegisterEndPlayPreHook(endPlay) end
+
 local suspended
 local function leave(reason, temporary, superseded)
     channel.disconnect()
@@ -536,13 +551,13 @@ local function poll(snapshot)
             restoration.checkPose(last.npc)
             motion.release(last.npc, not scanError)
             if last.npc.manual then telemetry.endTrial(last.npc, "actor lost") end --@debug
-            if scanError then
+            if scanError and not last.npc.expired then
                 observer.interrupted(last.npc)
                 last.stage, last.eligible, last.npc.eligible = "unknown", false, false
                 last.component, last.morale, last.stress, last.npc.moraleCheck = nil, nil, nil, nil
                 seen[id] = last
             else
-                life.ids[last.npc.key] = nil
+                if life.ids[last.npc.key] == last.npc then life.ids[last.npc.key] = nil end
                 telemetry.emit("lost", ",\"id\":" .. id)
             end
         end

@@ -76,7 +76,7 @@ local function recovery(controller, pawn, npc, stress)
         or not npc.response.direct
         or state.decision ~= npc.pendingDecision
         or npc.manual --@debug
-        or npc.blocked
+        or npc.recoveryBlocked
         or npc.inSight ~= false
         or npc.expression ~= false
         or (state.decision == npc.usedDecision and npc.recoveries >= 3)
@@ -165,9 +165,9 @@ local function recovery(controller, pawn, npc, stress)
         npc.spent = (npc.spent or 0) + amount
         local _, _, confirmed = applyStress(pawn, npc, stress, -amount, "adaptive", life.sequence)
         if not confirmed then
-            npc.blocked = true
+            npc.recoveryBlocked = true
             print(
-                "[Human Factor] Adaptive stopped for "
+                "[Human Factor] Stress recovery stopped for "
                     .. npc.role
                     .. " #"
                     .. npc.id

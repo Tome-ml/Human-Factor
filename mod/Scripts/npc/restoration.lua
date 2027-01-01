@@ -90,6 +90,8 @@ local function restoreLimit(target, key, cower, npc)
     local result, observed = "unavailable"
     if change and change.marker ~= saved then
         result = "owner changed"
+    elseif npc and npc.expired then
+        result = "expired"
     elseif target and target:IsValid() and not target:HasAnyFlags(helpers.templates) then
         local pawn = cower and target or movementOwner(target)
         local prefix = cower and "HumanFactor.Cower." or "HumanFactor.Pace."

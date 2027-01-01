@@ -12,6 +12,7 @@ local metrics = telemetry.metrics
 local edits = restoration.edits
 
 local function release(npc, final)
+    if final and npc.restoreTrial then npc.restoreTrial() end --@debug
     -- Final release leaves no chance to retry
     for _ = 1, final and 2 or 1 do
         interventions.clearResponse(npc)
@@ -32,6 +33,7 @@ local function releaseAll(final)
         end
     end
     for _, entry in pairs(life.previous) do
+        if entry.npc.restoreTrial then entry.npc.restoreTrial() end --@debug
         entry.npc.probe, entry.npc.cleanSince = nil, nil
         restoration.checkPose(entry.npc)
     end

@@ -296,6 +296,12 @@ local function character(controller, address, role, seen, snapshot, observers, s
     if not helpers.inWorld(pawn, address) then return end
     local pawnKey = helpers.pawnKey(pawn)
     local npc = life.ids[pawnKey]
+    local previous = npc and life.previous[npc.id]
+    if previous and not helpers.same(previous.pawn, pawn) then
+        npc.expired = true
+        motion.release(npc, true)
+        npc = nil
+    end
     if npc and (seen[npc.id] or npc.role ~= role) then return end
     local usesMorale = role == "civilian" or role == "suspect"
     local component, source, rejected, kind

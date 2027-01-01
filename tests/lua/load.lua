@@ -1,6 +1,7 @@
 local saved, loops, keys, hooks = {}, {}, 0, 0
 local toggle, cinematic, nextPage, prevPage, stressTrial
 local callbacks, pre, post, health = {}, nil, nil, {}
+local endPlay
 local constructors, possessPath = {}, "/Script/Engine.Controller:Possess"
 local endPlayPath = "/Script/Engine.ActorComponent:ReceiveEndPlay"
 local env = setmetatable({
@@ -60,6 +61,7 @@ local env = setmetatable({
     IsValidDelayedActionHandle = function(n) return not not loops[n] end,
     RegisterLoadMapPreHook = function(fn) pre = fn end,
     RegisterLoadMapPostHook = function(fn) post = fn end,
+    RegisterEndPlayPreHook = function(fn) endPlay = fn end,
     HFSettings = function(request)
         if request:match("^begin ") then return "enabled=1 mode=0 metrics=0 studying=0" end
         return ""
@@ -874,6 +876,15 @@ local function checkPerception()
     assert(witness.inSight == false)
     replacement.IsValid = no
     assert(select(2, sight.sightActors(replacement, officer)) == "invalid owner")
+    endPlay({ get = returns(member) })
+    assert(officer.expired and not record(member))
+    local respawned = actor(201, "member")
+    controllers[1], controllers[5] = possess(211, respawned), nil
+    scan(true)
+    local successor = assert(record(respawned))
+    assert(successor.id > officer.id and not session.previous[officer.id])
+    scan(true)
+    assert(record(respawned) == successor)
     env.FindAllOf, helpers.GetPlayerController = find, noop
     env.HFSubmit = function(line)
         if line:find("\"event\":\"lost\"", 1, true) then return false end

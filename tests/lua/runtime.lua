@@ -953,6 +953,13 @@ if scenario == "diagnostics" then
             assert(scans == 1 and one.Stress == 1 and not n.manual and not n.trialSeq)
             restore()
             assert(one.Stress == 1)
+            env.ModRef:SetSharedVariable("HumanFactor.StressTrial", nil)
+            fixtures.stressTrial()
+            assert(n.manual and one.Stress < 1)
+            loaded["npc/movement"].releaseAll(true)
+            assert(one.Stress == 1 and not n.manual)
+            restore()
+            assert(one.Stress == 1)
             eligibility.canReact, scanner.sample, env.FindAllOf = react, sample, find
             env.ExecuteInGameThreadWithDelay = nil
         end
@@ -1579,6 +1586,7 @@ do
     local controller, pawn, suspect = combatant(9)
     local target = controller.TargetingComponent
     local state = suspect.shadow
+    suspect.recoveryBlocked = true
     state.turn, state.settle, state.tracking = 0.25, 0.5, -0.75
     local function apply() assert(edits.responsiveness(controller, pawn, suspect)) end
     apply()

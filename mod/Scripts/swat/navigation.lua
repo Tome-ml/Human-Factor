@@ -26,7 +26,7 @@ end
 local function undo(npc)
     local edit = npc.routeEdit
     if not edit then return end
-    if helpers.attempt(restore, edit) then
+    if npc.expired or helpers.attempt(restore, edit) then
         npc.routeEdit = nil
     elseif not edit.failed then
         edit.failed = true

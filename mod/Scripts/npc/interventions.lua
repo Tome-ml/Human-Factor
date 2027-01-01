@@ -84,7 +84,9 @@ local function clearResponse(npc, only)
     if not changes or (only and not changes[only]) then return end
     for field, change in pairs(changes) do
         if not only or only == field then
-            local result = helpers.attempt(restoreResponse, field, change) or "unavailable"
+            local result = npc.expired and "expired"
+                or helpers.attempt(restoreResponse, field, change)
+                or "unavailable"
             if result == "unavailable" or result == "restore failed" then
                 npc.retired[field] = true
                 if not change.retried then

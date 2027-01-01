@@ -26,7 +26,7 @@ function channel.accepts(npc)
         and frame.session == life.session
         and frame.token == channel.connected
         and frame.states[npc.id] == npc.shadow
-        and not npc.blocked
+        and not npc.expired
         and not npc.manual --@debug
 end
 

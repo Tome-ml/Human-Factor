@@ -50,20 +50,21 @@ local function restoreStress(entry, amount)
     return confirmed and math.abs(after - before - amount) < 0.00001 and "restored" or "unconfirmed"
 end
 
-local function scheduleRestore(key, id, trial, amount)
-    local session = life.session
-    local function restore()
-        if not helpers.active() or life.session ~= session or life.current ~= key then return end
-        local entry = life.previous[id]
-        local npc = entry and entry.npc
-        if not npc or npc.trialSeq ~= trial or not npc.reduced then return end
+local function scheduleRestore(npc, amount)
+    local function finish()
+        local entry = life.previous[npc.id]
+        if npc.expired or not entry or entry.npc ~= npc then return end
         local result = helpers.attempt(restoreStress, entry, amount)
         telemetry.endTrial(npc, result or "restore skipped")
         if not result then
-            print("[Human Factor] Civilian #" .. id .. " — restore skipped\n")
-        elseif life.enabled then
-            scanner.sample(false)
+            print("[Human Factor] Civilian #" .. npc.id .. " — restore skipped\n")
         end
+        return result
+    end
+    npc.restoreTrial = finish
+    local function restore()
+        if not helpers.active() or npc.restoreTrial ~= finish then return end
+        if finish() and life.enabled then scanner.sample(false) end
     end
     local ok, handle = pcall(ExecuteInGameThreadWithDelay, 10000, restore)
     if ok and handle ~= false then return true end
@@ -87,7 +88,7 @@ local function adjustStress()
                     string.format("Civilian #%d stress %.3f → %.3f", npc.id, before, after)
                 )
                 local restore = math.min(amount, before - after)
-                if not scheduleRestore(key, npc.id, npc.trialSeq, restore) then return true end
+                if not scheduleRestore(npc, restore) then return true end
             else
                 telemetry.endTrial(npc, "unconfirmed")
                 notifications.notify("Civilian #" .. npc.id .. " — reduction unconfirmed")

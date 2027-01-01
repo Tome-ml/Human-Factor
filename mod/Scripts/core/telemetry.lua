@@ -117,7 +117,7 @@ end
 
 --@debug
 local function endTrial(npc, result)
-    npc.reduced, npc.manual, npc.trialSeq = nil, nil, nil
+    npc.reduced, npc.manual, npc.trialSeq, npc.restoreTrial = nil, nil, nil, nil
     emit("manualEnd", ",\"id\":" .. npc.id .. ",\"result\":" .. helpers.quote(result))
 end
 
