@@ -2,6 +2,7 @@
 #include "metrics.hpp"
 #include <format>
 #include <iterator>
+#include <vector>
 
 namespace hf {
 
@@ -135,21 +136,23 @@ Proposal Mind::propose(const Emotion &emotion, double now) const {
                                              ((expression_bias > 0 ? 2 : .6) - duration),
                               .6, 2.);
         blend += std::abs(expression_bias) * ((expression_bias > 0 ? .8 : .25) - blend);
-        double willingness =
-            decision.cooperation * (1 - decision.hesitation) * (1 - decision.avoidance);
-        willingness =
-            unit((willingness + .15 * (decision.self_preservation * (1 - assessment.control)) -
-                  .12 * emotion.anger - .12 * decision.withdrawal - .08 * social) *
-                 strength);
+        // The margin affects morale and response time. Native actions retain their own gates
+        static const std::vector<Action> suspect{
+            {.name = "comply", .bias = .08, .self_preservation = .55, .cooperation = .75},
+            {.name = "resist", .hesitation = .18, .initiative = .48}};
+        static const std::vector<Action> civilian{
+            {.name = "comply", .self_preservation = .25, .cooperation = .85},
+            {.name = "withdraw", .hesitation = .15, .withdrawal = .32}};
+        auto choices = character.evaluate_actions(decision, role == "suspect" ? suspect : civilian);
+        double margin = choices.scores[0].score - choices.scores[1].score;
         if (role == "suspect") {
-            willingness = unit(willingness +
-                               strength * (pressure * emotion.distress * (1 - assessment.control)) *
-                                   decision.withdrawal * (1 - .5 * resilience));
-            willingness = unit(willingness + strength * (.09 * tuning.surrender - resistance));
-            willingness = unit(willingness * (1 - .20 * tuning.morale));
+            margin += .18 * injury + .16 * std::max(0., -social) + .09 * tuning.surrender -
+                      resistance;
+            margin *= 1 - .20 * tuning.morale;
             factor = unit(factor * (1 + .20 * tuning.morale));
-        } else if (role == "civilian")
-            willingness = unit(willingness + strength * .09 * tuning.compliance);
+        } else
+            margin += .09 * tuning.compliance - .16 * social;
+        double willingness = strength * unit(margin);
         proposal.recovery = factor;
         proposal.face = face;
         proposal.blend = blend;

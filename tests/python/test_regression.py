@@ -708,6 +708,43 @@ class CharacterBehavior(unittest.TestCase):
             self.assertGreater(guarded["turn"], first["turn"])
         self.assertGreater(max(turns) - min(turns), 5)
 
+    def test_pressure_and_witnessed_compliance_without_learning(self):
+        def response(role, cue, health=1):
+            mind = Mind("42", role, "default", DEFAULTS | {"learning": 0})
+            start = event("character", 1, stage="alert", eligible=True, cowerActivities=1)
+            mind.process(start, 0, 1)
+            if cue:
+                signal = event(
+                    "socialSignal",
+                    2,
+                    sender=2,
+                    episode=1,
+                    expression=cue,
+                    influenced=False,
+                    sense="sight",
+                    squad=True,
+                )
+                mind.process(signal, 1, 1, "ally")
+                count = mind.character.experience_count
+                mind.process(signal | {"seq": 3}, 1, 1, "ally")
+                self.assertEqual(count, mind.character.experience_count)
+            mind.process(event("officerPressure", 4, eligible=True), 2, 1)
+            tick = event(
+                "shadowTick", 5, stages={"1": "alert"}, eligibleIds=[1], health={"1": health}
+            )
+            mind.process(tick, 2, 1)
+            self.assertFalse(mind.accepted)
+            return proposal(mind, 2, mind.character.emotion_at(2))
+
+        baseline = response("suspect", None)["willingness"]
+        self.assertGreater(response("suspect", "cooperation")["willingness"], baseline)
+        self.assertGreater(response("suspect", None, 0.5)["willingness"], baseline)
+        alarm = response("civilian", "downed")
+        reassurance = response("civilian", "cooperation")
+        self.assertGreater(alarm["pause"], reassurance["pause"])
+        self.assertGreater(alarm["cower"], reassurance["cower"])
+        self.assertLess(alarm["willingness"], reassurance["willingness"])
+
     def test_fractional_changes_survive_the_combat_frame(self):
         mind = Mind("contact", "suspect", "default", DEFAULTS | {"learning": 0})
         path = "/Game/Blueprints/AI/Archetypes/Core/Suspect_Common.Suspect_Common"

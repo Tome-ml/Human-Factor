@@ -315,9 +315,6 @@ local function observeExpressions(controller, observer, sources, officers, addre
             )
             expressionOps.awaitResponse(observer)
             observer.fresh, observer.contactSeen = true, true
-            if observer.role == "suspect" and observer.eligible and not observer.probe then
-                life.refreshForecast, observer.refreshForecast = true, true
-            end
         end
         observer.absentSince = nil
     elseif now and observer.contactSeen and next(officers) then

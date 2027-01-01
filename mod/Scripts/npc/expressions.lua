@@ -22,6 +22,24 @@ end
 
 local function awaitResponse(npc, firstDirect)
     npc.requiredSeq = life.sequence
+    if npc.eligible and not npc.probe and npc.role ~= "swat" then
+        life.refreshForecast, npc.refreshForecast = true, true
+    end
+    -- A sighting in the following poll can update the decision during a live command
+    local prior = npc.pending or npc.response
+    if
+        npc.recent
+        and npc.pressure
+        and prior
+        and prior.direct
+        and npc.pressure >= prior.first
+        and npc.pressure <= prior.last
+        and (helpers.elapsed(prior) or math.huge) <= 2
+    then
+        prior.last = life.sequence
+        npc.pending = prior
+        return
+    end
     npc.pending = {
         first = firstDirect or life.sequence,
         last = life.sequence,
@@ -39,16 +57,48 @@ local function currentMorale(controller, pawn, expected)
     end
 end
 
-local function moraleAdjustment(pawn, npc, state, morale, pressure, challenge, age)
+local function disadvantage(controller, pawn)
+    local sight = life.sightCache and life.sightCache[controller:GetAddress()]
+    if not sight or not sight.officers or not helpers.same(sight.pawn, pawn) then return 0 end
+    local officers, close = 0, false
+    for _, actor in pairs(sight.officers) do
+        if actor:IsValid() and helpers.same(actor:GetWorld(), pawn:GetWorld()) then
+            officers = officers + 1
+            local cm = pawn:GetDistanceTo(actor)
+            if helpers.finite(cm) and cm >= 0 and cm <= 600 then close = true end
+        end
+    end
+    if officers == 0 then return 0 end
+    local scale = close and 0.12 or 0
+    if pawn.bAimingAtTarget == true then scale = scale - 0.15 end
+    if helpers.finite(pawn.SuppressionAmount) and pawn.SuppressionAmount > 0 then
+        scale = scale + 0.18
+    end
+    local target = controller.TargetingComponent
+    if target and target:IsValid() and helpers.same(target:GetOwner(), controller) then
+        local count, age = target:GetKnownFriendlyCount(), target:GetTimeSinceLastSeenFriendly()
+        if count > 0 and age >= 0 and age <= 1 then
+            scale = scale - 0.18
+        elseif count == 0 and age >= 0 then
+            scale = scale + (officers > 1 and 0.32 or 0.10)
+        end
+    end
+    return scale
+end
+
+local function moraleAdjustment(controller, pawn, npc, state, morale, pressure, challenge, age)
     if state.willingness <= 0 or not state.pause then return 0 end
-    if challenge and (state.willingness < 0.12 or age * 1000 < math.min(1750, state.pause)) then
+    -- Leave one poll inside the native two-second command window
+    if challenge and (state.willingness < 0.12 or age * 1000 < math.min(1500, state.pause)) then
         return 0
     end
     if not challenge and pawn:IsHesitatingFor(state.pause / 1000) ~= true then return 0 end
-    -- A hard cap at the challenge threshold made every accepted shout equally strong
-    local drive = state.willingness * (pressure and 0.10 or 0.05)
+    local scale = pressure and 1 or 0.75
+    if challenge and npc.role == "suspect" then
+        scale = scale + (helpers.attempt(disadvantage, controller, pawn) or 0)
+    end
     return math.min(
-        tuning.moraleStep * drive / (tuning.moraleStep + drive),
+        tuning.moraleStep * math.min(1, state.willingness * scale),
         tuning.moraleBudget - (npc.moraleSpent or 0),
         morale * 0.05,
         morale - 0.1
@@ -123,7 +173,7 @@ local function express(controller, pawn, npc, component, morale, recent, transit
             and (challenge or pawn:IsHesitating() == true)
             and helpers.attempt(currentMorale, controller, pawn, component) == morale
         then
-            amount = moraleAdjustment(pawn, npc, state, morale, pressure, challenge, age)
+            amount = moraleAdjustment(controller, pawn, npc, state, morale, pressure, challenge, age)
         end
     end
     local lowerMorale = amount >= 0.0001
@@ -216,6 +266,7 @@ local function express(controller, pawn, npc, component, morale, recent, transit
             if currentMorale(controller, pawn, component) ~= morale then return false end
             local active = eligibility.combatActivity(controller, pawn)
             if active ~= combat then return false end
+            if active and not eligibility.freeToAim(controller, pawn) then return false end
             if not eligibility.canReact(controller, pawn, npc.role, challenge, active) then
                 return false
             end

@@ -540,6 +540,7 @@ local function responsiveness(controller, pawn, npc)
     local officer = npc.role == "swat"
     if officer and npc.officerKind ~= "squad" then return false end
     local stage = not officer and eligibility.encounterStage(controller, pawn, combat)
+    local searching = false
     if state.combatTiming then
         if
             npc.role ~= "suspect"
@@ -552,7 +553,15 @@ local function responsiveness(controller, pawn, npc)
     elseif npc.role == "suspect" and (stage == "combat" or (stage == "alert" and npc.inSight)) then
         return false
     elseif not officer and stage ~= "combat" and not npc.inSight and not npc.hesitating then
-        return false
+        local response = npc.pending or npc.response
+        searching = (stage == "suspicious" or stage == "alert")
+            and npc.inSight == false
+            and npc.eligible == true
+            and response
+            and response.first == response.last
+            and state.decision == response.first
+            and (helpers.elapsed(response) or math.huge) <= 3
+        if not searching then return false end
     end
     npc.retired = npc.retired or {}
     local function owned(restoring)
@@ -606,7 +615,7 @@ local function responsiveness(controller, pawn, npc)
     if npc.role == "civilian" then
         if
             state.orient
-            and npc.inSight
+            and (npc.inSight or searching)
             and (
                 (pawn.bIsMoving == false and pawn.bIsFleeing == false)
                 or (
@@ -622,6 +631,12 @@ local function responsiveness(controller, pawn, npc)
         return true
     end
     responseField(npc, pawn, "FocusTurnSpeed", state.turn, owned)
+    if searching then
+        clearResponse(npc, "TurnDegreesPerSecond")
+        clearResponse(npc, "RequiredTimeTrackingTarget")
+        clearResponse(npc, "LastKnownTrackingTime")
+        return true
+    end
     responseField(npc, pawn, "TurnDegreesPerSecond", state.turn, owned)
     local function tracking(restoring)
         return owned(restoring)

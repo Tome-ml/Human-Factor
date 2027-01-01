@@ -1,10 +1,19 @@
 from zlib import crc32
 
 from human_factor.data.psychology import COMBAT
-from semblance import performance
+from semblance import Action, performance
 
 from .observations import DUTIES
 from .settings import level
+
+SUSPECT = (
+    Action("comply", bias=0.08, self_preservation=0.55, cooperation=0.75),
+    Action("resist", hesitation=0.18, initiative=0.48),
+)
+CIVILIAN = (
+    Action("comply", self_preservation=0.25, cooperation=0.85),
+    Action("withdraw", hesitation=0.15, withdrawal=0.32),
+)
 
 
 def expression(decision, traits, bias):
@@ -26,8 +35,7 @@ def expression(decision, traits, bias):
     duration = 0.6 + 1.4 * (0.6 * decision.hesitation + 0.4 * (1 - control)) * (
         1 - 0.5 * appraisal.familiarity
     )
-    willingness = decision.cooperation * (1 - decision.hesitation) * (1 - decision.avoidance)
-    return face, blend, duration, willingness
+    return face, blend, duration
 
 
 def task_performance(mind, now, emotion, *, appraisal=None):
@@ -155,19 +163,13 @@ def proposal(mind, now, state, timing=None):
     traits = mind.character.personality
     # The Beta prior already tempers small samples
     bias = mind.bias * strength
-    face, blend, duration, willingness = expression(decision, traits, bias)
+    face, blend, duration = expression(decision, traits, bias)
     duration += abs(bias) * ((2 if bias > 0 else 0.6) - duration)
     blend += abs(bias) * ((0.8 if bias > 0 else 0.25) - blend)
     duration = min(2, max(0.6, duration))
-    caution = decision.self_preservation * (1 - decision.appraisal.control)
-    willingness = (
-        willingness
-        + 0.15 * caution
-        - 0.12 * state.anger
-        - 0.12 * decision.withdrawal
-        - 0.08 * mind.social
-    )
-    willingness = min(1, max(0, willingness) * strength)
+    choices = SUSPECT if mind.role == "suspect" else CIVILIAN
+    comply, alternative = mind.character.evaluate_actions(decision, choices).scores
+    margin = comply.score - alternative.score
     result = dict(face=face, blend=blend, duration=duration)
     if mind.role == "suspect":
         result.update(
@@ -175,21 +177,17 @@ def proposal(mind, now, state, timing=None):
             or combat_timing(mind, now, state, decision)
             or suspect_timing(mind, now, state, decision)
         )
-        # Native morale controls suspect surrender
-        strain = mind.pressure * state.distress * (1 - decision.appraisal.control)
-        willingness = min(
-            1, willingness + strength * strain * decision.withdrawal * (1 - 0.5 * mind.resilience)
+        margin += (
+            0.18 * mind.injury
+            + 0.16 * max(0, -mind.social)
+            + 0.09 * level(mind.settings, "surrender")
+            - resistance(mind, decision.self_preservation)
         )
-        surrender = 0.09 * level(mind.settings, "surrender") - resistance(
-            mind, decision.self_preservation
-        )
-        willingness = min(1, max(0, willingness + strength * surrender))
-        willingness = min(1, willingness * (1 - 0.20 * level(mind.settings, "morale")))
+        margin *= 1 - 0.20 * level(mind.settings, "morale")
         factor = min(1, factor * (1 + 0.20 * level(mind.settings, "morale")))
-    elif mind.role == "civilian":
-        willingness = min(
-            1, max(0, willingness + strength * 0.09 * level(mind.settings, "compliance"))
-        )
+    else:
+        margin += 0.09 * level(mind.settings, "compliance") - 0.16 * mind.social
+    willingness = strength * min(1, max(0, margin))
     result.update(recovery=factor, willingness=willingness)
     pause = (
         0.78

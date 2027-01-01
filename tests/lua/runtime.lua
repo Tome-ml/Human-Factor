@@ -1342,6 +1342,38 @@ if scenario == "diagnostics" then
             assert(response(0.2, 1500) == 0)
             assert(response(0.2, 500) > 0)
             assert(response(0.2, 500) < response(0.5, 500))
+            local oldSight, oldTarget = session.sightCache, controller.TargetingComponent
+            local world, first, second, target = object(71), object(72), object(73), object(74)
+            first.GetWorld = function() return world end
+            second.GetWorld, actor.GetWorld = first.GetWorld, first.GetWorld
+            actor.GetDistanceTo = function() return 450 end
+            local sight = { pawn = actor, officers = { first } }
+            session.sightCache = { [controller:GetAddress()] = sight }
+            controller.TargetingComponent, target.GetOwner = target, controllerOwner
+            target.GetKnownFriendlyCount, target.GetTimeSinceLastSeenFriendly = zero, zero
+            local alone = response(0.5, 500)
+            sight.officers[2] = second
+            local surrounded = response(0.5, 500)
+            assert(surrounded > alone)
+            actor.SuppressionAmount = 1
+            assert(response(0.5, 500) > surrounded)
+            actor.SuppressionAmount, actor.bAimingAtTarget = 0, true
+            target.GetKnownFriendlyCount = function() return 1 end
+            assert(response(0.5, 500) < alone)
+            controller.TargetingComponent, session.sightCache = oldTarget, oldSight
+            patient.role, state.role = "civilian", "civilian"
+            response(0.8, 500)
+            for t = 42, 72, 6 do
+                challenge(t)
+            end
+            assert(value >= 0.48 and patient.moraleSpent <= 0.020001)
+            patient.recent, patient.response.challenged = true, nil
+            local sequence = session.sequence
+            session.sequence = 8
+            loaded["npc/expressions"].awaitResponse(patient)
+            assert(patient.pending.first == 7 and patient.pending.last == 8)
+            assert(patient.refreshForecast and patient.pending.started == 71)
+            session.sequence = sequence
             channel.incoming, channel.adaptive, channel.connected = incoming, adaptive, token
             eligibility.canReact, eligibility.combatActivity, helpers.FindOrAddFName =
                 react, combat, find
@@ -1704,6 +1736,21 @@ local function combatant(id)
         { id = id, role = "suspect", eligible = true, shadow = state, key = helpers.pawnKey(p) }
 end
 helpers.pawnKey = function(o) return tostring(o:GetAddress()) end
+do
+    local controller, pawn, suspect = combatant(8)
+    controller.CurrentActivity = nil
+    controller.GetAwarenessState = function() return 1 end
+    local state = suspect.shadow
+    suspect.inSight, state.combatTiming, state.decision = false, false, 2
+    suspect.pending = { first = 2, last = 2, started = life.gameSeconds }
+    assert(edits.responsiveness(controller, pawn, suspect))
+    assert(pawn.FocusTurnSpeed < 10 and pawn.TurnDegreesPerSecond == 80)
+    assert(controller.TargetingComponent.RequiredTimeTrackingTarget == 0.1352)
+    clear(suspect)
+    suspect.pending.started = life.gameSeconds - 4
+    assert(not edits.responsiveness(controller, pawn, suspect))
+    assert(pawn.FocusTurnSpeed == 10)
+end
 do
     local controller, pawn, suspect = combatant(9)
     local target = controller.TargetingComponent
