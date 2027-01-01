@@ -102,7 +102,8 @@ static Json check_settings(const fs::path &root) {
     previous["values"].update({{"preset", 1}, {"enabled", 0}, {"mode", 1}, {"collect", 0}});
     atomic_write(root / "gameplay.json", previous.dump());
     restored.load(root);
-    require(restored.dirty && restored.values()["reaction"] == 3 && restored.values()["panic"] == 3);
+    require(restored.dirty && restored.values()["reaction"] == 3 &&
+            restored.values()["panic"] == 3);
     require(restored.values()["enabled"] == 0 && restored.values()["mode"] == 1 &&
             restored.values()["collect"] == 0 && restored.document()["custom"] == saved["custom"]);
     restored.edit("set preset 4");
@@ -280,7 +281,7 @@ static void preferences(const fs::path &root, const Json &ordinary) {
         wait_for(study, "participating=1");
     }
     auto saved = read_private(path);
-    saved["profile"]["version"] = tables()["research"]["compatibleVersions"][0];
+    saved["profile"]["version"] = tables()["research"]["compatibleVersions"].back();
     saved["eligible"] = 4;
     saved["position"] = 7;
     store_private(path, saved);
@@ -300,6 +301,7 @@ static void preferences(const fs::path &root, const Json &ordinary) {
             std::this_thread::sleep_for(10ms);
         }
         auto checkpoint = read_private(path);
+        require(checkpoint.at("inProgress").at("mod") == HF_VERSION);
         require(checkpoint["position"] == 8 && checkpoint.at("inProgress")["durationMs"] == 5000);
         require(study.command("consent 1 1 1 5").contains("unchanged=1"));
         require(study.running() && study.measuring && study.controlled && !study.restore);

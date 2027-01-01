@@ -640,7 +640,7 @@ local function updatePanel()
         status("technical")
         displayState.inspect = entry and entry.npc.id
         local trace = not ok and "trace failed" or invalid and "invalid camera" or nil
-        local left, right = technical.update(panel, entry, frame, trace, diagnostics, "DEV  0.2.1")
+        local left, right = technical.update(panel, entry, frame, trace, diagnostics, "DEV  0.3.0")
         draw(panel.left, left)
         draw(panel.right, right)
     end

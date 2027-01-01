@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tome-ml-human-factor"
-version = "0.2.1"
+version = "0.3.0"
 description = "Human Factor single-player AI overhaul for Ready or Not"
 authors = [{name = "Tome.ml"}]
 readme = "README.md"

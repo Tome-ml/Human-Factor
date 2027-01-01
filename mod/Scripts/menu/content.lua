@@ -16,7 +16,7 @@ local pages = {
             presets,
             {
                 "Balance individual reactions with the mission and difficulty you selected.",
-                "Suspects take longer to aim under pressure. Civilians panic more easily.",
+                "Suspects act more cautiously under pressure. Civilians panic more easily.",
                 "Widen individual differences. Civilians react more strongly to nearby distress.",
                 "Suspects react sooner and resist pressure to surrender.",
                 "Use your last individual character settings.",

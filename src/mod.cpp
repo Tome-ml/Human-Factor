@@ -446,7 +446,7 @@ public:
     Mod() {
         ModName = STR("HumanFactor");
         ModAuthors = STR("Tome.ml");
-        ModVersion = STR("0.2.1");
+        ModVersion = STR("0.3.0");
         try {
 #ifdef _WIN32
 #ifdef HF_DEVELOPMENT

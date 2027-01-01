@@ -206,17 +206,19 @@ class Research(unittest.TestCase):
             list(joined([stored, {"record": survey}]))
 
     def test_compatible_queues_keep_their_original_build_out_of_current_exports(self):
-        previous = RESEARCH["compatibleVersions"][0]
-        self.assertEqual(previous, RESEARCH["version"] | {"mod": "0.2.0"})
         bucket = Bucket()
-        bucket.add(synthetic("a", 1) | previous)
+        for i, mod in enumerate(("0.2.0", "0.2.1"), start=3):
+            previous = RESEARCH["version"] | {"mod": mod}
+            self.assertIn(previous, RESEARCH["compatibleVersions"])
+            record = synthetic("a", i) | previous
+            bucket.add(record)
+            with self.assertRaises(ValueError):
+                validate(record)
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             bucket.add(synthetic("a", 2))
             download(root, bucket)
             self.assertEqual([d["record"]["mission"] for d in dataset(root)], [f"{2:032x}"])
-            with self.assertRaises(ValueError):
-                validate(synthetic("a", 1) | previous)
 
     def test_old_study_cannot_enter_current_download_or_cached_exports(self):
         bucket = Bucket()

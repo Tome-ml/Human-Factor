@@ -4,7 +4,7 @@
 
 <div align="center">
 
-[![Version](https://img.shields.io/badge/version-0.2.1-111111?style=flat-square&labelColor=555555)](https://github.com/Tome-ml/Human-Factor/releases)
+[![Version](https://img.shields.io/badge/version-0.3.0-111111?style=flat-square&labelColor=555555)](https://github.com/Tome-ml/Human-Factor/releases)
 [![CI](https://img.shields.io/github/actions/workflow/status/Tome-ml/Human-Factor/ci.yml?branch=main&label=CI&color=111111&style=flat-square&labelColor=555555)](https://github.com/Tome-ml/Human-Factor/actions/workflows/ci.yml)
 ![game](https://img.shields.io/badge/Ready%20or%20Not-155543-111111?style=flat-square&labelColor=555555)
 ![Lua](https://img.shields.io/badge/Lua-5.4-111111?style=flat-square&labelColor=555555)
@@ -15,23 +15,30 @@
 
 </div>
 
-Human Factor changes how suspects and civilians react to you in single-player
-*Ready or Not*. Training and mission conditions affect how quickly a suspect
-turns and settles their aim. Under fire, an exposed suspect may check for cover
-sooner. The game still decides where to move and whether to surrender.
+Human Factor changes how suspects respond to first contact in single-player
+*Ready or Not*. A trained suspect may turn and settle their aim sooner than a
+startled one. Movement and incoming fire can widen shot spread. Losing sight
+of a target interrupts aim stabilization.
 
-A civilian who sees someone flee may hesitate to comply. These reactions work
-with learning off. With learning on, [Semblance](https://github.com/Tome-ml/Semblance)
-also uses earlier encounters in the mission to shape expectations.
+Mission conditions set the starting point. Suspects on **Ides of March** tend
+to feel more in control than those on **Thank You, Come Again**. Individuals
+vary even on the same map. As the mission unfolds, recent events carry more
+weight. A civilian who sees someone flee may hesitate to comply. An exposed
+suspect under fire may check for cover sooner. The game decides where to move
+and whether to surrender.
 
-Idle SWAT officers can scout ahead and handle tasks such as securing evidence
-or restraining people. Your orders take priority. Officers can reroute when stuck
-or step aside for a teammate.
+These changes work with **Adaptive learning** off. With it on,
+[Semblance](https://github.com/Tome-ml/Semblance) also uses earlier outcomes
+to shape expectations.
+
+SWAT officers spend less time tracking a lost target's last position. Idle
+officers can scout ahead or secure nearby evidence once the area looks clear.
+Your orders take priority.
 
 ## Install
 
 Use the Steam version of *Ready or Not* on 64-bit Windows, build **155543**.
-The player ZIP includes Semblance and [UE4SS](https://github.com/UE4SS-RE/RE-UE4SS)
+The player ZIP includes Semblance 0.9.1 and [UE4SS](https://github.com/UE4SS-RE/RE-UE4SS)
 4.0.0 (revision `30afe5ff`). Install the x64 Microsoft Visual C++ Redistributable.
 Repair it if Windows reports a missing `MSVCP140.dll` or `VCRUNTIME140.dll`.
 
@@ -55,10 +62,11 @@ replacing anything.
 Keep `%LOCALAPPDATA%\Tome.ml\HumanFactor` for saved settings and learned preferences.
 If `gameplay.json` is missing, Human Factor imports the SWAT mode from `autonomy.txt`.
 A missing `autonomy.txt` selects Autonomous. An invalid or unreadable one selects
-Player-directed.
+Player-directed. Named presets use the new tuning. Your Custom values and SWAT
+settings carry over.
 
-**Research participants** upgrading from 0.2.0 with Semblance 0.9.1 keep their
-choices and pending submissions. If you declined, you won't be asked again.
+**Research participants** upgrading from 0.2.0 or 0.2.1 with Semblance 0.9.1
+keep their choices and pending submissions. If you declined, you won't be asked again.
 Participants in the earlier development study with Semblance 0.6.2 need to opt in again.
 The upgrade clears old pending submissions and requests withdrawal from that study.
 Once withdrawal is confirmed, you can [join the current study](#research).
@@ -83,16 +91,23 @@ Open **Options → Human Factor** from the main or pause menu. Hover for help.
 
 Turning off **Enable Human Factor** in **General** stops runtime changes on the
 next game poll after **Apply**. Human Factor releases its movement overrides and
-restores temporary edits it still owns. The PAK stays active. Turning the mod
-back on takes effect next mission. A controlled experiment temporarily uses
-Recommended settings and assigns learning without changing your saved preferences.
+restores temporary edits it still owns. An order already accepted by the game
+can continue. Turning the mod back on takes effect next mission.
+
+**The PAK stays active.** It changes difficulty and mission values including
+morale and weapon accuracy. It also changes how the game weighs and times AI
+actions. SWAT keeps its adjusted senses and turn speeds. Suspect explosive
+vests retain their modified detonation behavior.
 [Uninstall](#uninstall) to restore the original game assets.
+
+If you opt into a controlled experiment, it temporarily uses Recommended
+settings and assigns learning without changing your saved preferences.
 
 | Behavioral preset | Effect |
 | --- | --- |
-| Recommended | Original Human Factor settings |
-| Realistic | More caution under pressure |
-| Unpredictable | Greater variation in reactions |
+| Recommended | Default balance of training and situational pressure |
+| Realistic | More cautious suspects and more easily startled civilians |
+| Unpredictable | Wider individual differences and stronger civilian reactions to others |
 | Aggressive | Suspects react faster and resist longer |
 | Custom | Restores your last individual settings |
 
@@ -108,10 +123,19 @@ Use **SWAT → Autonomy** to choose when officers take the initiative.
 In Autonomous and Assisted, **Initiative** sets how soon officers look for work.
 You can turn automatic restraints and evidence collection on or off separately.
 **Independent exploration** requires Autonomous mode. **Navigation recovery** and
-**Formation spacing** work in every mode.
+**Formation spacing** work in every mode. Spacing slows trailing officers
+outside combat.
 
 **Suspects** controls reaction speed and willingness to surrender. Under **Civilians**,
 flight tendency affects withdrawal and cowering. The game decides when civilians run.
+
+### Compatibility and limits
+
+Avoid combining PAKs that replace the same difficulty files or AI Blueprints.
+On unknown maps, characters use individual traits without a mission profile.
+Temporary aim changes require usable game data. A missing sight reading can
+prevent scouting, and a blocked route can leave a task unfinished. Native AI
+still controls firing and cover selection.
 
 ## Troubleshooting
 

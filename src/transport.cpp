@@ -64,7 +64,7 @@ Reply transmit(const string &route, const Json &profile, const Json &body,
 #else
     using Handle = std::unique_ptr<void, decltype(&WinHttpCloseHandle)>;
     Handle session(
-        WinHttpOpen(L"HumanFactor/0.2.1", WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0),
+        WinHttpOpen(L"HumanFactor/0.3.0", WINHTTP_ACCESS_TYPE_NO_PROXY, nullptr, nullptr, 0),
         WinHttpCloseHandle);
     if (!session || !WinHttpSetTimeouts(session.get(), 2000, 2000, 3000, 3000))
         return {};
