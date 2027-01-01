@@ -27,6 +27,7 @@ MODEL_INPUTS = (
     "CMakeLists.txt",
     "pyproject.toml",
     "MANIFEST.in",
+    "DESIGN.md",
     "LICENSE",
     "README.md",
     "native",
@@ -70,6 +71,8 @@ class Source:
 
 
 def inspect_semblance(root):
+    if root.is_symlink() or root.is_junction():
+        raise ValueError(f"Unexpected link in Semblance inputs: {root}")
     root = root.resolve(strict=True)
     manifest = (root / "pyproject.toml").read_text(encoding="utf-8")
     metadata = tomllib.loads(manifest)["project"]
@@ -96,13 +99,23 @@ def inspect_semblance(root):
             for name in (
                 "LICENSE",
                 "MANIFEST.in",
+                "DESIGN.md",
                 "README.md",
                 "src/semblance/__init__.py",
+                "src/semblance/_native_agent.py",
+                "src/semblance/_validation.py",
+                "src/semblance/agent.py",
+                "src/semblance/character.py",
                 "src/semblance/py.typed",
+                "src/semblance/ranking.py",
                 "src/semblance/learning/__init__.py",
+                "src/semblance/learning/_native.py",
+                "src/semblance/learning/expectations.py",
                 "src/semblance/learning/outcomes.py",
+                "src/semblance/learning/preferences.py",
                 "native/include/semblance/semblance.hpp",
                 "native/src/adaptation.cpp",
+                "native/src/agent.cpp",
                 "native/src/character.cpp",
                 "native/src/decisions.cpp",
                 "native/src/internal.hpp",
@@ -165,20 +178,20 @@ def extract_semblance(archive, target):
     target = target.resolve()
     with tarfile.open(fileobj=archive, mode="r:gz") as tar:
         top = tar.next()
-        if not top or not top.isdir() or len(PurePosixPath(top.name).parts) != 1:
-            raise ValueError("Missing Semblance archive root")
+        if not top or not top.isdir() or top.name != f"Semblance-{pin()['revision']}":
+            raise ValueError("Expected the pinned Semblance revision in the archive root")
         prefix = PurePosixPath(top.name)
         for member in tar:
             path = PurePosixPath(member.name)
-            if member.isdir() or not path.is_relative_to(prefix):
-                continue
-            relative = path.relative_to(prefix)
             if (
-                not relative.parts
-                or relative.parts[0] not in MODEL_INPUTS
-                or ".." in relative.parts
+                not path.is_relative_to(prefix)
+                or ".." in path.parts
                 or "\\" in member.name
+                or ":" in member.name
             ):
+                raise ValueError("Unexpected archive path")
+            relative = path.relative_to(prefix)
+            if member.isdir() or not relative.parts or relative.parts[0] not in MODEL_INPUTS:
                 continue
             dest = target / relative
             if not member.isfile() or not dest.resolve().is_relative_to(target):
@@ -191,6 +204,8 @@ def extract_semblance(archive, target):
 
 
 def fetch_semblance(target, *, cache=False):
+    if target.is_symlink() or target.is_junction():
+        raise ValueError(f"Unexpected link in Semblance inputs: {target}")
     target = target.resolve()
     if target.is_relative_to(ROOT):
         raise ValueError("Choose a Semblance directory outside the Human Factor checkout")

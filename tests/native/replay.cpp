@@ -45,6 +45,11 @@ int main(int argc, char **argv) {
         return 0;
     }
 #endif
+    const semblance::Experience stimulus{2., "contact", -.5, .75, {}, .25, .5, .125};
+    if (stimulus.time != 2. || stimulus.label != "contact" || stimulus.valence != -.5 ||
+        stimulus.arousal != .75 || stimulus.outcome || stimulus.control != .25 ||
+        stimulus.uncertainty != .5 || stimulus.danger != .125 || stimulus.weight != 1.)
+        return 23;
     hf::Runtime runtime;
     if (runtime.observe({{"event", "commandChoice"},
                          {"seq", 1},

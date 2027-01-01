@@ -38,7 +38,7 @@ Your orders take priority.
 ## Install
 
 Use the Steam version of *Ready or Not* on 64-bit Windows, build **155543**.
-The player ZIP includes Semblance 0.9.1 and [UE4SS](https://github.com/UE4SS-RE/RE-UE4SS)
+The player ZIP includes Semblance 0.11.0 and [UE4SS](https://github.com/UE4SS-RE/RE-UE4SS)
 4.0.0 (revision `30afe5ff`). Install the x64 Microsoft Visual C++ Redistributable.
 Repair it if Windows reports a missing `MSVCP140.dll` or `VCRUNTIME140.dll`.
 
@@ -65,8 +65,9 @@ A missing `autonomy.txt` selects Autonomous. An invalid or unreadable one select
 Player-directed. Named presets use the new tuning. Your Custom values and SWAT
 settings carry over.
 
-**Research participants** upgrading from 0.2.0 or 0.2.1 with Semblance 0.9.1
-keep their choices and pending submissions. If you declined, you won't be asked again.
+**Research participants** upgrading from a build with Semblance 0.9.1 keep their
+choices and pending submissions, including those from the original 0.3.0 release.
+If you declined, you won't be asked again.
 Participants in the earlier development study with Semblance 0.6.2 need to opt in again.
 The upgrade clears old pending submissions and requests withdrawal from that study.
 Once withdrawal is confirmed, you can [join the current study](#research).
@@ -224,7 +225,7 @@ See the [study design and data dictionary](tools/human_factor/research/README.md
 ## License
 
 Human Factor uses the [MIT License](LICENSE). Semblance uses the
-[Apache License 2.0](https://github.com/Tome-ml/Semblance/blob/2685cd530a786cf4c67a9300fc1a58446d1056f0/LICENSE).
+[Apache License 2.0](https://github.com/Tome-ml/Semblance/blob/d7fbcf892976e231561d21e6bdedf504dca49e63/LICENSE).
 
 The mod folder's `NOTICE` credits UE4SS and its dependencies. The loader's license
 is in `ue4ss\LICENSE`. Game content belongs to its respective owners. Tome.ml

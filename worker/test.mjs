@@ -208,10 +208,10 @@ test("the study version excludes old queues while preserving removal rights", as
     assert.equal((await (await env.BUCKET.get(key)).json()).status, "deleted")
 })
 
-for (const mod of ["0.2.0", "0.2.1"]) {
-    test(`compatible consent and retries preserve ${mod} records`, async () => {
+for (const mod of ["0.2.0", "0.2.1", "0.3.0"]) {
+    test(`compatible consent and retries preserve ${mod} records with Semblance 0.9.1`, async () => {
         const { post, env } = fixture()
-        const prior = { ...schema.version, mod }
+        const prior = { schema: 1, protocol: 1, consent: 1, mod, semblance: "0.9.1" }
         assert.deepEqual(schema.compatibleVersions.find(version => version.mod === mod), prior)
         const original = { ...enrollment, ...prior }
         await post("enroll", original, 200)
@@ -220,7 +220,9 @@ for (const mod of ["0.2.0", "0.2.1"]) {
         await post("survey", survey, 409)
         await post("survey", { ...survey, ...prior }, 200)
         const saved = await env.BUCKET.get(recordKeys(env.BUCKET)[0])
-        assert.equal((await saved.json()).record.mod, prior.mod)
+        const { record } = await saved.json()
+        assert.equal(record.mod, prior.mod)
+        assert.equal(record.semblance, prior.semblance)
         const id = "d".repeat(32)
         await post("mission", { ...gameRecord, id, mission: id, mod: "9.9.9" }, 400)
         await post("mission", { ...gameRecord, id, mission: id }, 200)

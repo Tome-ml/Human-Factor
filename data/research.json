@@ -1,8 +1,9 @@
 {
-  "version": {"schema": 1, "protocol": 1, "consent": 1, "mod": "0.3.0", "semblance": "0.9.1"},
+  "version": {"schema": 1, "protocol": 1, "consent": 1, "mod": "0.3.0", "semblance": "0.11.0"},
   "compatibleVersions": [
     {"schema": 1, "protocol": 1, "consent": 1, "mod": "0.2.0", "semblance": "0.9.1"},
-    {"schema": 1, "protocol": 1, "consent": 1, "mod": "0.2.1", "semblance": "0.9.1"}
+    {"schema": 1, "protocol": 1, "consent": 1, "mod": "0.2.1", "semblance": "0.9.1"},
+    {"schema": 1, "protocol": 1, "consent": 1, "mod": "0.3.0", "semblance": "0.9.1"}
   ],
   "archivedVersions": [
     {"schema": 1, "protocol": 1, "consent": 1, "mod": "0.2.0", "semblance": "0.6.2"}

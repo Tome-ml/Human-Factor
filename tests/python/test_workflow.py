@@ -281,9 +281,11 @@ class BuildWorkflow(Fixture):
                 'license="Apache-2.0"\nlicense-files=["LICENSE"]'
             ),
             "CMakeLists.txt": f"project(Semblance VERSION {version} LANGUAGES CXX)",
-            "MANIFEST.in": "include tests/python/test_*.py\n",
+            "MANIFEST.in": "include DESIGN.md\ninclude tests/python/test_*.py\n",
+            "DESIGN.md": "design\n",
             "native/include/semblance/semblance.hpp": "header\n",
             "native/src/adaptation.cpp": "adaptation\n",
+            "native/src/agent.cpp": "agent\n",
             "native/src/character.cpp": "character\n",
             "native/src/decisions.cpp": "decisions\n",
             "native/src/internal.hpp": "internal\n",
@@ -296,9 +298,17 @@ class BuildWorkflow(Fixture):
             "native/src/social.cpp": "social\n",
             "native/src/state.cpp": "state\n",
             "src/semblance/__init__.py": "reference\n",
+            "src/semblance/_native_agent.py": "native agent\n",
+            "src/semblance/_validation.py": "validation\n",
+            "src/semblance/agent.py": "agent\n",
+            "src/semblance/character.py": "character\n",
             "src/semblance/py.typed": "",
+            "src/semblance/ranking.py": "ranking\n",
             "src/semblance/learning/__init__.py": "learning\n",
+            "src/semblance/learning/_native.py": "native learning\n",
+            "src/semblance/learning/expectations.py": "expectations\n",
             "src/semblance/learning/outcomes.py": "outcomes\n",
+            "src/semblance/learning/preferences.py": "preferences\n",
             "LICENSE": "a",
             "README.md": "c",
         }
@@ -309,9 +319,15 @@ class BuildWorkflow(Fixture):
         return root, inputs
 
     def test_dependency_pin(self):
+        version = pin()["version"]
         self.assertIn(
-            "tome-ml-semblance==" + pin()["version"], project()["project"]["dependencies"]
+            f"find_package(Semblance {version} EXACT CONFIG REQUIRED)",
+            (ROOT / "CMakeLists.txt").read_text(),
         )
+        study = json.loads((ROOT / "data/research.json").read_text())["version"]
+        self.assertEqual(study["semblance"], version)
+        self.assertEqual(study["mod"], project()["project"]["version"])
+        self.assertIn("tome-ml-semblance==" + version, project()["project"]["dependencies"])
         for change in (
             dict(repository="fork/Semblance"),
             dict(revision="main"),
@@ -342,7 +358,7 @@ class BuildWorkflow(Fixture):
         metadata.write_text(original.replace("version = ", "version="))
         with self.assertRaisesRegex(ValueError, "Semblance"):
             acquire.inspect_semblance(root)
-        metadata.write_text(original.replace(pin()["version"], "0.0.0"))
+        metadata.write_text(original.replace(pin()["version"], "0.9.1"))
         with self.assertRaisesRegex(ValueError, "Semblance"):
             acquire.inspect_semblance(root)
 
@@ -364,19 +380,10 @@ class BuildWorkflow(Fixture):
             (metadata / "PKG-INFO").write_bytes(b"generated")
             (root / "src/semblance/__init__.py").write_bytes(b"reference\r\n")
             self.assertEqual(acquire.inspect_semblance(root), original)
-            for name in (
-                "MANIFEST.in",
-                "src/semblance/__init__.py",
-                "src/semblance/py.typed",
-                "src/semblance/learning/__init__.py",
-                "src/semblance/learning/outcomes.py",
-                "native/include/semblance/semblance.hpp",
-                "native/src/character.cpp",
-                "native/src/state.cpp",
-                "native/src/outcomes.cpp",
-                "LICENSE",
-                "README.md",
-            ):
+            for name in inputs.keys() - {"pyproject.toml", "CMakeLists.txt"}:
+                (root / name).unlink()
+                with self.subTest(missing=name), self.assertRaisesRegex(ValueError, "Semblance"):
+                    acquire.inspect_semblance(root)
                 (root / name).write_bytes(b"modified")
                 changed = acquire.inspect_semblance(root)
                 self.assertFalse(changed.pinned)
@@ -391,11 +398,6 @@ class BuildWorkflow(Fixture):
         with self.assertRaisesRegex(ValueError, "Unexpected Semblance build input"):
             acquire.inspect_semblance(root)
         (root / "setup.py").unlink()
-        character = root / "native/src/character.cpp"
-        character.unlink()
-        with self.assertRaisesRegex(ValueError, "Semblance"):
-            acquire.inspect_semblance(root)
-        character.write_bytes(inputs["native/src/character.cpp"].encode())
         (root / "CMakeLists.txt").write_bytes(b"project(Semblance VERSION 0.3.0)")
         with self.assertRaisesRegex(ValueError, "Semblance"):
             acquire.inspect_semblance(root)
@@ -406,13 +408,19 @@ class BuildWorkflow(Fixture):
         cache = self.root / "external cache"
         archive = io.BytesIO()
         with tarfile.open(fileobj=archive, mode="w:gz") as tar:
-            prefix = tarfile.TarInfo("source/")
+            prefix = tarfile.TarInfo(f"Semblance-{pin()['revision']}/")
             prefix.type = tarfile.DIRTYPE
             tar.addfile(prefix)
             for name in inputs:
-                tar.add(root / name, "source/" + name)
-            tar.add(root / "README.md", "source/evaluation/excluded")
-            tar.add(root / "README.md", "source/other/excluded")
+                tar.add(root / name, prefix.name + name)
+            tar.add(root / "README.md", prefix.name + "evaluation/excluded")
+            tar.add(root / "README.md", prefix.name + "other/excluded")
+        archive.seek(0)
+        with self.assertRaisesRegex(ValueError, "SHA-256"):
+            acquire.extract_semblance(archive, self.root / "wrong digest")
+        archive.seek(0)
+        with patch.dict(pin(), revision=SHA), self.assertRaisesRegex(ValueError, "revision"):
+            acquire.extract_semblance(archive, self.root / "wrong revision")
         archive.seek(0)
         with (
             patch.dict(acquire.pin(), sha256=digest),
@@ -434,6 +442,25 @@ class BuildWorkflow(Fixture):
                 f"https://codeload.github.com/Tome-ml/Semblance/tar.gz/{pin()['revision']}",
                 timeout=180,
             )
+
+    def test_unsafe_dependency_archive_entries_are_rejected(self):
+        prefix = f"Semblance-{pin()['revision']}/"
+        for name, kind in (
+            ("../outside", tarfile.REGTYPE),
+            ("native/src/agent.cpp", tarfile.SYMTYPE),
+            ("src/semblance/agent.py", tarfile.LNKTYPE),
+        ):
+            with self.subTest(name=name), io.BytesIO() as archive, TemporaryDirectory() as tmp:
+                with tarfile.open(fileobj=archive, mode="w:gz") as tar:
+                    root = tarfile.TarInfo(prefix)
+                    root.type = tarfile.DIRTYPE
+                    tar.addfile(root)
+                    entry = tarfile.TarInfo(prefix + name)
+                    entry.type = kind
+                    tar.addfile(entry)
+                archive.seek(0)
+                with self.assertRaisesRegex(ValueError, "Unexpected archive path"):
+                    acquire.extract_semblance(archive, Path(tmp) / "source")
 
     def test_wrong_python_reference_is_rejected(self):
         root, _ = self.prepared_source()

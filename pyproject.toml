@@ -11,7 +11,7 @@ readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.12"
-dependencies = ["tome-ml-semblance==0.9.1"]
+dependencies = ["tome-ml-semblance==0.11.0"]
 
 [project.urls]
 Repository = "https://github.com/Tome-ml/Human-Factor"
@@ -29,9 +29,9 @@ dev = ["ruff==0.17.8", "clang-format==23.1.8"]
 
 [tool.human-factor.semblance]
 repository = "Tome-ml/Semblance"
-revision = "2685cd530a786cf4c67a9300fc1a58446d1056f0"
-version = "0.9.1"
-sha256 = "acf89c3256dd6308e22ce6dd6665eaf5750a7955597f69d6b03638673056cb69"
+revision = "d7fbcf892976e231561d21e6bdedf504dca49e63"
+version = "0.11.0"
+sha256 = "3e5fb9adaba0026a76be55b4b51fbd9af696220dec125be5e14bb46e3ba050ab"
 
 [tool.setuptools]
 packages = [

@@ -207,8 +207,8 @@ class Research(unittest.TestCase):
 
     def test_compatible_queues_keep_their_original_build_out_of_current_exports(self):
         bucket = Bucket()
-        for i, mod in enumerate(("0.2.0", "0.2.1"), start=3):
-            previous = RESEARCH["version"] | {"mod": mod}
+        for i, mod in enumerate(("0.2.0", "0.2.1", "0.3.0"), start=3):
+            previous = dict(schema=1, protocol=1, consent=1, mod=mod, semblance="0.9.1")
             self.assertIn(previous, RESEARCH["compatibleVersions"])
             record = synthetic("a", i) | previous
             bucket.add(record)
