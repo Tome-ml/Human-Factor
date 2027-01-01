@@ -163,9 +163,16 @@ void Settings::load(const fs::path &root) {
             }
             if (!field(doc, "version").is_number_integer())
                 throw std::invalid_argument("Invalid settings version");
-            bool legacy = doc["version"] == 1;
-            if (legacy && migrate_mode(doc.at("values")) && migrate_mode(doc.at("custom")))
+            bool legacy = doc["version"] == 1 || doc["version"] == 2;
+            if (legacy) {
+                for (auto key : {"values", "custom"}) {
+                    auto &values = doc.at(key);
+                    if (doc["version"] == 1 && !migrate_mode(values))
+                        throw std::invalid_argument("Invalid autonomy mode");
+                    values["doorPolicy"] = 0;
+                }
                 doc["version"] = schema()["version"];
+            }
             if (doc["version"] != schema()["version"] || !valid_controls(doc.at("values")) ||
                 !valid_controls(doc.at("custom")))
                 throw std::invalid_argument("Invalid saved settings");

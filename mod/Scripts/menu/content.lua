@@ -130,6 +130,16 @@ local pages = {
         { "blueTeam", "Blue Team", Crew.roles, responsibilities },
         { "explore", "Independent exploration", false, "Let idle officers scout ahead." },
         {
+            "doorPolicy",
+            "Door interactions",
+            { "Restricted", "Mechanical", "Unrestricted" },
+            {
+                "Officers can open unlocked doors and clear accessible rooms.",
+                "Officers can also kick locked doors or use an available ram.",
+                "Also allow C2 on eligible locked doors when the team has it.",
+            },
+        },
+        {
             "restrain",
             "Automatic restraints",
             false,
@@ -167,7 +177,8 @@ local function reason(values, key)
     if key == "influence" and values.social == 0 then
         return "Turn on Social influence in General."
     end
-    if key == "explore" and not Crew.canSearch(values, 1) and not Crew.canSearch(values, 2) then
+    if key == "doorPolicy" and values.explore ~= 1 then return "Enable Independent exploration first." end
+    if (key == "explore" or key == "doorPolicy") and not Crew.canSearch(values, 1) and not Crew.canSearch(values, 2) then
         return "Set a team to Search or Flexible first."
     end
     if

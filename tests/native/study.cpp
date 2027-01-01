@@ -80,6 +80,7 @@ static Json check_settings(const fs::path &root) {
     atomic_write(source, "assisted\r\n");
     Settings settings;
     settings.load(root);
+    require(settings.values()["doorPolicy"] == 0);
     require(settings.values()["redTeam"] == 0 && settings.values()["blueTeam"] == 0);
     settings.edit("set variation 4");
     require(settings.edit("reset General").contains("preset=0"));
@@ -114,6 +115,22 @@ static Json check_settings(const fs::path &root) {
             require(restored.edit("get").contains("dirty=0"));
         }
     }
+    auto split = saved;
+    split["version"] = 2;
+    for (auto key : {"values", "custom"})
+        split[key].erase("doorPolicy");
+    atomic_write(root / "gameplay.json", split.dump());
+    restored.load(root);
+    require(restored.dirty && restored.document() == saved);
+    for (int policy = 0; policy <= 2; ++policy) {
+        restored.edit("set doorPolicy " + std::to_string(policy));
+        restored.edit("set preset 1");
+        restored.edit("set preset 4");
+        restored.edit("apply");
+        atomic_write(root / "gameplay.json", restored.document().dump());
+        restored.load(root);
+        require(restored.values()["doorPolicy"] == policy && !restored.dirty);
+    }
     for (auto [mode, role] : {std::pair{0, 2}, {1, 0}, {2, 3}}) {
         auto legacy = saved;
         legacy["version"] = 1;
@@ -121,6 +138,7 @@ static Json check_settings(const fs::path &root) {
             auto &values = legacy[key];
             values.erase("redTeam");
             values.erase("blueTeam");
+            values.erase("doorPolicy");
             values.update({{"mode", mode},
                            {"explore", 0},
                            {"restrain", 0},
@@ -131,10 +149,11 @@ static Json check_settings(const fs::path &root) {
         }
         atomic_write(root / "gameplay.json", legacy.dump());
         restored.load(root);
-        require(restored.dirty && restored.document()["version"] == 2);
+        require(restored.dirty && restored.document()["version"] == 3);
         for (auto key : {"values", "custom"}) {
             auto expected = legacy[key];
             expected.erase("mode");
+            expected["doorPolicy"] = 0;
             expected["redTeam"] = expected["blueTeam"] = role;
             require(restored.document()[key] == expected);
         }
@@ -468,7 +487,9 @@ static void recovery(const fs::path &root, const char *program) {
     saved["inProgress"].update(prior);
     store_private(root / file, saved);
     const auto &partial = saved.at("inProgress");
-    require(partial["gameplay"] == defaults() && partial["counts"]["moves"] == 1);
+    auto recorded = defaults();
+    recorded.erase("doorPolicy");
+    require(partial["gameplay"] == recorded && partial["counts"]["moves"] == 1);
     require(partial["counts"]["restoredProgress"] == 1 && partial["swatKilled"] == 1);
     require(partial["intervals"]["civilianSettled"] == Json::array({1, 1000}));
     require(partial["calibration"][3] == Json::array({1, 1, 700000, 90000}));
@@ -662,6 +683,7 @@ static void exercise(const fs::path &root, const char *program) {
         wait_for(study, "busy=0");
         require(!study.running());
         auto a = study.begin(world, ordinary, true);
+        require(a["doorPolicy"] == 0);
         require(study.controlled && study.measuring && a["redTeam"] == 1 && a["blueTeam"] == 0);
         study.command("scored unknown");
         require(study.running() && study.measuring);

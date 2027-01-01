@@ -49,7 +49,7 @@ def synthetic(participant, index, rating=None, arm="observational"):
         id=mission,
         build=RESEARCH["build"],
         map="gas",
-        gameplay=DEFAULTS | {"learning": int(arm != "A")},
+        gameplay={k: v for k, v in DEFAULTS.items() if k != "doorPolicy"} | {"learning": int(arm != "A")},
         surveyDue=True,
         durationMs=30000,
         swatKilled=None,
@@ -170,7 +170,8 @@ class Research(unittest.TestCase):
         for bad in (
             dict(ip="none"),
             dict(consent=0),
-            dict(gameplay=DEFAULTS | {"social": True}),
+            dict(gameplay=row["gameplay"] | {"social": True}),
+            dict(gameplay=row["gameplay"] | {"doorPolicy": 2}),
             dict(map="unknown"),
             dict(durationMs=-1),
         ):

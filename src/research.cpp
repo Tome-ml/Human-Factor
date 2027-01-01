@@ -215,6 +215,10 @@ static bool valid_checkpoint(const Json &row, const Json &profile) {
     const auto &schema = tables()["research"];
     const auto &id = text(row, "id");
     auto gameplay = field(row, "gameplay");
+    // Door permissions stay local and are absent from all mission records
+    if (!gameplay.is_object() || gameplay.contains("doorPolicy"))
+        return false;
+    gameplay["doorPolicy"] = 0;
     bool legacy = gameplay.contains("mode");
     if (!permitted(profile, row) || text(row, "kind") != "mission" ||
         row.size() != versions().size() + schema["common"].size() + schema["mission"].size() ||
@@ -362,6 +366,7 @@ Json Research::begin(const string &world, const Json &ordinary, bool compatible)
                        {"intervals", nullptr},
                        {"calibration", nullptr},
                        {"deviation", "shutdown"}});
+        header["gameplay"].erase("doorPolicy");
         state["inProgress"] = header;
         state["checkpointAt"] = std::time(nullptr);
         next_checkpoint = 0;

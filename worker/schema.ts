@@ -9,7 +9,8 @@ export type Submission = ObjectData & {
     kind: "mission" | "survey"
 }
 
-const controls = game.controls as Record<string, (string | number)[]>
+const controls: Record<string, (string | number)[]> = { ...game.controls }
+delete controls.doorPolicy
 const legacyControls = { ...controls }
 delete legacyControls.redTeam
 delete legacyControls.blueTeam

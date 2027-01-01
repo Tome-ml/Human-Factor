@@ -85,9 +85,11 @@ const gameRecord = {
     intervals: Object.fromEntries(schema.intervals.map(k => [k, [0, null]])),
     calibration: Array.from({ length: 5 }, () => [0, 0, 0, 0]),
 }
+delete gameRecord.gameplay.doorPolicy
 test("mission settings must match one complete gameplay schema", () => {
     const { redTeam, blueTeam, ...common } = gameRecord.gameplay
     const check = gameplay => valid({ ...gameRecord, gameplay }, "mission")
+    assert.ok(!check({ ...gameRecord.gameplay, doorPolicy: 2 }))
     assert.ok(check({ ...common, mode: 2 }))
     assert.ok(check({ ...common, redTeam: 3, blueTeam: 2 }))
     assert.ok(!check({ ...common, mode: 0, redTeam }))

@@ -8,6 +8,7 @@ from datetime import UTC, datetime
 
 from human_factor.reference.settings import DEFAULTS, RESEARCH, effective
 
+RECORDED_CONTROLS = DEFAULTS.keys() - {"doorPolicy"}
 MAX_BYTES = 32_768
 ID = r"[a-f0-9]{32}"
 LEGACY = re.compile(rf"records/({ID})/({ID})/(mission|survey)\.json")
@@ -75,10 +76,10 @@ def validate(row: dict, *, archived=False) -> None:
     values = effective(gameplay)
     expected = DEFAULTS
     if "mode" in gameplay:
-        exact(gameplay, (DEFAULTS.keys() - {"redTeam", "blueTeam"}) | {"mode"})
+        exact(gameplay, (RECORDED_CONTROLS - {"redTeam", "blueTeam"}) | {"mode"})
         expected = DEFAULTS | {"redTeam": 2, "blueTeam": 2}
     else:
-        exact(gameplay, DEFAULTS)
+        exact(gameplay, RECORDED_CONTROLS)
     require(values["enabled"] == 1)
     if position:
         require(values == expected | {"learning": int(row["condition"] == "B")})

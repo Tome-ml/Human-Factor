@@ -129,6 +129,15 @@ Red Team starts on Search and Blue Team on Support.
 With both teams on Flexible, one stays close while the other can scout. A Search
 team can keep scouting as you move, as long as it stays within range.
 
+**Door interactions** applies to independent exploration. New installations and
+upgrades start on **Restricted**, which allows officers to open unlocked doors
+and request a room clear. **Mechanical** also allows kicks and an available ram
+on eligible locked doors. **Unrestricted** adds C2 when the team has it and
+the game permits it. Your own door commands work under every setting.
+
+This permission stays on your computer. Controlled missions use Restricted
+without changing your saved preference.
+
 If you move away while a supporting officer is heading to collect evidence,
 the team can fall back in once it has a clear route. The pickup stays open
 until the game confirms it.

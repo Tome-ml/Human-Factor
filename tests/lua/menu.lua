@@ -4,19 +4,22 @@ package.path = path .. ";" .. package.path
 local content = require("menu/content")
 assert(#content.questions == 5)
 assert(#content.questions[1][2] == 7 and #content.questions[5][2] == 6)
-local values = { enabled = 1, redTeam = 1, blueTeam = 0, social = 0 }
+local values = { enabled = 1, redTeam = 1, blueTeam = 0, social = 0, explore = 1 }
 assert(content.reason(values, "influence"))
 for red = 0, 3 do
     for blue = 0, 3 do
         values.redTeam, values.blueTeam = red, blue
         local explore = red == 1 or red == 2 or blue == 1 or blue == 2
         assert(not content.reason(values, "explore") == explore)
+        assert(not content.reason(values, "doorPolicy") == explore)
         for _, key in ipairs({ "collect", "restrain", "initiative" }) do
             assert(not content.reason(values, key) == (red ~= 3 or blue ~= 3))
         end
         assert(not content.reason(values, "navigation"))
     end
 end
+values.explore = 0
+assert(content.reason(values, "doorPolicy"))
 values.enabled = 0
 assert(content.reason(values, "redTeam") and not content.reason(values, "enabled"))
 
@@ -307,7 +310,7 @@ os.time = function()
     now = now + 1
     return now
 end
-local settings = { enabled = 1, social = 1, learning = 1, preset = 0, redTeam = 1, blueTeam = 0 }
+local settings = { enabled = 1, social = 1, learning = 1, preset = 0, redTeam = 1, blueTeam = 0, explore = 1 }
 local enrollment, failedRead, failedWrite
 local availability = ""
 local surveys = false
@@ -493,6 +496,7 @@ for _, pair in ipairs({
     assert(control(pair[2]) and control(pair[1]).selected)
     if pair[1] == "SWAT" then
         assert(control("Blue Team") and not find("Autonomy", switcher.active))
+        assert(control("Door interactions"))
     end
 end
 local adult = "I am at least 18 and agree to the research notice"

@@ -5,10 +5,10 @@ import json
 import os
 from pathlib import Path
 
-from human_factor.reference.settings import DEFAULTS, RESEARCH
+from human_factor.reference.settings import RESEARCH
 
 from .analysis import analyze, summary
-from .records import OUTPUTS, canonical, client, dataset, download, joined, sha, write
+from .records import OUTPUTS, RECORDED_CONTROLS, canonical, client, dataset, download, joined, sha, write
 
 
 def columns(kind):
@@ -23,7 +23,7 @@ def columns(kind):
         "outcome",
         "surveyDue",
         "deviation",
-        *("gameplay." + key for key in sorted(DEFAULTS.keys() | {"mode"})),
+        *("gameplay." + key for key in sorted(RECORDED_CONTROLS | {"mode"})),
         *("counts." + key for key in RESEARCH["counts"]),
         *(f"intervals.{key}.{i}" for key in RESEARCH["intervals"] for i in range(2)),
         *(f"calibration.{i}.{j}" for i in range(5) for j in range(4)),
