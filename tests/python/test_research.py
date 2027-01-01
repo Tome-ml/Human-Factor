@@ -186,14 +186,17 @@ class Research(unittest.TestCase):
         gameplay = row["gameplay"]
         del gameplay["redTeam"], gameplay["blueTeam"]
         gameplay["mode"] = 0
-        validate(row)
+        with self.assertRaises(ValueError):
+            validate(row)
+        row["schema"] = 1
+        validate(row, archived=True)
         record = dict(ingested="date", sha256="hash", record=row)
         exported = dict(zip(columns("mission"), fields(record, "mission"), strict=True))
         self.assertEqual(exported["gameplay.mode"], 0)
         self.assertEqual(exported["gameplay.redTeam"], "MISSING")
         for change in ({"mode": 2}, {"blueTeam": 0}, {"mode": True}):
             with self.assertRaises(ValueError):
-                validate(row | {"gameplay": gameplay | change})
+                validate(row | {"gameplay": gameplay | change}, archived=True)
 
     def test_missing_measurements_require_a_gap(self):
         row = synthetic("a", 1)
@@ -221,8 +224,18 @@ class Research(unittest.TestCase):
         with self.assertRaises(ValueError):
             list(joined([stored, {"record": survey}]))
 
+    def test_replacement_cannot_pair_ratings_across_record_schemas(self):
+        earlier = synthetic("a", 1, 2, "A") | {"schema": 1}
+        current = synthetic("a", 2, 4, "B")
+        validate(earlier, archived=True)
+        validate(current)
+        result = analyze(joined([{"record": earlier}, {"record": current}]))
+        self.assertEqual(result["primary"]["paired"], 0)
+        self.assertEqual(len(result["versions"]), 2)
+
     def test_compatible_queues_keep_their_original_build_out_of_current_exports(self):
         bucket = Bucket()
+        bucket.add(synthetic("a", 1) | {"schema": 1})
         for i, mod in enumerate(("0.2.0", "0.2.1", "0.3.0"), start=3):
             previous = dict(schema=1, protocol=1, consent=1, mod=mod, semblance="0.9.1")
             self.assertIn(previous, RESEARCH["compatibleVersions"])

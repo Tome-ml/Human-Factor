@@ -19,7 +19,9 @@ The game controls spawns.
 
 Keep all eligible outcomes and the original five-point ratings. Compare each player's
 median rating with learning on (B) to their median with learning off (A). Make a
-separate comparison for each combination of protocol, mod and Semblance versions.
+separate comparison for each complete version header in `research.json`.
+Schema 2 identifies the rebuilt 0.3.0 client. Earlier 0.3.0 clients used schema 1,
+including builds that already used Semblance 0.11.0.
 Count the pairs where B is higher, tied or lower. If at least two pairs have
 different medians, exclude ties and report the share higher in B with a 95% Wilson
 interval. Each player contributes once per version, regardless of mission count.

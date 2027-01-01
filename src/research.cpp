@@ -224,7 +224,7 @@ static bool valid_checkpoint(const Json &row, const Json &profile) {
         row.size() != versions().size() + schema["common"].size() + schema["mission"].size() ||
         !identifier(id) || text(row, "mission") != id || field(row, "surveyDue") != false ||
         text(row, "outcome") != "interrupted" || field(row, "build") != schema["build"] ||
-        !has(schema["missions"], text(row, "map")) || (legacy && !migrate_mode(gameplay)) ||
+        !has(schema["missions"], text(row, "map")) || (legacy && (field(row, "schema") != 1 || !migrate_mode(gameplay))) ||
         !valid_controls(gameplay) || gameplay["enabled"] != 1)
         return false;
     for (const auto *group : {"common", "mission"})

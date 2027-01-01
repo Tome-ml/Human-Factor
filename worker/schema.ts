@@ -157,7 +157,9 @@ export function valid(
     } else if (record.first !== "" || record.condition !== "observational") return false
     if (kind === "survey") return validSurvey(record)
     const rules =
-        object(record.gameplay) && Object.hasOwn(record.gameplay, "mode") ? legacyControls : controls
+        record.schema === 1 && object(record.gameplay) && Object.hasOwn(record.gameplay, "mode")
+            ? legacyControls
+            : controls
     if (
         record.id !== record.mission ||
         record.build !== schema.build ||

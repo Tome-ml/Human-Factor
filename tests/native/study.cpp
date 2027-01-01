@@ -468,9 +468,10 @@ static void recovery(const fs::path &root, const char *program) {
     offline = true;
     auto saved = read_private(root / file);
     const auto &prior = tables()["research"]["compatibleVersions"][0];
-    {
+    for (const auto &published : tables()["research"]["compatibleVersions"]) {
+        if (published["mod"] != "0.3.0")
+            continue;
         auto old = saved;
-        const auto &published = tables()["research"]["compatibleVersions"][2];
         old["profile"]["version"] = published;
         old["inProgress"].update(published);
         auto &gameplay = old["inProgress"]["gameplay"];

@@ -90,7 +90,10 @@ test("mission settings must match one complete gameplay schema", () => {
     const { redTeam, blueTeam, ...common } = gameRecord.gameplay
     const check = gameplay => valid({ ...gameRecord, gameplay }, "mission")
     assert.ok(!check({ ...gameRecord.gameplay, doorPolicy: 2 }))
-    assert.ok(check({ ...common, mode: 2 }))
+    assert.ok(!check({ ...common, mode: 2 }))
+    const earlier = { ...gameRecord, schema: 1, gameplay: { ...common, mode: 2 } }
+    assert.ok(valid(earlier, "mission"))
+    assert.ok(!valid({ ...earlier, gameplay: { ...common, mode: 3 } }, "mission"))
     assert.ok(check({ ...common, redTeam: 3, blueTeam: 2 }))
     assert.ok(!check({ ...common, mode: 0, redTeam }))
     assert.ok(!check({ ...common, blueTeam }))
@@ -243,6 +246,18 @@ for (const mod of ["0.2.0", "0.2.1", "0.3.0"]) {
         await post("mission", { ...gameRecord, ...prior }, 403)
     })
 }
+
+test("same-version upgrades preserve consent and isolate earlier records", async () => {
+    const { post } = fixture()
+    const earlier = { ...schema.version, schema: 1 }
+    assert.equal(schema.version.schema, 2)
+    await post("enroll", { ...enrollment, ...earlier }, 200)
+    await post("mission", { ...gameRecord, ...earlier }, 200)
+    await post("survey", survey, 409)
+    await post("survey", { ...survey, ...earlier }, 200)
+    const id = "d".repeat(32)
+    await post("mission", { ...gameRecord, id, mission: id }, 200)
+})
 
 test("an older survey cannot attach to a replacement build's mission", async () => {
     const { post } = fixture()

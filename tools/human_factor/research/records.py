@@ -76,6 +76,7 @@ def validate(row: dict, *, archived=False) -> None:
     values = effective(gameplay)
     expected = DEFAULTS
     if "mode" in gameplay:
+        require(row["schema"] == 1)
         exact(gameplay, (RECORDED_CONTROLS - {"redTeam", "blueTeam"}) | {"mode"})
         expected = DEFAULTS | {"redTeam": 2, "blueTeam": 2}
     else:

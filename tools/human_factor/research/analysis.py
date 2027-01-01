@@ -98,7 +98,7 @@ def analyze(pairs):
     for mission, survey in records:
         row = mission or survey
         user, arm = row["participant"], row["condition"]
-        version = (row["protocol"], row["mod"], row["semblance"])
+        version = tuple(row[k] for k in RESEARCH["version"])
         key = user, version
         trial = arm != "observational"
         eligible_for_pairing = (

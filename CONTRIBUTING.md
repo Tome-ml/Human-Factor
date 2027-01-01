@@ -129,9 +129,9 @@ Preserve access records, withdrawal markers and the maintenance cursor.
 Before enabling collection, confirm privacy and research approvals, review
 the [Notice](mod/Scripts/menu/content.lua) and check provider logs and backup access.
 Update the Worker before distributing the client. It accepts only the current and
-explicitly compatible versions in [research.json](data/research.json). Both 0.3.0
-builds share the same consent policy. Use the Semblance version to distinguish
-their records. Test deletion and rejection of archived queues in isolation.
+explicitly compatible versions in [research.json](data/research.json). The rebuilt 0.3.0 client
+uses record schema 2. Earlier 0.3.0 records keep schema 1 even when the Semblance
+version matches. The consent policy is unchanged. Test deletion and rejection of archived queues in isolation.
 Production sets `COLLECT` to `"true"` on
 a normal deployment. Keep collection paused if rolling back to an earlier revision.
 
