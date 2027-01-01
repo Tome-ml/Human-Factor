@@ -9,7 +9,7 @@ local env = setmetatable({
         SetSharedVariable = function(_, k, v) saved[k] = v end,
         GetSharedVariable = function(_, k) return saved[k] end,
     },
-    Key = { F6 = 6, F9 = 9, PAGE_UP = 33, PAGE_DOWN = 34 },
+    Key = { F6 = 6, F9 = 9, F10 = 10, F11 = 11, PAGE_UP = 33, PAGE_DOWN = 34 },
     ModifierKey = { CONTROL = 1, SHIFT = 2 },
     EObjectFlags = { RF_ClassDefaultObject = 1, RF_ArchetypeObject = 2 },
     EInternalObjectFlags = { PendingKill = 4 },
@@ -27,6 +27,7 @@ local env = setmetatable({
     NotifyOnNewObject = function(class, fn) constructors[class] = fn end,
     IsInGameThread = function() return true end,
     RegisterKeyBind = function(key, mods, fn)
+        assert(key ~= 10 and key ~= 11, "SWAT task shortcut registered")
         keys = keys + 1
         if key == 33 or key == 34 then
             assert(mods[1] == 1)
@@ -88,7 +89,7 @@ local function launch()
     return assert(modules)
 end
 local loaded = launch()
-assert(#loops == 1 and hooks == (arg[2] == "1" and 8 or 6) and keys == (arg[2] == "1" and 12 or 0))
+assert(#loops == 1 and hooks == (arg[2] == "1" and 8 or 6) and keys == (arg[2] == "1" and 8 or 0))
 assert((next(constructors) ~= nil) == (arg[2] == "1"))
 local session, bridge = loaded["core/session"], loaded["core/bridge"]
 local emit = loaded["core/telemetry"].emit

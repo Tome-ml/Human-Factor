@@ -1578,7 +1578,7 @@ local old = loaded["core/session"]
 local oldMetrics = loaded["core/telemetry"].metrics
 old.previous[1] = { npc = {} }
 old.channel.candidate = { states = {} }
-assert(#keys == 12 and #hooks == 6 and #readers == 1 and #loops == 1)
+assert(#keys == 8 and #hooks == 6 and #readers == 1 and #loops == 1)
 start()
 loops[1]()
 assert(not loops[1] and readers[1]() and loops[2] and old ~= loaded["core/session"])

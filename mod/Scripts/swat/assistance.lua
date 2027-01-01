@@ -12,10 +12,7 @@ end
 function Assistance:start(job)
     self.job, job.map, job.unsupported = job, self.map, {}
     job.completed, job.nextSearch, job.phase, job.orders = 0, 0, "searching", 0
-    self.api.emit(
-        "adminStart",
-        ",\"team\":" .. job.team .. ",\"persistent\":" .. tostring(job.persistent)
-    )
+    self.api.emit("adminStart", ",\"team\":" .. job.team)
     return job
 end
 
@@ -567,7 +564,7 @@ function Assistance:advance(job, seen, address, now, player, frame)
         job.suspended = nil
     end
     job.started = job.started or now
-    if now < job.started or (not job.task and not job.persistent and now - job.started > 45) then
+    if now < job.started or (job.automatic and not job.task and now - job.started > 45) then
         return "timeout"
     end
     if not job.task and now < job.nextSearch then return end
@@ -581,11 +578,7 @@ function Assistance:advance(job, seen, address, now, player, frame)
         if job.task ~= t then return "cancelled" end
     end
     if job.automatic and job.completed > 0 then return "verified" end
-    if not job.persistent and job.completed >= 3 then return "request complete" end
-    if
-        not job.task
-        and (job.orders >= (job.persistent and 12 or 5) or now - job.started >= 600)
-    then
+    if not job.task and job.orders >= 5 then
         return "request limit"
     end
     if now < job.nextSearch then return end
@@ -608,7 +601,7 @@ function Assistance:advance(job, seen, address, now, player, frame)
         name = api.teams[job.free[1] and 1 or 2]
     end
     local preference = frame.assistance and frame.assistance[name]
-    local pair, both, learned = self.tasks:select(job, options, preference, now)
+    local pair, _, learned = self.tasks:select(job, options, preference, now)
     local moved = not pair
         and surveyed
         and job.automatic
@@ -616,17 +609,6 @@ function Assistance:advance(job, seen, address, now, player, frame)
         and api.approach(job, team, player, now)
     job.detour = nil
     if pair then
-        if both and job.priority and not job.automatic and not job.feedback then
-            api.emit(
-                "adminChoice",
-                ",\"explicit\":true,\"bothVisible\":true,\"team\":\""
-                    .. name
-                    .. "\",\"choice\":\""
-                    .. job.priority
-                    .. "\""
-            )
-            job.feedback = true
-        end
         job.idle = nil
         return self:dispatch(job, pair, now, address, learned, frame)
     end
@@ -640,7 +622,7 @@ function Assistance:advance(job, seen, address, now, player, frame)
     end
     if self.tasks.remaining == 0 then job.recovery = nil end --@debug
     job.idle = job.idle or now
-    local exhausted = not job.persistent and now - job.idle >= 4
+    local exhausted = job.automatic and now - job.idle >= 4
     local available = false
     for _, t in pairs(self.tasks.entries) do
         if exhausted and t.state == "deferred" and t.previous and t.ready > now then
@@ -717,7 +699,6 @@ function Assistance:step(seen, address, now, player, frame)
             orders = 0,
             completed = 0,
             nextSearch = now,
-            persistent = false,
         }
     end
 end

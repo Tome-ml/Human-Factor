@@ -1,6 +1,6 @@
 --@reference
 local Crew = require("swat/crew")
-local channel, orders, metrics, helpers, telemetry, life, commandState, teams, startWork = ...
+local channel, orders, metrics, helpers, telemetry, life, commandState, teams, coordinator = ...
 --@end
 local function reachedFormation(activity)
     local radius = activity.MoveAcceptanceRadius
@@ -174,10 +174,18 @@ local function opportunity(seen, address, now, player)
             telemetry.emit("adminOpportunity", ",\"team\":" .. team .. ",\"sides\":" .. mask)
         end
         --@end
-        startWork(team, manager, nil, false)
-        orders.sweep.automatic, orders.sweep.free, orders.sweep.checked = true, free, now
-        orders.sweep.guard = orders.guard
-        orders.sweep.opportunity, orders.sweep.command = orders.readyAt, orders.lastCommand
+        orders.sweep = coordinator():start({
+            team = team,
+            manager = manager,
+            session = life.session,
+            settings = life.settings,
+            automatic = true,
+            free = free,
+            checked = now,
+            guard = orders.guard,
+            opportunity = orders.readyAt,
+            command = orders.lastCommand,
+        })
         orders.readyTeam = nil
     end
 end

@@ -134,17 +134,6 @@ local function coordinator()
     return orders.coordinator
 end
 
-local function startWork(team, manager, priority, persistent)
-    orders.sweep = coordinator():start({
-        team = team,
-        manager = manager,
-        session = life.session,
-        settings = life.settings,
-        priority = priority,
-        persistent = persistent == true,
-    })
-end
-
 local function choice(team, address, player, target, kind)
     local active, _, manager = commandState(address)
     if
@@ -172,32 +161,6 @@ local function administer(seen, address, now, player)
     if reason then endSweep(reason) end
 end
 
---@debug
-local function requestHelp(priority, persistent)
-    if orders.sweep then
-        endSweep("player cancelled")
-        return notifications.notify("Local tasks stopped")
-    end
-    local key, address = helpers.missionKey()
-    if not orders.orderHooks or not channel.adaptive or not key or not metrics.ready then
-        return notifications.notify("Local tasks need Adaptive and command hooks")
-    end
-    local team, queued, manager = commandState(address)
-    if not teams[team] or queued ~= 0 then
-        return notifications.notify("Select a squad and clear queued orders first")
-    end
-    approach.cancel("administrative task", team)
-    startWork(team, manager, priority, persistent)
-    notifications.notify(
-        "Local tasks: "
-            .. teams[team]
-            .. " / "
-            .. (persistent and "continuous" or priority or "nearby")
-            .. " / Ctrl+F10 to stop"
-    )
-end
---@end
-
 return {
     --[[@native
     opportunity = opportunity,
@@ -207,6 +170,5 @@ return {
     commandState = commandState,
     endSweep = endSweep,
     choice = choice,
-    requestHelp = requestHelp, --@debug
     teams = teams,
 }

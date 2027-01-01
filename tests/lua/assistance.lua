@@ -1714,13 +1714,15 @@ if scenario == "navigation" then
     end
     at, destination, member.nextApproach = { X = 0, Y = 0, Z = 90 }, nil, nil
     assert(explore(220))
-    local job = system:start({
-        team = 1,
-        manager = manager,
-        persistent = true,
-        automatic = true,
-        settings = session.settings,
-    })
+    local function sweep()
+        return system:start({
+            team = 1,
+            manager = manager,
+            automatic = true,
+            settings = session.settings,
+        })
+    end
+    local job = sweep()
     local before = stops
     for i = 0, 119 do
         local now = 220 + i / 2
@@ -1730,7 +1732,11 @@ if scenario == "navigation" then
         end
         update(now)
         if i % 4 == 0 then
-            system:step({ [2] = entry }, 0, now, player, { assistance = {}, seq = 1 })
+            local reason = system:step({ [2] = entry }, 0, now, player, { assistance = {}, seq = 1 })
+            if reason then
+                system:stop(reason)
+                job = sweep()
+            end
         end
         assert(orders.trips[1] and not job.task and stops == before and handed == 0)
     end
@@ -1792,7 +1798,6 @@ if scenario == "navigation" then
         system:start({
             team = 5,
             manager = manager,
-            persistent = false,
             free = { true, true },
             automatic = true,
             settings = session.settings,
@@ -1947,7 +1952,6 @@ if scenario == "navigation" then
                 team = 1,
                 manager = manager,
                 automatic = true,
-                persistent = false,
                 settings = session.settings,
             })
             return orders.sweep
@@ -2474,7 +2478,6 @@ local function start(system)
     return system:start({
         team = 1,
         manager = manager,
-        persistent = true,
         priority = "people",
         settings = { restrain = 0, collect = 0 },
     })
@@ -2850,7 +2853,7 @@ manager.GiveRestrainCommand = function(_, target, team)
     selectedSide = team
 end
 system = Assistance.new(api)
-job = system:start({ team = 5, manager = manager, persistent = true })
+job = system:start({ team = 5, manager = manager })
 tick(510)
 assert(queries == 2 and selectedSide == 2 and job.task.side == 2 and events.adminRouteDeferred == 1)
 own(b, person)
@@ -2893,7 +2896,6 @@ local function startGold()
         automatic = true,
         settings = { redTeam = 0, blueTeam = 0 },
         free = { true, true },
-        persistent = false,
         priority = "people",
     })
 end
