@@ -785,6 +785,28 @@ class CharacterBehavior(unittest.TestCase):
         self.assertEqual(sample(5, {}), fit)
         self.assertFalse(mind.accepted)
 
+    def test_officer_readiness_recovers_without_suspect_tuning(self):
+        def exercise(settings):
+            mind = Mind("officer", "swat", "default", DEFAULTS | settings)
+            row = event("character", 1, stage="combat", officerKind="squad", eligible=True)
+            mind.process(row, 0, 1)
+            initial = frame_values(frame(mind, 1, 0))
+            for t in range(1, 61):
+                tick = event("shadowTick", t + 1, stages={"1": "combat"}, eligibleIds=[1])
+                mind.process(tick, t, 1)
+            loaded = frame_values(frame(mind, 1, 60))
+            for t in (60, 240):
+                mind.process(event("shadowTick", t + 2, stages={"1": "calm"}), t, 1)
+            recovered = frame_values(frame(mind, 1, 240))
+            self.assertNotIn("cone", loaded)
+            for other in (initial, recovered):
+                self.assertLess(loaded["turn"], other["turn"])
+                self.assertGreater(loaded["settle"], other["settle"])
+                self.assertLess(loaded["tracking"], other["tracking"])
+            return loaded
+
+        self.assertEqual(exercise({}), exercise(GAMEPLAY["presets"][3]))
+
     def test_combat_sampling_and_recovery(self):
         results = []
         for step in (0.25, 1, 3):

@@ -479,7 +479,13 @@ local function poll(snapshot)
         else
             local yielding
             if npc.role == "swat" then
-                if not npc.paceRetired and npc.shadow and squad[pawn:GetAddress()] == "travel" then
+                if
+                    entry.stage == "calm"
+                    and not entry.recentEnemy
+                    and not npc.paceRetired
+                    and npc.shadow
+                    and squad[pawn:GetAddress()] == "travel"
+                then
                     yielding = telemetry.readField(
                         "teammate spacing",
                         formation.spacing,

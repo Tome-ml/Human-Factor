@@ -75,20 +75,21 @@ Proposal Mind::propose(const Emotion &emotion, double now) const {
     const auto decision = officer ? Decision{} : current(now, emotion);
     const auto assessment = officer ? appraisal(now, emotion) : decision.appraisal;
     double resistance = .065 * tuning.aggression * (1 - .6 * decision.self_preservation);
-    if (role == "suspect") {
+    if (officer || role == "suspect") {
         static const auto &scale = tables()["combat"];
         static const double motor = scale["motor"], latency = scale["latency"],
                             attention = scale["attention"], cone = scale["cone"],
                             reaction = scale["reaction"];
         auto performance = task(assessment, emotion);
         double proficiency = weapon_skill >= 0 ? weapon_skill : practice;
-        double reserve = (proficiency - .5) * .15 + (decision.initiative - .52) * .16;
-        double commitment = stage == "combat" ? resistance : 0;
+        double reserve = officer ? (practice - .5) * .10 + (traits.agency - .5) * .06
+                                 : (proficiency - .5) * .15 + (decision.initiative - .52) * .16;
+        double commitment = !officer && stage == "combat" ? resistance : 0;
         proposal.turn = std::clamp(
             100 * (reserve + commitment) - motor * (1 - performance.motor_stability), -20., 17.);
         double delay = performance.latency_cost + (1 - performance.latency_cost) * injury;
-        proposal.settle =
-            std::clamp(latency * delay - 120 * reserve + reaction * tuning.reaction, -16., 38.);
+        double offset = officer ? 0 : reaction * tuning.reaction;
+        proposal.settle = std::clamp(latency * delay - 120 * reserve + offset, -16., 38.);
         proposal.tracking = -attention * (1 - performance.attention_stability);
         if (proposal.combat_timing && weapon_skill >= 0) {
             double load = .55 * performance.load + .25 * (1 - performance.attention_stability) +
@@ -193,30 +194,6 @@ Proposal Mind::propose(const Emotion &emotion, double now) const {
         }
         proposal.pause = nearest(1000 * std::clamp(pause, .32, 2.1));
     }
-    if (!officer)
-        return proposal;
-    double control = traits.agency + strength * (assessment.control - traits.agency);
-    double uncertainty = .5 + strength * (assessment.uncertainty - .5);
-    double familiarity = strength ? assessment.familiarity : 0;
-    double reserve = .13 + .25 * resilience + .12 * practice + .10 * control;
-    double load = .35 * emotion.arousal + .45 * emotion.distress + .30 * pressure + .12 * social +
-                  .12 * stress + strength * (.18 * (uncertainty - tolerance) + .12 * bias);
-    reserve += .08 * familiarity * strength;
-    load += .16 * emotion.fear * (1 - control) + .09 * emotion.anger * uncertainty +
-            .12 * injury * demand;
-    double overload = std::max(0., load - reserve),
-           focus = std::min(reserve, std::max(0., load)) * control * calm;
-    double deviation = 0;
-    if (overload)
-        deviation = (crc(character.id() + "/" + std::to_string(seq)) / 2147483648. - 1) * overload *
-                    (1 - practice);
-    double readiness = (practice - .5) * .12 + (control - .5) * .08 + .17 * focus;
-    readiness -= overload * (.36 - .14 * practice) + .12 * deviation;
-    proposal.turn = std::clamp(100 * readiness, -20., 17.);
-    proposal.settle =
-        std::clamp(100 * (-1.6 * readiness + .12 * (uncertainty - .5) * strength), -16., 38.);
-    proposal.tracking = -18 * unit(strength * (.55 * overload + .35 * uncertainty * (1 - practice) +
-                                               .1 * emotion.fear - .18 * familiarity));
     return proposal;
 }
 

@@ -396,6 +396,15 @@ if scenario == "navigation" then
         poll(61)
         assert(first.contact and orders.readySides == 0)
         track.bCanSeeTarget = false
+        track.GetTimeSinceLastSeenEnemy = returns(-1)
+        observe()
+        assert(first.stage == "unknown")
+        track.GetTimeSinceLastSeenEnemy = returns(5)
+        observe()
+        assert(first.stage == "calm" and first.recentEnemy)
+        track.GetTimeSinceLastSeenEnemy = returns(9)
+        observe()
+        assert(first.stage == "calm" and not first.recentEnemy)
         local velocity, moving = player.GetVelocity, nil
         for i = 0, 860 do
             if i == 840 then

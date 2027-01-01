@@ -57,7 +57,7 @@ def frame(mind, actor, now):
         )
         if strength:
             yield_pct += round(4 * mind.decision[2].hesitation * state.composure * strength)
-        timing = responsiveness(mind, now, state, strength)
+        timing = responsiveness(mind, now, state)
         scores = " ".join(map(str, duties(mind, now, state).values()))
         return (
             line

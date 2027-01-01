@@ -1,5 +1,3 @@
-from zlib import crc32
-
 from human_factor.data.psychology import COMBAT
 from semblance import Action, performance
 
@@ -60,19 +58,26 @@ def combat_timing(mind, now, emotion, decision=None):
         or not (mind.stage == "combat" or (mind.stage == "alert" and now <= mind.contact_until))
     ):
         return None
-    return suspect_timing(mind, now, emotion, decision, combat=True)
+    return responsiveness(mind, now, emotion, decision, combat=True)
 
 
-def suspect_timing(mind, now, emotion, decision=None, *, combat=False):
-    decision = decision or mind.current(now, emotion)
-    task = task_performance(mind, now, emotion, appraisal=decision.appraisal)
-    proficiency = mind.weapon_skill if mind.weapon_skill >= 0 else mind.practice
-    reserve = (proficiency - 0.5) * 0.15 + (decision.initiative - 0.52) * 0.16
-    commitment = resistance(mind, decision.self_preservation) if mind.stage == "combat" else 0
+def responsiveness(mind, now, emotion, decision=None, *, combat=False):
+    officer = mind.role == "swat"
+    if officer:
+        task = task_performance(mind, now, emotion)
+        reserve = (mind.practice - 0.5) * 0.10 + (mind.character.personality.agency - 0.5) * 0.06
+        commitment = 0
+    else:
+        decision = decision or mind.current(now, emotion)
+        task = task_performance(mind, now, emotion, appraisal=decision.appraisal)
+        proficiency = mind.weapon_skill if mind.weapon_skill >= 0 else mind.practice
+        reserve = (proficiency - 0.5) * 0.15 + (decision.initiative - 0.52) * 0.16
+        commitment = resistance(mind, decision.self_preservation) if mind.stage == "combat" else 0
     turn = 100 * (reserve + commitment) - COMBAT["motor"] * (1 - task.motor_stability)
     delay = task.latency_cost + (1 - task.latency_cost) * mind.injury
     settle = COMBAT["latency"] * delay - 120 * reserve
-    settle += COMBAT["reaction"] * level(mind.settings, "reaction")
+    if not officer:
+        settle += COMBAT["reaction"] * level(mind.settings, "reaction")
     result = dict(
         turn=max(-20, min(17, turn)),
         settle=max(-16, min(38, settle)),
@@ -91,56 +96,6 @@ def suspect_timing(mind, now, emotion, decision=None, *, combat=False):
             load = min(1.0, load * (1 + 0.2 * decision.self_preservation))
         result["cone"] = COMBAT["cone"] * load * (1 - 0.5 * mind.weapon_skill)
     return result
-
-
-def responsiveness(mind, now, emotion, strength=None):
-    if mind.role == "suspect":
-        return suspect_timing(mind, now, emotion)
-    traits = mind.character.personality
-    control, uncertainty, familiarity = traits.agency, 0.5, 0.0
-    if strength is None:
-        strength = mind.influence(now, emotion)
-    if strength:
-        appraisal = mind.appraisal(now, emotion)
-        familiarity = appraisal.familiarity
-        control += strength * (appraisal.control - control)
-        uncertainty += strength * (appraisal.uncertainty - uncertainty)
-    reserve = 0.13 + 0.25 * mind.resilience + 0.12 * mind.practice + 0.10 * control
-    load = (
-        0.35 * emotion.arousal
-        + 0.45 * emotion.distress
-        + 0.30 * mind.pressure
-        + 0.12 * mind.social
-        + 0.12 * mind.stress_context
-        + strength * (0.18 * (uncertainty - mind.tolerance) + 0.12 * mind.bias)
-    )
-    reserve += 0.08 * familiarity * strength
-    load += (
-        0.16 * emotion.fear * (1 - control)
-        + 0.09 * emotion.anger * uncertainty
-        + 0.12 * mind.injury * mind.demand
-    )
-    overload = max(0, load - reserve)
-    focus = min(reserve, max(0, load)) * control * emotion.composure
-    deviation = 0.0
-    if overload:
-        seed = f"{mind.character.character_id}/{mind.decision[0] if mind.decision else 0}"
-        deviation = (crc32(seed.encode()) / 2**31 - 1) * overload * (1 - mind.practice)
-    readiness = (mind.practice - 0.5) * 0.12 + (control - 0.5) * 0.08 + 0.17 * focus
-    readiness -= overload * (0.36 - 0.14 * mind.practice) + 0.12 * deviation
-    turn = 100 * readiness
-    settle = 100 * (-1.6 * readiness + 0.12 * (uncertainty - 0.5) * strength)
-    decay = strength * (
-        0.55 * overload
-        + 0.35 * uncertainty * (1 - mind.practice)
-        + 0.1 * emotion.fear
-        - 0.18 * familiarity
-    )
-    return dict(
-        turn=max(-20, min(17, turn)),
-        settle=max(-16, min(38, settle)),
-        tracking=-18 * max(0.0, min(1, decay)),
-    )
 
 
 def resistance(mind, preservation):
@@ -171,7 +126,7 @@ def proposal(mind, now, state, timing=None):
         result.update(
             timing
             or combat_timing(mind, now, state, decision)
-            or suspect_timing(mind, now, state, decision)
+            or responsiveness(mind, now, state, decision)
         )
         margin += (
             0.18 * mind.injury

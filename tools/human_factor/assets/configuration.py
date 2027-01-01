@@ -81,7 +81,6 @@ def encounter_settings(local, defaults, mission, options, inherited, plan, addit
         "CivilianSoundStimulusReactionTime": (1.19 + 0.70 * civilian + 0.32 * occupation, 0.025),
         "CivilianDamageStimulusReactionTime": (1.22, 0.022),
         "CivilianAlertReactionTimeMultiplier": (0.97 + 0.48 * civilian - 0.19 * familiar, 0),
-        "SwatDamageStimulusReactionTime": (0.94, 0),
         "GunShotReactionTime": (1.24, 0.045),
         "DoorKickHearingRange": (1.12, 0),
         "DoorKickStress": (1.07 + 0.55 * uncertainty, 0),
@@ -132,14 +131,13 @@ def encounter_settings(local, defaults, mission, options, inherited, plan, addit
         "C2DetonateMorale.Damage": (1.08, 0),
         "GrenadeDetonateMorale.Damage": (1.13, 0),
         "SuicideChance": (0.64 - control * 0.32, 0),
-        "SWATRequiredTimeSpentOnTarget": (1.16, 0),
         "SwatHealth": (0.94, 0),
         "SwatAccuracy": (0.84, 0),
-        "SwatAccuracyLostPerMeterSecond": (1.21, 0),
+        "SwatAccuracyLostPerMeterSecond": (0.95, 0),
         "SwatSightStimulusReactionTime": (0.83, 0),
         "SwatSightReactionTimeIncreasePerTwentyMeters": (0.88, 0),
         "SwatSoundStimulusReactionTime": (0.81, 0),
-        "SwatTrackLastKnownPositionTime": (1.56, 0),
+        "SwatTrackLastKnownPositionTime": (0.8, 0),
     }
     # Some missions already slow distant follow-up shots by a factor of five
     if not mission:

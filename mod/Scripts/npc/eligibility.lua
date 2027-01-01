@@ -204,13 +204,11 @@ local function officerStage(controller, pawn, entry)
         entry.contact = true
         return "alert"
     end
-    if not threat(component:GetLastKnownEnemy(), pawn) then
-        return tracked and "alert" or "calm"
-    end
+    if not tracked and not threat(component:GetLastKnownEnemy(), pawn) then return "calm" end
     local age = component:GetTimeSinceLastSeenEnemy()
-    if not helpers.finite(age) then return "unknown" end
-    entry.recentEnemy = age >= 0 and age < 8
-    if tracked or (entry.recentEnemy and age < 4) then return "alert" end
+    if not helpers.finite(age) or age < 0 then return "unknown" end
+    entry.recentEnemy = age < 8
+    if age < 4 then return "alert" end
     return "calm"
 end
 
