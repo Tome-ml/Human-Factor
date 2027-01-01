@@ -348,7 +348,8 @@ local function poll(snapshot)
                     entry.pawn,
                     npc,
                     now,
-                    entry
+                    entry,
+                    localPawn
                 )
             end
             if not snapshot and npc.work ~= work then
@@ -361,7 +362,10 @@ local function poll(snapshot)
             npc.fresh = false
             local id = entry.pawn:GetAddress()
             officers[id] = true
-            if npc.officerKind == "squad" then squad[id] = work or true end
+            if npc.officerKind == "squad" then
+                local atDoor = work == "waiting" and npc.passage and npc.passage.at == now
+                squad[id] = atDoor and "door" or work or true
+            end
             local checkSight = next(sources)
             --@debug
             if HFHealth then

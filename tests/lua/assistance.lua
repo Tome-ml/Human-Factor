@@ -919,10 +919,50 @@ if scenario == "navigation" then
             step(t)
         end
         assert(refresh == 6 and not member.recovery and not destination and moves == previousMoves)
+        routing.cancel()
+        local leader, distance = manager.SquadLeader, player.GetDistanceTo
+        session.settings.redTeam, manager.SquadLeader = 0, player
+        player.GetDistanceTo = returns(850)
+        following.PendingDoor = object(96)
+        local function lagging(first, last)
+            for t = first, last do
+                member.work = spacing.teammate(c, pawn, member, t, entry, player)
+                routing.step(entry, manager, t)
+            end
+        end
+        lagging(390, 398)
+        assert(member.work == "waiting" and not member.recovery and refresh == 6)
+        following.PendingDoor = nil
+        lagging(399, 403)
+        assert(not member.recovery and refresh == 6)
+        lagging(404, 421)
+        assert(refresh == 7 and not destination and moves == previousMoves)
+        player.GetDistanceTo = returns(200)
+        lagging(422, 430)
+        assert(not entry.rejoin and not member.recovery and refresh == 7)
+        session.settings.redTeam, manager.SquadLeader, player.GetDistanceTo = 1, leader, distance
         a.SetLocation, a.IsA, a.TimeNotMoving = nil, no, 6
         routing.cancel()
     end
     checkCorner()
+    do
+        local peer = object(97)
+        local velocity, line, squad = pawn.GetVelocity, pawn.HasLineOfSightToCharacter, pawn.IsSameSquad
+        peer.K2_GetActorLocation = function() return { X = at.X + 220, Y = at.Y, Z = at.Z } end
+        peer.GetVelocity = returns({ X = 0, Y = 0 })
+        pawn.GetVelocity, pawn.AvoidingCharacter = returns({ X = 180, Y = 0 }), peer
+        pawn.HasLineOfSightToCharacter, pawn.IsSameSquad = yes, yes
+        local function slow(priority)
+            return spacing.spacing(c, pawn, { [97] = priority }, member)
+        end
+        assert(slow("player") == "player spacing" and slow("door") == "task spacing")
+        peer.GetVelocity = returns({ X = 210, Y = 0 })
+        assert(not slow("player"))
+        peer.GetVelocity, pawn.HasLineOfSightToCharacter = returns({ X = 0, Y = 0 }), no
+        assert(not slow("door"))
+        pawn.GetVelocity, pawn.HasLineOfSightToCharacter, pawn.IsSameSquad = velocity, line, squad
+        pawn.AvoidingCharacter = nil
+    end
     HFWork("reset 0")
     at, destination, member.work = { X = 0, Y = 0, Z = 90 }, nil, nil
     assert(explore(144))

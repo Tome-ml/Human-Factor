@@ -491,6 +491,12 @@ local function recover(entry, manager, now, bound)
         return release(npc, "suspended")
     end
     local trip = orders.trips[side]
+    local rejoin = entry.rejoin and not trip and not orders.intents[side]
+        and Crew.supports(life.settings, side, orders.guard)
+        and helpers.same(manager.SquadLeader, entry.rejoin)
+        and entry.rejoin:IsDeadOrUnconscious() == false
+        and not Crew.queued(manager.ClearingQueue, side)
+        and helpers.fallingIn(a, c, pawn)
     local door
     if
         trip
@@ -509,7 +515,7 @@ local function recover(entry, manager, now, bound)
             or not helpers.same(t.pawn, pawn)
             or not helpers.same(t.path, c:GetPathFollowingComponent())
             or t.order and (not task or task.order ~= t.order)
-            or not t.order and not door and (not bound or orders.intents[side] ~= t.intent)
+            or not t.order and not door and (not (bound or rejoin) or orders.intents[side] ~= t.intent)
         then
             return release(npc, "native replacement")
         end
@@ -555,6 +561,8 @@ local function recover(entry, manager, now, bound)
                 return
             end
             purpose = "routine"
+        elseif rejoin then
+            purpose = "formation"
         else
             if not bound then return end
             purpose, intent = npc.directive.purpose, npc.directive.intent
@@ -566,7 +574,7 @@ local function recover(entry, manager, now, bound)
                     or "move"
             end
         end
-        local objective = door or task and task.order or intent
+        local objective = door or task and task.order or intent or purpose
         local prior = npc.obstruction
         local repeated = prior
             and prior.objective == objective
@@ -683,7 +691,7 @@ local function recover(entry, manager, now, bound)
             telemetry.route(t, status, now) --@debug
         end
     end
-    if not t.yielded and now - t.started < 12 and now >= (t.retry or 0) then
+    if not rejoin and not t.yielded and now - t.started < 12 and now >= (t.retry or 0) then
         t.retry = now + 2
         if approach.yield(entry, manager, now, t.episode) then
             t.yielded, t.acted = true, true
@@ -691,7 +699,7 @@ local function recover(entry, manager, now, bound)
         end
     end
     if now - t.started >= (t.yielded and 5 or 2) then
-        local retry = watch.idle
+        local retry = not rejoin and watch.idle
             and t.refreshed
             and not t.moved
             and now >= (t.retryIdle or math.huge)
@@ -711,7 +719,7 @@ local function recover(entry, manager, now, bound)
                 t.started, t.deferred = now, nil
             end
         end
-        if t.reachable and (t.direction or 1) >= -1 and now >= (t.nextStep or 0) then
+        if not rejoin and t.reachable and (t.direction or 1) >= -1 and now >= (t.nextStep or 0) then
             sidestep(t, now)
         end
     end

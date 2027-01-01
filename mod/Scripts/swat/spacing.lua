@@ -1,9 +1,13 @@
-local orders = require("core/session").orders
+local life = require("core/session")
+local orders = life.orders
+local Crew = require("swat/crew")
 local helpers = require("core/helpers")
 local perceptionOps = require("npc/perception")
 local doors = require("swat/doors")
 
 local activityStatus = { [0] = "uninitialized", "initialized", "started", "paused", "complete" } --@debug
+-- Allow space for a door swing and for a player turning back through the formation
+local spacingRange = { door = 260, player = 240, stalled = 205, waiting = 205 }
 local function trailing(pawn, other, officers)
     if not other:IsValid() then return false end
     local priority = officers[other:GetAddress()]
@@ -13,8 +17,7 @@ local function trailing(pawn, other, officers)
     local p, q = pawn:K2_GetActorLocation(), other:K2_GetActorLocation()
     local dx, dy = q.X - p.X, q.Y - p.Y
     local dist = dx * dx + dy * dy
-    local range = (priority == "player" or priority == "stalled" or priority == "waiting") and 205
-        or 160
+    local range = spacingRange[priority] or 160
     if dist >= range * range or math.abs(q.Z - p.Z) >= 75 then return false end
     local v = pawn:GetVelocity()
     local speed = v.X * v.X + v.Y * v.Y
@@ -27,7 +30,7 @@ local function trailing(pawn, other, officers)
         return false
     end
     if priority == "player" then return "player spacing" end
-    if priority == "stalled" or priority == "working" or priority == "waiting" then
+    if spacingRange[priority] or priority == "working" then
         return "task spacing"
     end
     return v.X * u.X + v.Y * u.Y > 0 and "spacing"
@@ -127,8 +130,9 @@ local function teamActivity(c, a)
     end
 end
 
-local function teammate(controller, pawn, npc, now, entry)
+local function teammate(controller, pawn, npc, now, entry, player)
     npc.movementPurpose = nil
+    if entry then entry.rejoin = nil end
     local activity = controller.CurrentActivity
     local old = npc.activity
     if old and not helpers.same(old, activity) then
@@ -236,8 +240,15 @@ local function teammate(controller, pawn, npc, now, entry)
             and controller.IsFindingAnyPath
             and controller:IsFindingAnyPath() == true
     local move = controller:GetMoveStatus()
+    if entry and player and purpose == "formation" and not intent and (move == 0 or stopped >= 0.5) then
+        local side = controller:GetTeam()
+        if Crew.supports(life.settings, side, orders.guard) and not orders.trips[side]
+            and player:GetDistanceTo(pawn) > Crew.localRange then
+            entry.rejoin = player
+        end
+    end
     local idle = move == 0
-        and (admin or intent or purpose == "door")
+        and (admin or intent or entry and entry.rejoin or purpose == "door")
         and activity.SetLocation
         and activity.AllowLocationOverride
         and controller:IsActivelyMovingOnPath() == false
