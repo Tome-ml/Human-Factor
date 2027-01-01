@@ -1332,6 +1332,7 @@ if scenario == "navigation" then
             update(now + 2)
             assert(not orders.trips[1] and not t.completed)
             session.session = t.session
+            assert(session.channel.adaptive)
             t = start()
             closed, door.OpenCloseAmount = false, 1
             update(now + 2)

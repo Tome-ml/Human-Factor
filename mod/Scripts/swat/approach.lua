@@ -147,6 +147,7 @@ end
 local function finish(t, reason, stop)
     if orders.trips[t.side] ~= t then return false end
     orders.trips[t.side] = nil
+    if t.session ~= life.session then return false end
     if t.purpose == "explore" or t.door then HFWork("vacate 0 " .. t.id) end
     if stop and t.goal and helpers.attempt(owns, t) then
         helpers.attempt(function() t.controller:StopMovement() end)
