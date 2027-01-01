@@ -70,6 +70,30 @@ local function clearMarker(key, marker)
     if ModRef:GetSharedVariable(key) == marker then ModRef:SetSharedVariable(key, nil) end
 end
 
+local function readFloat(object, field)
+    local value = object[field]
+    if helpers.finite(value) then return value end
+end
+
+local function writeFloat(object, field, before, value, key, marker, previous)
+    ModRef:SetSharedVariable(key, marker)
+    local ok = pcall(function() object[field] = value end)
+    local after = helpers.attempt(readFloat, object, field)
+    if ModRef:GetSharedVariable(key) ~= marker then return ok, after, false end
+    -- Preserve the claim for a guarded restore if the first readback failed
+    if after == before then
+        ModRef:SetSharedVariable(key, previous)
+    elseif after and after ~= value then
+        ModRef:SetSharedVariable(key, "?" .. marker .. " " .. helpers.number(after))
+    end
+    return ok, after, ok and after == value
+end
+
+local function held(change, current)
+    if change.shadow then return current == change.base end
+    return current == change.value and ModRef:GetSharedVariable(change.key) == change.marker
+end
+
 local function restoreLimit(target, key, cower, npc)
     local change = npc and (cower and edits.cowers or edits.limits)[npc]
     local saved = ModRef:GetSharedVariable(key)
@@ -79,7 +103,15 @@ local function restoreLimit(target, key, cower, npc)
     else
         if saved == nil then return true end
         if type(saved) ~= "string" then return false end
-        local old, value, marker = saved:match("^(%S+) (%S+) ?(%a*)$")
+        local old, value, marker = saved:match("^(%S+) (%S+) ?(.*)$")
+        if marker and marker:sub(1, 1) == "@" and not cower then
+            if not target or not target:IsValid() then return false end
+            if marker ~= "@" .. helpers.pawnKey(target) then
+                clearMarker(key, saved)
+                return true
+            end
+            marker = ""
+        end
         if marker ~= "" and (cower or marker ~= "MaxAcceleration") then return false end
         before, cap = tonumber(old), tonumber(value)
         if not helpers.finite(before) or not helpers.finite(cap) then return false end
@@ -90,7 +122,9 @@ local function restoreLimit(target, key, cower, npc)
     local result, observed = "unavailable"
     if change and change.marker ~= saved then
         result = "owner changed"
-    elseif npc and npc.expired then
+    elseif change and (npc.expired or not target:IsValid()) then
+        result = "expired"
+    elseif change and not cower and change.component ~= helpers.pawnKey(target) then
         result = "expired"
     elseif target and target:IsValid() and not target:HasAnyFlags(helpers.templates) then
         local pawn = cower and target or movementOwner(target)
@@ -150,6 +184,9 @@ end
 
 return {
     checkPose = checkPose,
+    readFloat = readFloat,
+    writeFloat = writeFloat,
+    held = held,
     scaledFloat = scaledFloat,
     clearMarker = clearMarker,
     movementOwner = movementOwner,

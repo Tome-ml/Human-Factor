@@ -5,6 +5,7 @@ local telemetry = require("core/telemetry")
 local eligibility = require("npc/eligibility")
 local tuning = require("npc/tuning")
 local restoration = require("npc/restoration")
+local readFloat = restoration.readFloat
 local metrics = telemetry.metrics
 local edits = restoration.edits
 local cone = "HFShotConeScale"
@@ -14,6 +15,7 @@ local function bindCone()
     if not HFCombatLayout or not HFCombatLayout() then return false end
     local path = "/Script/ReadyOrNot.BaseCombatActivity"
     local class = StaticFindObject(path)
+    if not class or (class.IsValid and not class:IsValid()) then return end
     local anchor
     class:ForEachProperty(function(prop)
         if prop:GetFName():ToString() == "CoverLandmarkEvaluationCooldown" then
@@ -32,7 +34,7 @@ local function bindCone()
 end
 
 local function combatOwner(controller, pawn)
-    if bound == nil then bound = helpers.attempt(bindCone) == true end
+    if bound == nil then bound = helpers.attempt(bindCone) end
     if
         not bound
         or not controller:IsA("/Script/ReadyOrNot.SuspectController")
@@ -66,10 +68,17 @@ local function endResponse(npc, field, change, result)
     )
 end
 
+local function responseKey(identity, field)
+    return "HumanFactor.Response." .. identity .. "." .. field
+end
+
 local function restoreResponse(field, change)
     local object = change.object
     if not object:IsValid() or object:HasAnyFlags(helpers.templates) then return "expired" end
-    if not change.owned() or ModRef:GetSharedVariable(change.key) ~= change.marker then
+    if responseKey(helpers.pawnKey(object), field) ~= change.key then return "expired" end
+    if ModRef:GetSharedVariable(change.key) ~= change.marker then return "owner changed" end
+    -- The pawn retains its own turn settings across a controller handoff
+    if field ~= "FocusTurnSpeed" and field ~= "TurnDegreesPerSecond" and not change.owned() then
         return "owner changed"
     end
     local current = object[field]
@@ -109,8 +118,24 @@ local function clearResponse(npc, only)
     if not next(changes) then edits.responses[npc] = nil end
 end
 
-local function responseKey(identity, field)
-    return "HumanFactor.Response." .. identity .. "." .. field
+local function unavailable(npc, field)
+    --@debug
+    if HFHealth and not metrics.reported[field] then
+        metrics.reported[field] = true
+        HFHealth("fieldUnavailable " .. field)
+    end
+    --@end
+    if edits.responses[npc] and edits.responses[npc][field] then
+        npc.retired[field] = true
+        clearResponse(npc, field)
+    end
+end
+
+local function targeting(controller)
+    local target = controller.TargetingComponent
+    if target and target:IsValid() and helpers.same(target:GetOwner(), controller) then
+        return target
+    end
 end
 
 local function recoverResponse(controller, pawn, npc)
@@ -119,7 +144,7 @@ local function recoverResponse(controller, pawn, npc)
     local function recover(object, identity, field)
         local key = responseKey(identity, field)
         local saved = ModRef:GetSharedVariable(key)
-        if saved == nil then return end
+        if saved == nil then return true end
         local old, value, owner
         if type(saved) == "string" then
             old, value, owner = saved:match("^(%S+) (%S+) (.+)$")
@@ -132,33 +157,39 @@ local function recoverResponse(controller, pawn, npc)
             or not object:IsValid()
             or object:HasAnyFlags(helpers.templates)
         then
-            npc.retired = npc.retired or {}
-            npc.retired[field] = true
-            return
+            return false
         end
-        local current = object[field]
-        assert(helpers.finite(current), "response field unavailable")
+        local current = readFloat(object, field)
+        if not current then return false end
         if current == value then
             object[field] = old
-            assert(object[field] == old, "response restoration failed")
+            if object[field] ~= old then return false end
         end
         restoration.clearMarker(key, saved)
+        return true
+    end
+    local function restore(object, identity, field)
+        if not helpers.attempt(recover, object, identity, field) then
+            npc.retired = npc.retired or {}
+            npc.retired[field] = true
+            unavailable(npc, field)
+        end
     end
     if npc.role ~= "swat" then
-        recover(controller, helpers.pawnKey(controller), "CallForHelpCoolDownDuration")
+        restore(controller, helpers.pawnKey(controller), "CallForHelpCoolDownDuration")
     end
-    recover(pawn, pawnKey, "FocusTurnSpeed")
+    restore(pawn, pawnKey, "FocusTurnSpeed")
     if npc.role == "civilian" then return true end
-    recover(pawn, pawnKey, "TurnDegreesPerSecond")
+    restore(pawn, pawnKey, "TurnDegreesPerSecond")
     if npc.role == "suspect" then
         local combat = helpers.attempt(combatOwner, controller, pawn)
-        if combat then recover(combat, helpers.pawnKey(combat), cone) end
+        if combat then restore(combat, helpers.pawnKey(combat), cone) end
     end
-    local target = controller.TargetingComponent
-    if target and target:IsValid() and helpers.same(target:GetOwner(), controller) then
+    local target = helpers.attempt(targeting, controller)
+    if target then
         local key = helpers.pawnKey(target)
-        recover(target, key, "RequiredTimeTrackingTarget")
-        recover(target, key, "LastKnownTrackingTime")
+        restore(target, key, "RequiredTimeTrackingTarget")
+        restore(target, key, "LastKnownTrackingTime")
     end
     return true
 end
@@ -171,9 +202,14 @@ local function responseField(npc, object, field, percent, owned, weapon)
     if not owned() or object:HasAnyFlags(helpers.templates) then return end
     local state = npc.shadow
     local timing = state.combatTiming and field ~= "CallForHelpCoolDownDuration"
-    local base = object[field]
+    local base = helpers.attempt(readFloat, object, field)
+    if not base then return unavailable(npc, field) end
     if prior then
-        if not helpers.same(object, prior.object) or base ~= prior.value or not prior.owned() then
+        if
+            not helpers.same(object, prior.object)
+            or not restoration.held(prior, base)
+            or not prior.owned()
+        then
             npc.retired[field] = true
             return clearResponse(npc, field)
         end
@@ -211,15 +247,8 @@ local function responseField(npc, object, field, percent, owned, weapon)
         end
         base = prior.base
     end
-    if
-        not channel.adaptive
-        or not metrics.ready
-        or not helpers.finite(base)
-        or base <= 0
-        or base > 100000
-    then
-        return
-    end
+    if not channel.adaptive or not metrics.ready then return end
+    if base <= 0 or base > 100000 then return unavailable(npc, field) end
     local start = prior and prior.percent or 0
     if timing then
         local step = weapon and tuning.coneStep or tuning.timingStep
@@ -259,29 +288,27 @@ local function responseField(npc, object, field, percent, owned, weapon)
         --@end
     )
     if not metrics.ready or not channel.adaptive then return end
-    if not owned() or ModRef:GetSharedVariable(key) ~= previous or object[field] ~= before then
+    if
+        not owned()
+        or ModRef:GetSharedVariable(key) ~= previous
+        or helpers.attempt(readFloat, object, field) ~= before
+    then
         npc.retired[field] = true
         return clearResponse(npc, field)
     end
     local proposal = life.sequence
     local owner = npc.key or helpers.pawnKey(object)
     local marker = string.format("%.17g %.17g %s", base, value, owner)
-    ModRef:SetSharedVariable(key, marker)
-    local ok = pcall(function() object[field] = value end)
-    local after = helpers.attempt(function() return object[field] end)
-    local confirmed = ok and after == value
-    local ambiguous = not confirmed and after ~= before and after ~= value
+    local ok, after, confirmed =
+        restoration.writeFloat(object, field, before, value, key, marker, previous)
+    local ambiguous = after and after ~= before and after ~= value
     if ambiguous then
-        if ModRef:GetSharedVariable(key) == marker then
-            ModRef:SetSharedVariable(key, "?" .. marker .. " " .. helpers.number(after))
-        end
         if prior then
+            endResponse(npc, field, prior, "readback failed")
             changes[field] = nil
             if not next(changes) then edits.responses[npc] = nil end
         end
-    elseif after == before and not confirmed then
-        if ModRef:GetSharedVariable(key) == marker then ModRef:SetSharedVariable(key, previous) end
-    else
+    elseif after ~= before then
         if prior then endResponse(npc, field, prior, "revised") end
         changes = changes or {}
         edits.responses[npc] = changes
@@ -289,7 +316,7 @@ local function responseField(npc, object, field, percent, owned, weapon)
             marker = marker,
             object = object,
             base = base,
-            value = after,
+            value = value,
             owned = owned,
             started = life.gameSeconds,
             percent = percent,
@@ -373,6 +400,19 @@ local function aim(controller, pawn, npc, percent)
     return false
 end
 
+local function settleMatches(target)
+    local duration = target:GetRequiredTrackingTime()
+    return helpers.finite(duration) and duration == target.RequiredTimeTrackingTarget
+end
+
+local function trackingMatches(target, prior)
+    local duration = target:GetLastKnownTrackingTimeConfig()
+    return helpers.finite(duration)
+        and duration > 0
+        and duration <= 120
+        and (duration == target.LastKnownTrackingTime or (prior and duration == prior.base))
+end
+
 local function responsiveness(controller, pawn, npc)
     local state = npc.shadow
     if
@@ -451,8 +491,7 @@ local function responsiveness(controller, pawn, npc)
         if helpers.finite(duration) and duration > 0 and duration <= 120 then
             responseField(npc, controller, "CallForHelpCoolDownDuration", state.help, owned)
         else
-            npc.retired.CallForHelpCoolDownDuration = true
-            clearResponse(npc, "CallForHelpCoolDownDuration")
+            unavailable(npc, "CallForHelpCoolDownDuration")
         end
     end
     if npc.role == "civilian" then
@@ -475,50 +514,37 @@ local function responsiveness(controller, pawn, npc)
     end
     responseField(npc, pawn, "FocusTurnSpeed", state.turn, owned)
     responseField(npc, pawn, "TurnDegreesPerSecond", state.turn, owned)
-    local target = controller.TargetingComponent
+    local target = helpers.attempt(targeting, controller)
     local function tracking()
         return owned()
             and target:IsValid()
             and helpers.same(target:GetOwner(), controller)
             and helpers.same(controller.TargetingComponent, target)
     end
-    local valid = target and tracking() and not target:HasAnyFlags(helpers.templates)
-    local tracked = valid and target:GetRequiredTrackingTime() == target.RequiredTimeTrackingTarget
-    if tracked then
-        responseField(npc, target, "RequiredTimeTrackingTarget", state.settle, tracking)
-        if state.combatTiming then
-            tracked = target:GetRequiredTrackingTime() == target.RequiredTimeTrackingTarget
+    local valid = target and not target:HasAnyFlags(helpers.templates)
+    local changes = edits.responses[npc]
+    if state.settle ~= 0 or (changes and changes.RequiredTimeTrackingTarget) then
+        if valid and helpers.attempt(settleMatches, target) then
+            local prior = changes and changes.RequiredTimeTrackingTarget
+            responseField(npc, target, "RequiredTimeTrackingTarget", state.settle, tracking)
+            local change = edits.responses[npc] and edits.responses[npc].RequiredTimeTrackingTarget
+            if change and prior ~= change and not helpers.attempt(settleMatches, target) then
+                unavailable(npc, "RequiredTimeTrackingTarget")
+            end
+        else
+            unavailable(npc, "RequiredTimeTrackingTarget")
         end
     end
-    if not tracked and edits.responses[npc] and edits.responses[npc].RequiredTimeTrackingTarget then
-        npc.retired.RequiredTimeTrackingTarget = true
-        clearResponse(npc, "RequiredTimeTrackingTarget")
-    end
-    local prior = edits.responses[npc] and edits.responses[npc].LastKnownTrackingTime
+    local prior = changes and changes.LastKnownTrackingTime
     if
         state.tracking
         and not npc.retired.LastKnownTrackingTime
         and (state.tracking < 0 or prior)
     then
-        local duration = valid
-            and helpers.attempt(function() return target:GetLastKnownTrackingTimeConfig() end)
-        if
-            helpers.finite(duration)
-            and duration > 0
-            and duration <= 120
-            and (duration == target.LastKnownTrackingTime or (prior and duration == prior.base))
-        then
-            local address = target:GetAddress()
-            if prior or (npc.trackingConfig == duration and npc.trackingOwner == address) then
-                responseField(npc, target, "LastKnownTrackingTime", state.tracking, tracking)
-            end
-            npc.trackingConfig, npc.trackingOwner = duration, address
+        if valid and helpers.attempt(trackingMatches, target, prior) then
+            responseField(npc, target, "LastKnownTrackingTime", state.tracking, tracking)
         else
-            npc.trackingConfig, npc.trackingOwner = nil, nil
-            if prior then
-                npc.retired.LastKnownTrackingTime = true
-                clearResponse(npc, "LastKnownTrackingTime")
-            end
+            unavailable(npc, "LastKnownTrackingTime")
         end
     end
     return true

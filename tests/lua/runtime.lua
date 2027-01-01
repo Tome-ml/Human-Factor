@@ -38,9 +38,11 @@ if scenario == "combat" then
     local registered = false
     local find = env.StaticFindObject
     env.HFCombatLayout = c.IsSuspect
+    local ready = false
     env.PropertyTypes = { FloatProperty = {} }
     env.StaticFindObject = function(path)
         assert(path == "/Script/ReadyOrNot.BaseCombatActivity")
+        if not ready then return end
         return {
             ForEachProperty = function(_, fn)
                 fn({
@@ -62,6 +64,9 @@ if scenario == "combat" then
         )
         registered = true
     end
+    loaded["npc/interventions"].recoverResponse(c, p, suspect)
+    assert(not registered)
+    ready = true
     c.GetWorld = function() return world end
     p.GetWorld, gun.GetWorld = c.GetWorld, c.GetWorld
     p.GetEquippedWeapon = function() return gun end
@@ -1512,6 +1517,21 @@ local controller = { Pawn = object, IsValid = yes, GetAddress = function() retur
 rawset(object, "Controller", controller)
 recover(controller, object, fresh)
 assert(fresh.retired.FocusTurnSpeed and saved[key] and value == 105)
+do
+    local reads, current = 0, 100
+    local delayed = setmetatable({ IsValid = yes, HasAnyFlags = function() return false end }, {
+        __index = function()
+            reads = reads + 1
+            if reads == 3 then error("readback unavailable") end
+            return current
+        end,
+        __newindex = function(_, _, v) current = v end,
+    })
+    local actor = { id = 42, role = "swat", shadow = npc.shadow, retired = {} }
+    write(actor, delayed, "TurnDegreesPerSecond", 10, yes)
+    assert(reads >= 4 and current == 100 and actor.retired.TurnDegreesPerSecond)
+    assert(not saved["HumanFactor.Response.pawn.TurnDegreesPerSecond"])
+end
 local function no() return false end
 local function actor(address)
     return setmetatable({
@@ -1603,6 +1623,16 @@ do
     assert(math.abs(pawn.FocusTurnSpeed - 9.95) < 1e-6)
     clear(suspect)
     assert(pawn.FocusTurnSpeed == 10 and target.RequiredTimeTrackingTarget == 0.1352)
+    target.GetRequiredTrackingTime = function() error("missing getter") end
+    pawn.TurnDegreesPerSecond = nil
+    apply()
+    assert(pawn.FocusTurnSpeed < 10 and not pawn.TurnDegreesPerSecond)
+    assert(target.RequiredTimeTrackingTarget == 0.1352 and target.LastKnownTrackingTime < 26.208)
+    clear(suspect)
+    target.GetRequiredTrackingTime = function() return 0.1352 end
+    apply()
+    assert(target.RequiredTimeTrackingTarget == 0.1352 and suspect.retired.RequiredTimeTrackingTarget)
+    clear(suspect)
 end
 local c, p, s = combatant(4)
 local c2, p2, s2 = combatant(5)
@@ -1624,6 +1654,7 @@ do
     assert(move.cowerDuration(actorController, pawn, civilian, life.gameSeconds))
     assert(pawn.CivilianCowerActivityDuration == 11 and saved[marker] == "10 11")
     saved[marker] = "9 11"
+    assert(not move.cowerDuration(actorController, pawn, civilian, life.gameSeconds))
     restore.releaseLimit(civilian, true)
     assert(civilian.cowerRetired and pawn.CivilianCowerActivityDuration == 11)
     assert(saved[marker] == "9 11" and not restore.edits.cowers[civilian])
@@ -1642,7 +1673,7 @@ do
     local held = pawn.FocusTurnSpeed
     assert(held > 10 and saved[marker])
     saved[marker] = "9 11 other"
-    clear(suspect)
+    write(suspect, pawn, "FocusTurnSpeed", 6, yes)
     assert(suspect.retired.FocusTurnSpeed and pawn.FocusTurnSpeed == held)
     assert(saved[marker] == "9 11 other")
 
@@ -1671,7 +1702,7 @@ assert(combatReads == 2) -- Eligibility and the separate scripted fire check
 assert(p.FocusTurnSpeed > 9.39 and p.FocusTurnSpeed < 9.41 and p2.FocusTurnSpeed == 10)
 assert(
     c.TargetingComponent.RequiredTimeTrackingTarget > 0.143
-        and c.TargetingComponent.LastKnownTrackingTime == 26.208
+        and math.abs(c.TargetingComponent.LastKnownTrackingTime - 26.208 * 0.94) < 1e-6
 )
 assert(edits.responsiveness(c2, p2, s2))
 for _ = 1, 50 do
@@ -1707,7 +1738,10 @@ assert(edits.responsiveness(c2, p2, s2) and c2.CallForHelpCoolDownDuration == 10
 c2.IsValid = no
 c2.Pawn = nil
 clear(s2)
-assert(p2.FocusTurnSpeed < 10 and s2.retired.FocusTurnSpeed)
+assert(p2.FocusTurnSpeed == 10 and p2.TurnDegreesPerSecond == 80)
+local turnKey = "HumanFactor.Response." .. s2.key .. ".FocusTurnSpeed"
+assert(not saved[turnKey])
+saved[turnKey], p2.FocusTurnSpeed = "10 9 " .. s2.key, 9
 local replacement = actor(99)
 replacement.Pawn, p2.Controller = p2, replacement
 assert(recover(replacement, p2, s2))
@@ -1732,8 +1766,16 @@ do
         movement.MovementMode, movement.MaxWalkSpeed = 1, 400
         assert(move.modulate(controller, pawn, officer, "spacing", life.gameSeconds))
         local limit = movement.MaxWalkSpeed
-        loaded["npc/restoration"].releaseLimit(officer, false)
+        local restore = loaded["npc/restoration"]
+        local key = "HumanFactor.Pace." .. officer.key
+        local savedPace = saved[key]
+        restore.releaseLimit(officer, false)
         assert(movement.MaxWalkSpeed == 400)
+        local successor = actor(131)
+        pawn.CharacterMovement, successor.MaxWalkSpeed = successor, limit
+        successor.GetCharacterOwner, saved[key] = movement.GetCharacterOwner, savedPace
+        assert(restore.restoreLimit(successor, key) and not saved[key])
+        assert(successor.MaxWalkSpeed == limit)
         return limit
     end
     assert(speed(7) == 372 and speed(13) == 348 and speed(19) == 324)

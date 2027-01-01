@@ -60,19 +60,14 @@ local function applyLimit(changes, npc, controller, change)
         return
     end
     local marker = string.format("%.17g %.17g", base, value)
-    ModRef:SetSharedVariable(key, marker)
-    change.marker, changes[npc] = marker, change
-    local ok = pcall(function() target[field] = value end)
-    local after = helpers.attempt(function() return target[field] end)
-    if after ~= value or (not ok and after == base) then
-        -- Rollback could overwrite an engine update
-        if ModRef:GetSharedVariable(key) == marker then
-            local unresolved = after ~= base and ("?" .. marker .. " " .. helpers.number(after))
-            ModRef:SetSharedVariable(key, unresolved or nil)
-        end
-        changes[npc] = nil
+    if changes == edits.limits then
+        change.component = helpers.pawnKey(target)
+        marker = marker .. " @" .. change.component
     end
-    return ok, after, ok and after == value
+    change.marker, changes[npc] = marker, change
+    local ok, after, confirmed = restoration.writeFloat(target, field, base, value, key, marker)
+    if after and after ~= value then changes[npc] = nil end
+    return ok, after, confirmed
 end
 
 local function cowerDuration(controller, pawn, npc, now)
@@ -98,7 +93,7 @@ local function cowerDuration(controller, pawn, npc, now)
     local base = pawn.CivilianCowerActivityDuration
     local active = edits.cowers[npc]
     if active then
-        if base ~= (active.shadow and active.base or active.value) then
+        if not restoration.held(active, base) then
             if not active.shadow then npc.cowerRetired = true end
             return false
         end
@@ -268,8 +263,7 @@ local function modulate(controller, pawn, npc, yielding, now)
     if not helpers.same(controller.CurrentActivity, npc.activity) then return false end
     local episode = npc.activity:GetAddress()
     if limit then
-        local expected = limit.shadow and limit.base or limit.value
-        if not helpers.same(move, limit.object) or base ~= expected then
+        if not helpers.same(move, limit.object) or not restoration.held(limit, base) then
             npc.paceRetired = true
             return false
         end
