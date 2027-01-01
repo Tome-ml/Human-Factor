@@ -286,6 +286,33 @@ class BlueprintOverrides(unittest.TestCase):
 
 
 class AssetDefinitions(unittest.TestCase):
+    def test_native_options_and_pressure_weights(self):
+        audit = {}
+        actions = presets.inventory(audit)
+        for name in ("AP_AvoidDanger", "AP_RegroupPreCombat"):
+            self.assertEqual(audit["presets"][name]["references"], ["Suspect_Tactical"])
+        for name in ("AP_AvoidDanger", "AP_RegroupPreCombat", "AP_Hide", "AP_FallbackToZone"):
+            base = actions[name][2]
+            self.assertTrue(base < WEIGHTS[name] <= 1.25 * base)
+        noise = "AC_ExposedToAggressiveNoise_C"
+        death = "AC_RecentFriendlyDeath_C"
+        for name, fields in (
+            ("AP_GiveUp", {noise: 0.5, death: 1.0}),
+            ("AP_HesitateMove_Civ", {noise: 0.75}),
+        ):
+            vanilla = actions[name][2]
+            original = dict(fields, Weight=vanilla)
+            for strength in (0, 1):
+                edits = dict(
+                    presets.action_edits(name, vanilla, strength, original, {"properties": []})
+                )
+                if strength:
+                    self.assertEqual(edits.keys(), original.keys())
+                    for key in fields:
+                        self.assertGreater(edits[key], original[key])
+                else:
+                    self.assertFalse(edits)
+
     def test_mapped_preset_checks_source_before_decoding(self):
         root = Path(self.enterContext(TemporaryDirectory()))
         path = root / presets.PRESETS / "AP_Rally"

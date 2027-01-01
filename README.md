@@ -16,9 +16,13 @@
 </div>
 
 Human Factor changes how suspects and civilians react to you in single-player
-*Ready or Not*. Stress can slow a suspect's aim. A civilian who sees someone flee
-may hesitate to comply. Characters learn from encounters through
-[Semblance](https://github.com/Tome-ml/Semblance).
+*Ready or Not*. Training and mission conditions affect how quickly a suspect
+turns and settles their aim. Under fire, an exposed suspect may check for cover
+sooner. The game still decides where to move and whether to surrender.
+
+A civilian who sees someone flee may hesitate to comply. These reactions work
+with learning off. With learning on, [Semblance](https://github.com/Tome-ml/Semblance)
+also uses earlier encounters in the mission to shape expectations.
 
 Idle SWAT officers can scout ahead and handle tasks such as securing evidence
 or restraining people. Your orders take priority. Officers can reroute when stuck
