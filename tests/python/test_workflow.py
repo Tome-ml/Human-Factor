@@ -143,7 +143,7 @@ class ReleaseNotes(Fixture):
         )
         body = "## Added\n- Choose Red & Blue roles.\n\n## Upgrade\n- Keep your settings."
         self.commit(f"Prepare Human Factor 0.2.0\n\nRelease notes v0.1.10..v0.2.0\n\n{body}")
-        expected = body.replace("&", "&amp;")
+        expected = "## Added\n- Choose Red &amp; Blue roles\n\n## Upgrade\n- Keep your settings"
         self.assertEqual(self.generate(pages).stdout.strip(), expected)
         invalid = self.previous | dict(target_commitish=SHA)
         self.assertIn("published revision", self.generate([[invalid]], check=False).stderr)
@@ -153,15 +153,25 @@ class ReleaseNotes(Fixture):
             expected.replace("## Upgrade", "## Fixed\n- Fix order cancellation\n\n## Upgrade"),
         )
 
+    def test_review_trims_only_bullet_endings(self):
+        body = "## Upgrade\n- Update from 0.1.10. Keep your settings.\n- Use version 0.2.0"
+        self.commit(f"Prepare Human Factor 0.2.0\n\nRelease notes v0.1.10..v0.2.0\n\n{body}")
+        self.assertEqual(
+            self.generate([[self.previous]]).stdout.strip(),
+            "## Upgrade\n- Update from 0.1.10. Keep your settings\n- Use version 0.2.0",
+        )
+
     def test_incomplete_review_cannot_erase_release_notes(self):
-        for text in ("## Fixed", "## Unknown\n- Change", "- No heading"):
+        for text in ("## Fixed", "## Fixed\n- .", "## Unknown\n- Change", "- No heading"):
             self.commit(f"Prepare Human Factor 0.2.0\n\nRelease notes v0.1.10..v0.2.0\n\n{text}")
             result = self.generate([[self.previous]], check=False)
             self.assertNotEqual(result.returncode, 0)
             self.assertIn("bullets" if text == "## Fixed" else "Invalid bullet", result.stderr)
         body = "## Fixed\n- Preserve queued orders."
         self.commit(f"Prepare Human Factor 0.2.0\n\nRelease notes v0.1.10..v0.2.0\n\n{body}")
-        self.assertEqual(self.generate([[self.previous]]).stdout.strip(), body)
+        self.assertEqual(
+            self.generate([[self.previous]]).stdout.strip(), "## Fixed\n- Preserve queued orders"
+        )
 
     def test_history_boundaries(self):
         self.assertEqual(self.generate([[]]).stdout.strip(), "## Added\n- Add an earlier feature")

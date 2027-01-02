@@ -61,9 +61,9 @@ def notes(log, review=None):
             if line.startswith("## ") and line[3:] in SECTIONS:
                 section = line[3:]
                 continue
-            if not section or not line.startswith("- ") or not line[2:].strip():
+            text = line[2:].strip().rstrip(".")
+            if not section or not line.startswith("- ") or not text:
                 raise ValueError(f"Invalid bullet or heading in {review}")
-            text = line[2:]
             entries[text.casefold()] = section, text
         if not entries:
             raise ValueError(f"Missing bullets in {review}")
