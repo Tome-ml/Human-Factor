@@ -172,12 +172,17 @@ when helpful. Keep generated builds, recordings and research data out of Git.
 
 GitHub release notes use commit subjects on the first-parent history of `main`
 since the last published stable version. For merged pull requests, the title becomes
-the entry. Describe the player-facing change in the subject. Use `Research:` or
+the entry. Describe the player-facing change in one short sentence. Use `Research:` or
 `BREAKING CHANGE:` on separate lines in the commit body for study changes or
 required upgrade steps.
 
-To replace the accumulated subjects with player-facing notes, start a first-parent
-commit body with `Release notes v0.2.1..v0.3.0`, using the previous and upcoming tags.
-Use `##` headings from [the release script](.github/release_notes.py) and put each
-`- ` bullet on one line. The workflow checks the published revision before using
-the notes. Later commits still contribute their own changes.
+When the commit list gets long, group related changes into highlights for players.
+Keep required upgrade steps and changes to research participation visible.
+Leave detailed instructions in the README.
+
+To replace the commit list, start a first-parent commit body with
+`Release notes v0.2.1..v0.3.0`, using the previous and upcoming tags.
+Use `##` headings from [the release script](.github/release_notes.py).
+Write each `- ` bullet as one short sentence on its own line without a final period.
+The workflow checks the published revision before using the notes.
+Later commits still contribute their own changes.
